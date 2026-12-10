@@ -2,11 +2,60 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
-import { eq, and, sql, desc, asc } from 'drizzle-orm';
+import { eq, and, sql, desc, asc, inArray } from 'drizzle-orm';
+import { computeRmtFineAmount, evaluateTradeRef, loadRmtReviews, saveRmtReviews, lockRmtReviewsTx } from '../services/rmtReview.js';
+import { lockPlayersTx } from '../services/playerLock.js';
 import { AppError } from '../util/errors.js';
+import { closeMarketOrder } from '../services/marketOrderLifecycle.js';
 import { sendMail } from '../services/mail.js';
+import { loadQqWhitelist, saveQqWhitelist } from '../services/qqWhitelist.js';
+import { getBotSystemStatus, runBotBootstrapAndTick, setBotSimulationEnabled } from '../services/botSimulation.js';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
+import { RARITY_ORDER } from '../constants.js';
+import { loadLeaderboardExcluded, setLeaderboardExcluded, purgePlayerCompetitionData } from '../services/leaderboardExclusion.js';
+import { playerProbabilityKey, ensurePlayerProbabilityOverrides, FISH_RARITY_WEIGHTS, FISHING_CATEGORY_WEIGHTS } from '../config/fishingProbability.js';
+import { adminFishGrantInput, grantFishToPlayer } from '../services/adminFishGrant.js';
+import { extendConvenienceEntitlementsForLighthouseTx } from '../services/lighthouseConvenience.js';
+import { getAdminPlayerInspector, updateAdminPlayerAttributes, updateAdminPlayerGear } from '../services/adminPlayerInspector.js';
+import {
+  EVENT_BUFF_TYPES,
+  activateEventBuff,
+  createEventBuffSchedule,
+  deleteEventBuffSchedule,
+  listActiveEventBuffs,
+  loadEventBuffSchedules,
+  revokeEventBuff,
+  tickEventBuffSchedules,
+  updateEventBuffSchedule,
+} from '../services/eventBuffs.js';
+import {
+  ARCANE_SACRIFICE_SCHEDULE_KEY,
+  computeArcaneSacrificeTarget,
+  computeStackedSurgeEndsAt,
+  countServerPlayersForSacrifice,
+  getActiveArcaneSurge,
+  loadArcaneSacrificeSchedule,
+  saveArcaneSacrificeSchedule,
+} from '../services/arcaneSacrificeTarget.js';
+import { invalidateArcaneSurgeWeatherCache } from '../services/weather.js';
+import { ensureOfficialBuybackPlayerId } from '../services/officialFishBuyback.js';
+import { invalidateSameIpTradeConfigCache, SAME_IP_TRADE_SETTING_KEY } from '../services/sameIpTradeGuard.js';
+import {
+  adminResetGoldenTideBiome,
+  getGoldenTideOverview,
+  saveGoldenTideConfig,
+} from '../services/goldenTide.js';
+import { settleArcaneRound } from './competition.js';
+import {
+  type AdminRole,
+  addOpsAdminByPlayerId,
+  filterVisibleAdminSettings,
+  isOpsAdminPlayer,
+  loadOpsAdmins,
+  matchOpsAdminLoginIdentifier,
+  removeOpsAdminByPlayerId,
+} from '../services/opsAdmins.js';
 
 // Admin auth: HMAC-signed, expiring session cookie. Set credentials in .env.
 const ADMIN_COOKIE = 'arcane-reelax-admin';
@@ -26,32 +75,64 @@ function safeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function adminToken(username: string): string {
-  const payload = Buffer.from(JSON.stringify({ username, exp: Date.now() + SESSION_MS })).toString('base64url');
+interface AdminSession {
+  username: string;
+  role: AdminRole;
+  playerId?: string | null;
+  accountId?: string | null;
+  exp: number;
+}
+
+function adminToken(session: Omit<AdminSession, 'exp'>): string {
+  const payload = Buffer.from(JSON.stringify({ ...session, exp: Date.now() + SESSION_MS })).toString('base64url');
   return payload + '.' + sign(payload);
 }
 
-function verifyAdminToken(token: string): { username: string; exp: number } | null {
+function verifyAdminToken(token: string): AdminSession | null {
   const at = token.indexOf('.');
   if (at < 1) return null;
   const payload = token.slice(0, at);
   const signature = token.slice(at + 1);
   if (!safeEqual(signature, sign(payload))) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { username: string; exp: number };
-    if (parsed.username !== ADMIN_USERNAME || !Number.isFinite(parsed.exp) || parsed.exp <= Date.now()) return null;
-    return parsed;
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Partial<AdminSession>;
+    if (!parsed.username || !Number.isFinite(parsed.exp) || (parsed.exp as number) <= Date.now()) return null;
+    const role: AdminRole = parsed.role === 'ops' ? 'ops' : 'super';
+    if (role === 'super' && parsed.username !== ADMIN_USERNAME) return null;
+    if (role === 'ops' && !parsed.playerId) return null;
+    return {
+      username: parsed.username,
+      role,
+      playerId: parsed.playerId ?? null,
+      accountId: parsed.accountId ?? null,
+      exp: parsed.exp as number,
+    };
   } catch {
     return null;
   }
 }
 
-async function requireAdmin(req: any, reply: any) {
+async function requireOpsAdmin(req: any, _reply: any): Promise<AdminSession> {
   const token = req.cookies?.[ADMIN_COOKIE];
-  if (!token || !verifyAdminToken(token)) {
+  const session = token ? verifyAdminToken(token) : null;
+  if (!session) {
     throw new AppError('ADMIN_UNAUTHENTICATED', '请先登录管理后台。', 401);
   }
-  return true;
+  if (session.role === 'ops') {
+    const stillOps = session.playerId ? await isOpsAdminPlayer(session.playerId) : false;
+    if (!stillOps) {
+      throw new AppError('ADMIN_UNAUTHENTICATED', '运营管理员权限已被撤销，请重新登录。', 401);
+    }
+  }
+  return session;
+}
+
+async function requireAdmin(req: any, reply: any): Promise<AdminSession> {
+  const session = await requireOpsAdmin(req, reply);
+  if (session.role !== 'super') {
+    throw new AppError('ADMIN_FORBIDDEN', '该功能仅限超级管理员操作。', 403);
+  }
+  return session;
 }
 
 async function audit(actor: string, action: string, targetType: string, targetId: string | null, details: Record<string, unknown> = {}) {
@@ -63,29 +144,74 @@ function loginAttemptKey(req: any, username: string) {
 }
 
 export async function registerAdminRoutes(app: FastifyInstance) {
+  app.get('/api/admin/players/:playerId/inspector', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = z.string().uuid().parse((req.params as any).playerId);
+    return getAdminPlayerInspector(playerId);
+  });
+
+  app.put('/api/admin/players/:playerId/attributes', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = z.string().uuid().parse((req.params as any).playerId);
+    return updateAdminPlayerAttributes(playerId, req.body, ADMIN_USERNAME);
+  });
+
+  app.put('/api/admin/players/:playerId/gear/:gearId', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const { playerId, gearId } = z.object({ playerId: z.string().uuid(), gearId: z.string().uuid() }).parse(req.params);
+    return updateAdminPlayerGear(playerId, gearId, req.body, ADMIN_USERNAME);
+  });
+
   app.post('/api/admin/login', async (req, reply) => {
-    const body = z.object({ username: z.string().max(64), password: z.string().max(256) }).parse(req.body as any);
-    if (!ADMIN_PASSWORD) {
-      throw new AppError('ADMIN_NOT_CONFIGURED', '尚未配置管理员密码，请设置 ADMIN_PASSWORD 后重启服务。', 503);
-    }
+    const body = z.object({ username: z.string().trim().min(1).max(120), password: z.string().max(256) }).parse(req.body as any);
     const key = loginAttemptKey(req, body.username);
     const current = loginAttempts.get(key);
     if (current && current.resetAt > Date.now() && current.count >= 5) {
       throw new AppError('ADMIN_RATE_LIMITED', '登录尝试过于频繁，请 10 分钟后再试。', 429);
     }
-    const ok = body.username === ADMIN_USERNAME && safeEqual(body.password, ADMIN_PASSWORD);
-    if (!ok) {
-      if (!current || current.resetAt <= Date.now()) loginAttempts.set(key, { count: 1, resetAt: Date.now() + 10 * 60_000 });
-      else current.count++;
-      await audit(body.username.slice(0, 64), 'admin.login_failed', 'admin_session', null, { ip: req.ip });
-      throw new AppError('ADMIN_INVALID_CREDENTIALS', '管理员账号或密码不正确。');
+
+    const cookieSecure = process.env.COOKIE_SECURE !== undefined
+      ? process.env.COOKIE_SECURE === 'true'
+      : process.env.NODE_ENV === 'production';
+
+    // 1. Check super admin credentials
+    if (ADMIN_PASSWORD && body.username === ADMIN_USERNAME && safeEqual(body.password, ADMIN_PASSWORD)) {
+      loginAttempts.delete(key);
+      reply.setCookie(ADMIN_COOKIE, adminToken({ username: ADMIN_USERNAME, role: 'super', playerId: null }), {
+        httpOnly: true, sameSite: 'strict', secure: cookieSecure, path: '/', maxAge: Math.floor(SESSION_MS / 1000),
+      });
+      await audit(ADMIN_USERNAME, 'admin.login', 'admin_session', null, { ip: req.ip, role: 'super' });
+      return { success: true, username: ADMIN_USERNAME, role: 'super' };
     }
-    loginAttempts.delete(key);
-    reply.setCookie(ADMIN_COOKIE, adminToken(body.username), {
-      httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: Math.floor(SESSION_MS / 1000),
-    });
-    await audit(body.username, 'admin.login', 'admin_session', null, { ip: req.ip });
-    return { success: true };
+
+    // 2. Check designated operations admin (player account email / nickname / publicId + player password)
+    const opsList = await loadOpsAdmins();
+    const matchedOps = matchOpsAdminLoginIdentifier(opsList, body.username);
+    if (matchedOps) {
+      const account = (await db.select().from(schema.accounts).where(eq(schema.accounts.id, matchedOps.accountId)).limit(1))[0];
+      if (account && account.passwordHash && !account.passwordHash.startsWith('!')) {
+        const verified = await argon2.verify(account.passwordHash, body.password).catch(() => false);
+        if (verified) {
+          loginAttempts.delete(key);
+          const actorName = `ops:${matchedOps.nickname || matchedOps.email}`;
+          reply.setCookie(ADMIN_COOKIE, adminToken({
+            username: actorName,
+            role: 'ops',
+            playerId: matchedOps.playerId,
+            accountId: matchedOps.accountId,
+          }), {
+            httpOnly: true, sameSite: 'strict', secure: cookieSecure, path: '/', maxAge: Math.floor(SESSION_MS / 1000),
+          });
+          await audit(actorName, 'admin.login', 'admin_session', matchedOps.playerId, { ip: req.ip, role: 'ops' });
+          return { success: true, username: actorName, role: 'ops', playerId: matchedOps.playerId };
+        }
+      }
+    }
+
+    if (!current || current.resetAt <= Date.now()) loginAttempts.set(key, { count: 1, resetAt: Date.now() + 10 * 60_000 });
+    else current.count++;
+    await audit(body.username.slice(0, 64), 'admin.login_failed', 'admin_session', null, { ip: req.ip });
+    throw new AppError('ADMIN_INVALID_CREDENTIALS', '管理员账号或密码不正确。');
   });
 
   app.post('/api/admin/logout', async (req, reply) => {
@@ -94,43 +220,155 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/admin/me', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    return { username: session.username, role: session.role, playerId: session.playerId ?? null };
+  });
+
+  // ============ ops admins (super admin only) ============
+  app.get('/api/admin/ops-admins', async (req, reply) => {
     await requireAdmin(req, reply);
-    return { username: ADMIN_USERNAME };
+    const [items, excludedSet] = await Promise.all([loadOpsAdmins(), loadLeaderboardExcluded()]);
+    return {
+      items: items.map((r) => ({
+        ...r,
+        leaderboardExcluded: excludedSet.has(r.playerId),
+      })),
+    };
+  });
+
+  app.post('/api/admin/ops-admins', async (req, reply) => {
+    const session = await requireAdmin(req, reply);
+    const body = z.object({
+      playerId: z.string().uuid(),
+      note: z.string().trim().max(80).optional().default(''),
+    }).parse(req.body as any);
+    const record = await addOpsAdminByPlayerId(body.playerId, session.username, body.note);
+    await audit(session.username, 'ops_admin.add', 'player', body.playerId, {
+      nickname: record.nickname,
+      email: record.email,
+      publicId: record.publicId,
+      note: record.note,
+      leaderboardExcluded: true,
+    });
+    return { success: true, item: { ...record, leaderboardExcluded: true } };
+  });
+
+  app.delete('/api/admin/ops-admins/:playerId', async (req, reply) => {
+    const session = await requireAdmin(req, reply);
+    const playerId = z.string().uuid().parse((req.params as any).playerId);
+    const restoreLeaderboard = String((req.query as any)?.restoreLeaderboard ?? '') === '1';
+    const res = await removeOpsAdminByPlayerId(playerId, restoreLeaderboard);
+    if (!res.removed) throw new AppError('NOT_FOUND', '该玩家不是运营管理员。', 404);
+    await audit(session.username, 'ops_admin.remove', 'player', playerId, { restoreLeaderboard });
+    return { success: true };
+  });
+
+  // Minimal read-only player lookup for ops admins (e.g. targeting CDK codes by player ID/nickname)
+  app.get('/api/admin/players/lookup', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const q = String((req.query as any)?.q ?? '').trim().toLowerCase();
+    const limit = Math.min(25, Math.max(1, Number((req.query as any)?.limit ?? 10)));
+    if (!q) return { players: [] };
+    const rows = await db
+      .select({
+        id: schema.players.id,
+        publicId: schema.players.publicId,
+        nickname: schema.players.nickname,
+        level: schema.players.level,
+        email: schema.accounts.email,
+      })
+      .from(schema.players)
+      .innerJoin(schema.accounts, eq(schema.players.accountId, schema.accounts.id));
+    const filtered = rows
+      .filter((r) =>
+        !r.email.endsWith('@bot.reelax.local') &&
+        !r.email.endsWith('@system.reelax.local') &&
+        (r.nickname.toLowerCase().includes(q) || String(r.publicId).includes(q)),
+      )
+      .slice(0, limit)
+      .map((r) => ({ id: r.id, publicId: r.publicId, nickname: r.nickname, level: r.level }));
+    return { players: filtered };
   });
 
   // ============ overview ============
   app.get('/api/admin/overview', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const [players, accounts, runs, orders, guilds, boats, rounds, today] = await Promise.all([
-      db.select({ count: sql<number>`count(*)::int` }).from(schema.players),
-      db.select({ count: sql<number>`count(*)::int` }).from(schema.accounts),
-      db.select({ count: sql<number>`count(*)::int` }).from(schema.fishingRuns).where(eq(schema.fishingRuns.status, 'running')),
+    await requireOpsAdmin(req, reply);
+    const todayStr = chinaDate();
+    const [playerBreakdownRes, onlinePlayersRes, runsRes, orders, guilds, boats, rounds, todayCheckInsRes, totalsRes] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          COUNT(*) FILTER (WHERE a.email NOT LIKE '%@bot.reelax.local' AND a.email NOT LIKE '%@system.reelax.local')::int AS real_players,
+          COUNT(*) FILTER (WHERE a.email LIKE '%@bot.reelax.local')::int AS bots
+        FROM players p
+        JOIN accounts a ON a.id = p.account_id
+      `),
+      db.execute(sql`
+        SELECT COUNT(DISTINCT fr.player_id)::int AS cnt
+        FROM fishing_runs fr
+        JOIN players p ON p.id = fr.player_id
+        JOIN accounts a ON a.id = p.account_id
+        WHERE fr.status = 'running'
+          AND fr.last_sync_at >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '3 minutes'
+          AND a.email NOT LIKE '%@bot.reelax.local'
+          AND a.email NOT LIKE '%@system.reelax.local'
+      `),
+      db.execute(sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM fishing_runs fr
+        JOIN players p ON p.id = fr.player_id
+        JOIN accounts a ON a.id = p.account_id
+        WHERE fr.status = 'running'
+          AND a.email NOT LIKE '%@bot.reelax.local'
+          AND a.email NOT LIKE '%@system.reelax.local'
+      `),
       db.select({ count: sql<number>`count(*)::int` }).from(schema.marketOrders).where(eq(schema.marketOrders.status, 'active')),
       db.select({ count: sql<number>`count(*)::int` }).from(schema.guilds),
       db.select({ count: sql<number>`count(*)::int` }).from(schema.partyBoats).where(eq(schema.partyBoats.status, 'active')),
       db.select({ count: sql<number>`count(*)::int` }).from(schema.arcaneSacrificeRounds),
-      db.select({ count: sql<number>`count(*)::int` }).from(schema.dailyCheckIns),
+      db.execute(sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM daily_check_ins dc
+        JOIN players p ON p.id = dc.player_id
+        JOIN accounts a ON a.id = p.account_id
+        WHERE dc.date = ${todayStr}
+          AND a.email NOT LIKE '%@bot.reelax.local'
+          AND a.email NOT LIKE '%@system.reelax.local'
+      `),
+      db.execute(sql`
+        SELECT
+          COALESCE(SUM(p.gold), 0)::bigint AS gold,
+          COALESCE(SUM(p.relics), 0)::bigint AS relics,
+          COALESCE(SUM(p.fragments), 0)::bigint AS fragments
+        FROM players p
+        JOIN accounts a ON a.id = p.account_id
+        WHERE a.email NOT LIKE '%@bot.reelax.local'
+          AND a.email NOT LIKE '%@system.reelax.local'
+      `),
     ]);
-    const totals = await db.select({
-      gold: sql<number>`coalesce(sum(gold),0)::bigint`,
-      relics: sql<number>`coalesce(sum(relics),0)::bigint`,
-      fragments: sql<number>`coalesce(sum(fragments),0)::bigint`,
-    }).from(schema.players);
+    const breakdownRow: any = (playerBreakdownRes as any).rows?.[0] ?? {};
+    const onlineRow: any = (onlinePlayersRes as any).rows?.[0] ?? {};
+    const runsRow: any = (runsRes as any).rows?.[0] ?? {};
+    const checkInsRow: any = (todayCheckInsRes as any).rows?.[0] ?? {};
+    const totalsRow: any = (totalsRes as any).rows?.[0] ?? {};
+    const realPlayers = Number(breakdownRow.real_players ?? 0);
+    const botsCount = Number(breakdownRow.bots ?? 0);
     return {
       counts: {
-        players: Number(players[0]?.count ?? 0),
-        accounts: Number(accounts[0]?.count ?? 0),
-        activeRuns: Number(runs[0]?.count ?? 0),
+        players: realPlayers,
+        onlinePlayers: Number(onlineRow.cnt ?? 0),
+        bots: botsCount,
+        accounts: realPlayers,
+        activeRuns: Number(runsRow.cnt ?? 0),
         activeOrders: Number(orders[0]?.count ?? 0),
         guilds: Number(guilds[0]?.count ?? 0),
         partyBoats: Number(boats[0]?.count ?? 0),
         sacrificeRounds: Number(rounds[0]?.count ?? 0),
-        todayCheckIns: Number(today[0]?.count ?? 0),
+        todayCheckIns: Number(checkInsRow.cnt ?? 0),
       },
       economy: {
-        gold: Number(totals[0]?.gold ?? 0),
-        relics: Number(totals[0]?.relics ?? 0),
-        fragments: Number(totals[0]?.fragments ?? 0),
+        gold: Number(totalsRow.gold ?? 0),
+        relics: Number(totalsRow.relics ?? 0),
+        fragments: Number(totalsRow.fragments ?? 0),
       },
       serverTime: new Date().toISOString(),
     };
@@ -143,24 +381,144 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const page = Math.max(1, Number(q.page ?? 1));
     const limit = Math.min(100, Number(q.limit ?? 30));
     const search = String(q.q ?? '');
-    const conds: any[] = [];
+    const sort = String(q.sort ?? 'level_desc');
+    const orderByExpr =
+      sort === 'created_desc' ? desc(schema.players.createdAt)
+      : sort === 'created_asc' ? asc(schema.players.createdAt)
+      : sort === 'gold_desc' ? desc(schema.players.gold)
+      : sort === 'relics_desc' ? desc(schema.players.relics)
+      : sort === 'fragments_desc' ? desc(schema.players.fragments)
+      : sort === 'public_id_asc' ? asc(schema.players.publicId)
+      : sort === 'public_id_desc' ? desc(schema.players.publicId)
+      : desc(schema.players.level);
+    const conds: any[] = [
+      sql`NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND (a.email LIKE '%@bot.reelax.local' OR a.email LIKE '%@system.reelax.local'))`,
+    ];
     if (search) {
-      conds.push(sql`(${schema.players.nickname} ilike ${'%' + search + '%'} OR ${schema.players.publicId}::text like ${'%' + search + '%'} OR EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND a.email ilike ${'%' + search + '%'}))`);
+      conds.push(sql`(${schema.players.nickname} ilike ${'%' + search + '%'} OR ${schema.players.publicId}::text like ${'%' + search + '%'} OR EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND a.email ilike ${'%' + search + '%'}) OR EXISTS (SELECT 1 FROM player_login_logs l WHERE l.player_id = ${schema.players.id} AND l.ip ilike ${'%' + search + '%'}))`);
     }
     const rows = await db.select().from(schema.players).where(conds.length ? and(...conds) : undefined)
-      .orderBy(desc(schema.players.level)).limit(limit).offset((page - 1) * limit);
-    const total = await db.select({ count: sql<number>`count(*)::int` }).from(schema.players).where(conds.length ? and(...conds) : undefined);
+      .orderBy(orderByExpr, asc(schema.players.publicId)).limit(limit).offset((page - 1) * limit);
+    const playerIds = rows.map((p) => p.id);
+    const [total, accounts, reincRows, loginLogs] = await Promise.all([
+      db.select({ count: sql<number>`count(*)::int` }).from(schema.players).where(conds.length ? and(...conds) : undefined),
+      db.select({ id: schema.accounts.id, email: schema.accounts.email }).from(schema.accounts),
+      db.select().from(schema.playerReincarnations),
+      playerIds.length > 0
+        ? db.select({
+            playerId: schema.playerLoginLogs.playerId,
+            ip: schema.playerLoginLogs.ip,
+            createdAt: schema.playerLoginLogs.createdAt,
+          }).from(schema.playerLoginLogs)
+            .where(inArray(schema.playerLoginLogs.playerId, playerIds))
+            .orderBy(desc(schema.playerLoginLogs.createdAt))
+        : Promise.resolve([]),
+    ]);
+    const latestIpMap = new Map<string, { ip: string | null; createdAt: Date }>();
+    for (const log of loginLogs) {
+      if (!latestIpMap.has(log.playerId)) {
+        latestIpMap.set(log.playerId, { ip: log.ip ?? null, createdAt: log.createdAt });
+      }
+    }
+    const accountEmailMap = new Map(accounts.map((a) => [a.id, a.email]));
+    const reincMap = new Map(reincRows.map((r) => [r.playerId, r.round]));
+    const lbExcluded = await loadLeaderboardExcluded();
     return {
-      players: rows.map((p) => ({
-        id: p.id, publicId: p.publicId, nickname: p.nickname, level: p.level,
-        experience: p.experience, gold: p.gold, relics: p.relics, fragments: p.fragments,
-        unspentStatPoints: p.unspentStatPoints, marketAccessStatus: p.marketAccessStatus,
-        currentBiomeId: p.currentBiomeId, createdAt: p.createdAt.toISOString(),
-        totalCasts: p.totalCasts, totalFishCaught: p.totalFishCaught,
-      })),
+      players: rows.map((p) => {
+        const ipInfo = latestIpMap.get(p.id);
+        return {
+          id: p.id, publicId: p.publicId, nickname: p.nickname,
+          email: accountEmailMap.get(p.accountId) ?? '',
+          lastIp: ipInfo?.ip ?? null,
+          lastLoginAt: ipInfo?.createdAt.toISOString() ?? null,
+          level: p.level, reincarnationRound: reincMap.get(p.id) ?? 0,
+          experience: p.experience, gold: p.gold, relics: p.relics, fragments: p.fragments,
+          unspentStatPoints: p.unspentStatPoints, marketAccessStatus: p.marketAccessStatus, leaderboardExcluded: lbExcluded.has(p.id),
+          baseStrength: p.baseStrength, baseIntelligence: p.baseIntelligence, baseLuck: p.baseLuck, baseEndurance: p.baseEndurance,
+          currentBiomeId: p.currentBiomeId, createdAt: p.createdAt.toISOString(),
+          totalCasts: p.totalCasts, totalFishCaught: p.totalFishCaught,
+        };
+      }),
       total: Number(total[0]?.count ?? 0),
       page, limit,
     };
+  });
+
+  app.post('/api/admin/players/grant-all', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const body = z.object({
+      gold: z.number().int().min(0).optional().default(0),
+      relics: z.number().int().min(0).optional().default(0),
+      fragments: z.number().int().min(0).optional().default(0),
+      reason: z.string().max(120).optional().default('全服补偿'),
+    }).parse(req.body as any);
+    if (body.gold <= 0 && body.relics <= 0 && body.fragments <= 0) {
+      throw new AppError('VALIDATION_ERROR', '请至少填写一项发放数值。');
+    }
+    const updated = await db.update(schema.players).set({
+      gold: sql`${schema.players.gold} + ${body.gold}`,
+      relics: sql`${schema.players.relics} + ${body.relics}`,
+      fragments: sql`${schema.players.fragments} + ${body.fragments}`,
+    }).where(sql`NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND (a.email LIKE '%@bot.reelax.local' OR a.email LIKE '%@system.reelax.local'))`).returning({ id: schema.players.id });
+    await audit(ADMIN_USERNAME, 'player.grant_all', 'player', 'all', { ...body, affected: updated.length });
+    return { success: true, affected: updated.length };
+  });
+
+  app.post('/api/admin/players/:playerId/grant-fish', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = z.string().uuid().parse((req.params as any).playerId);
+    const body = adminFishGrantInput.parse(req.body);
+    return grantFishToPlayer(playerId, body, ADMIN_USERNAME);
+  });
+
+  app.post('/api/admin/players/:playerId/grant-items', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const body = z.object({
+      chestId: z.string().optional().nullable().default(null),
+      chestQuantity: z.number().int().min(0).max(10000).optional().default(0),
+      itemId: z.string().optional().nullable().default(null),
+      itemQuantity: z.number().int().min(0).max(100000).optional().default(0),
+    }).parse(req.body as any);
+    const p = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
+    if (!p) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。');
+    if (body.chestId && body.chestQuantity > 0) {
+      await db.insert(schema.playerChests)
+        .values({ playerId, chestId: body.chestId, quantity: body.chestQuantity })
+        .onConflictDoUpdate({
+          target: [schema.playerChests.playerId, schema.playerChests.chestId],
+          set: { quantity: sql`${schema.playerChests.quantity} + ${body.chestQuantity}` },
+        });
+    }
+    if (body.itemId && body.itemQuantity > 0) {
+      const key = `player-items:${playerId}`;
+      const row = (await db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, key)))[0];
+      const counts = row?.value && typeof row.value === 'object' ? { ...(row.value as Record<string, number>) } : {};
+      counts[body.itemId] = Number(counts[body.itemId] ?? 0) + body.itemQuantity;
+      await db.insert(schema.globalSettings).values({ key, value: counts })
+        .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: counts, updatedAt: new Date() } });
+    }
+    await audit(ADMIN_USERNAME, 'player.grant_items', 'player', playerId, body);
+    return { success: true };
+  });
+
+  app.post('/api/admin/players/:playerId/leaderboard-exclude', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const excluded = z.boolean().parse((req.body as any)?.excluded);
+    await setLeaderboardExcluded(playerId, excluded);
+    if (excluded) await purgePlayerCompetitionData(playerId);
+    await audit(ADMIN_USERNAME, 'player.leaderboard_exclude', 'player', playerId, { excluded });
+    return { success: true, leaderboardExcluded: excluded };
+  });
+
+  app.post('/api/admin/players/:playerId/market-access', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const status = z.enum(['enabled', 'disabled']).parse((req.body as any)?.status);
+    await db.update(schema.players).set({ marketAccessStatus: status }).where(eq(schema.players.id, playerId));
+    await audit(ADMIN_USERNAME, 'player.market_access', 'player', playerId, { status });
+    return { success: true, marketAccessStatus: status };
   });
 
   app.post('/api/admin/players/:playerId/grant', async (req, reply) => {
@@ -198,6 +556,71 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     }).where(eq(schema.players.id, playerId));
     await audit(ADMIN_USERNAME, 'player.set_level', 'player', playerId, { from: p.level, to: body.level, statPointsGranted });
     return { success: true, statPointsGranted };
+  });
+
+  app.post('/api/admin/players/:playerId/stats', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const body = z.object({
+      strength: z.number().int().min(0).max(1_000_000),
+      intelligence: z.number().int().min(0).max(1_000_000),
+      luck: z.number().int().min(0).max(1_000_000),
+      endurance: z.number().int().min(0).max(1_000_000),
+    }).parse(req.body as any);
+    const p = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
+    if (!p) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。');
+    await db.update(schema.players).set({
+      baseStrength: body.strength,
+      baseIntelligence: body.intelligence,
+      baseLuck: body.luck,
+      baseEndurance: body.endurance,
+    }).where(eq(schema.players.id, playerId));
+    await audit(ADMIN_USERNAME, 'player.set_stats', 'player', playerId, {
+      from: { strength: p.baseStrength, intelligence: p.baseIntelligence, luck: p.baseLuck, endurance: p.baseEndurance },
+      to: body,
+    });
+    return { success: true };
+  });
+
+  app.get('/api/admin/players/:playerId/probability', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const p = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
+    if (!p) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
+    const row = (await db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, playerProbabilityKey(playerId))))[0];
+    const value = row?.value as any;
+    return {
+      playerId,
+      nickname: p.nickname,
+      rarityMultipliers: value?.rarityMultipliers ?? {},
+      categoryMultipliers: value?.categoryMultipliers ?? {},
+      defaults: { rarityWeights: FISH_RARITY_WEIGHTS, categoryWeights: FISHING_CATEGORY_WEIGHTS },
+      updatedAt: row?.updatedAt?.toISOString?.() ?? null,
+      serverTime: new Date().toISOString(),
+    };
+  });
+
+  app.put('/api/admin/players/:playerId/probability', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const body = z.object({
+      rarityMultipliers: z.record(z.string(), z.number().min(0).max(1000)),
+      categoryMultipliers: z.object({
+        relic: z.number().min(0).max(1000).optional(),
+        gear: z.number().min(0).max(1000).optional(),
+        chest: z.number().min(0).max(1000).optional(),
+      }),
+    }).parse(req.body as any);
+    const p = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
+    if (!p) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
+    const rarityMultipliers: Record<string, number> = {};
+    for (const rarity of RARITY_ORDER) rarityMultipliers[rarity] = Number(body.rarityMultipliers[rarity] ?? 1);
+    const value = { rarityMultipliers, categoryMultipliers: body.categoryMultipliers };
+    await db.insert(schema.globalSettings).values({ key: playerProbabilityKey(playerId), value })
+      .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value, updatedAt: new Date() } });
+    await ensurePlayerProbabilityOverrides(playerId, true);
+    await audit(ADMIN_USERNAME, 'player.set_probability', 'player', playerId, value);
+    return { success: true };
   });
 
   app.post('/api/admin/players/:playerId/ban', async (req, reply) => {
@@ -256,7 +679,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   // ============ CDK codes ============
   app.get('/api/admin/cdks', async (req, reply) => {
-    await requireAdmin(req, reply);
+    await requireOpsAdmin(req, reply);
     const rows = await db.select().from(schema.cdkCodes).orderBy(desc(schema.cdkCodes.createdAt)).limit(100);
     return { items: rows.map((c) => ({
       code: c.code, kind: c.kind, payload: c.payload, maxRedemptions: c.maxRedemptions,
@@ -265,7 +688,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/admin/cdks', async (req, reply) => {
-    await requireAdmin(req, reply);
+    const session = await requireOpsAdmin(req, reply);
     const body = z.object({
       count: z.number().int().min(1).max(100).default(1),
       kind: z.string().default('reward'),
@@ -274,47 +697,131 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       fragments: z.number().int().optional().default(0),
       chestId: z.string().optional().nullable().default(null),
       chestQuantity: z.number().int().optional().default(1),
-      maxRedemptions: z.number().int().min(1).max(1000).default(1),
+      itemId: z.string().optional().nullable().default(null),
+      itemQuantity: z.number().int().min(0).optional().default(0),
+      dualRodEarlyAccess: z.boolean().optional().default(false),
+      maxRedemptions: z.number().int().min(1).max(100000).default(1),
       expiresDays: z.number().int().optional().nullable().default(null),
-      prefix: z.string().max(8).optional().default('ARC'),
+      prefix: z.string().max(12).optional().default('ARC'),
+      customCode: z.string().trim().max(32).optional().nullable().default(null),
+      allowedPlayerPublicIds: z.array(z.number().int().positive()).max(500).optional().default([]),
     }).parse(req.body as any);
+    const allowedIds = [...new Set(body.allowedPlayerPublicIds)];
+    let allowedPlayers: Array<{ publicId: number; nickname: string }> = [];
+    if (allowedIds.length > 0) {
+      const foundPlayers = await db.select({
+        publicId: schema.players.publicId,
+        nickname: schema.players.nickname,
+      }).from(schema.players).where(inArray(schema.players.publicId, allowedIds));
+      const foundSet = new Set(foundPlayers.map((p) => Number(p.publicId)));
+      const missing = allowedIds.filter((id) => !foundSet.has(id));
+      if (missing.length > 0) {
+        throw new AppError('PLAYER_NOT_FOUND', `以下玩家 ID 不存在：${missing.join(', ')}`, 400);
+      }
+      allowedPlayers = foundPlayers.map((p) => ({ publicId: Number(p.publicId), nickname: p.nickname }));
+    }
     const codes: string[] = [];
     const rows = [];
-    for (let i = 0; i < body.count; i++) {
-      const code = `${body.prefix.toUpperCase()}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const totalToCreate = body.customCode ? 1 : body.count;
+    for (let i = 0; i < totalToCreate; i++) {
+      const code = body.customCode
+        ? body.customCode.toUpperCase()
+        : `${body.prefix.toUpperCase()}-${randomUUID().slice(0, 8).toUpperCase()}`;
       codes.push(code);
       rows.push({
         code,
         kind: body.kind,
         payload: {
           gold: body.gold, relics: body.relics, fragments: body.fragments,
-          chestId: body.chestId, quantity: body.chestQuantity,
+          chestId: body.chestId || null, quantity: body.chestQuantity, chestQuantity: body.chestQuantity,
+          itemId: body.itemId || null, itemQuantity: body.itemQuantity,
+          dualRodEarlyAccess: body.dualRodEarlyAccess,
+          ...(allowedIds.length > 0 ? { allowedPlayerPublicIds: allowedIds, allowedPlayers } : {}),
         },
         maxRedemptions: body.maxRedemptions,
         expiresAt: body.expiresDays ? new Date(Date.now() + body.expiresDays * 86400000) : null,
       });
     }
     await db.insert(schema.cdkCodes).values(rows as any);
+    await audit(session.username, 'cdk.create', 'cdk', codes[0] ?? 'batch', { count: codes.length, maxRedemptions: body.maxRedemptions, allowedPlayerPublicIds: allowedIds });
     return { codes };
   });
 
   app.post('/api/admin/cdks/:code/revoke', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const code = String((req.params as any).code);
-    await db.delete(schema.cdkCodes).where(eq(schema.cdkCodes.code, code));
+    const session = await requireOpsAdmin(req, reply);
+    const code = decodeURIComponent(String((req.params as any).code));
+    await db.transaction(async (tx) => {
+      await tx.delete(schema.cdkRedemptions).where(eq(schema.cdkRedemptions.code, code));
+      await tx.delete(schema.cdkCodes).where(eq(schema.cdkCodes.code, code));
+    });
+    await audit(session.username, 'cdk.revoke', 'cdk', code, {});
     return { success: true };
   });
 
   // ============ events ============
-  app.post('/api/admin/events/sacrifice/round', async (req, reply) => {
-    await requireAdmin(req, reply);
+  app.get('/api/admin/events/sacrifice/info', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const now = new Date();
+    const [counts, schedule, activeSurge] = await Promise.all([
+      countServerPlayersForSacrifice(),
+      loadArcaneSacrificeSchedule(),
+      getActiveArcaneSurge(db, now),
+    ]);
+    const today = chinaDate(now);
+    const openRound = (await db.select().from(schema.arcaneSacrificeRounds)
+      .where(and(eq(schema.arcaneSacrificeRounds.dayDate, today), eq(schema.arcaneSacrificeRounds.status, 'open')))
+      .orderBy(asc(schema.arcaneSacrificeRounds.roundNumber))
+      .limit(1))[0] ?? null;
+    return {
+      players: counts,
+      schedule,
+      activeSurge: activeSurge
+        ? { isActive: true, startedAt: activeSurge.startedAt.toISOString(), endsAt: activeSurge.endsAt.toISOString() }
+        : { isActive: false, startedAt: null, endsAt: null },
+      targets: {
+        fish: computeArcaneSacrificeTarget('fish', counts.total),
+        gold: computeArcaneSacrificeTarget('gold', counts.total),
+        relic: computeArcaneSacrificeTarget('relic', counts.total),
+      },
+      openRound: openRound ? {
+        id: openRound.id,
+        roundNumber: openRound.roundNumber,
+        resourceType: openRound.resourceType,
+        target: openRound.target,
+        progress: openRound.progress,
+      } : null,
+    };
+  });
+
+  app.put('/api/admin/events/sacrifice/schedule', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
     const body = z.object({
-      resourceType: z.enum(['fish', 'gold', 'relic']),
-      target: z.number().int().min(1),
+      round1Time: z.string().regex(/^\d{1,2}:\d{2}$/),
+      round1FillTime: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
+      round2Time: z.string().regex(/^\d{1,2}:\d{2}$/),
+      round2FillTime: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
       surgeHours: z.number().int().min(1).max(24).default(4),
     }).parse(req.body as any);
-    // close any open round
-    await db.update(schema.arcaneSacrificeRounds).set({ status: 'completed', completedAt: new Date(), effectEndsAt: new Date() }).where(eq(schema.arcaneSacrificeRounds.status, 'open'));
+    const saved = await saveArcaneSacrificeSchedule(body);
+    await audit(session.username, 'sacrifice.schedule.update', 'setting', ARCANE_SACRIFICE_SCHEDULE_KEY, { ...saved });
+    return { success: true, schedule: saved };
+  });
+
+  app.post('/api/admin/events/sacrifice/round', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const body = z.object({
+      resourceType: z.enum(['fish', 'gold', 'relic']),
+      target: z.number().int().min(0).optional(),
+      surgeHours: z.number().int().min(1).max(24).default(4),
+    }).parse(req.body as any);
+    const counts = await countServerPlayersForSacrifice();
+    const resolvedTarget = body.target && body.target > 0
+      ? body.target
+      : computeArcaneSacrificeTarget(body.resourceType, counts.total);
+    // close any open round without creating a bogus completed surge entry
+    await db.update(schema.arcaneSacrificeRounds)
+      .set({ status: 'closed', completedAt: new Date(), effectEndsAt: null })
+      .where(eq(schema.arcaneSacrificeRounds.status, 'open'));
     const today = chinaDate();
     const existing = await db.select().from(schema.arcaneSacrificeRounds).where(eq(schema.arcaneSacrificeRounds.dayDate, today));
     const roundNumber = existing.length + 1;
@@ -323,29 +830,55 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       roundNumber,
       cycleOrdinal: roundNumber,
       resourceType: body.resourceType,
-      target: body.target,
+      target: resolvedTarget,
       progress: 0,
       status: 'open',
       opensAt: new Date(),
     });
-    return { success: true, roundNumber };
+    return { success: true, roundNumber, target: resolvedTarget, totalPlayers: counts.total };
   });
 
   app.post('/api/admin/events/sacrifice/complete', async (req, reply) => {
-    await requireAdmin(req, reply);
+    await requireOpsAdmin(req, reply);
     const round = (await db.select().from(schema.arcaneSacrificeRounds).where(eq(schema.arcaneSacrificeRounds.status, 'open')).orderBy(asc(schema.arcaneSacrificeRounds.roundNumber)).limit(1))[0];
     if (!round) throw new AppError('NO_OPEN_ROUND', '当前没有进行中的轮次。');
+    const now = new Date();
+    const stackedEndsAt = await computeStackedSurgeEndsAt(db, now);
     await db.update(schema.arcaneSacrificeRounds).set({
-      status: 'completed', completedAt: new Date(),
+      status: 'completed',
+      completedAt: now,
       progress: round.target,
-      effectEndsAt: new Date(Date.now() + 4 * 3600 * 1000),
+      effectEndsAt: stackedEndsAt,
     }).where(eq(schema.arcaneSacrificeRounds.id, round.id));
-    return { success: true };
+    invalidateArcaneSurgeWeatherCache();
+    await settleArcaneRound(round.id).catch((e) => console.error('[admin] settleArcaneRound error', e));
+    return { success: true, effectEndsAt: stackedEndsAt.toISOString() };
+  });
+
+  // ============ golden tide (千金引潮) ============
+  app.get('/api/admin/events/golden-tide', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    return getGoldenTideOverview(null);
+  });
+
+  app.put('/api/admin/events/golden-tide/config', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const saved = await saveGoldenTideConfig(req.body ?? {});
+    await audit(session.username, 'golden_tide.config.update', 'setting', 'golden-tide:config', { ...saved });
+    return { success: true, config: saved };
+  });
+
+  app.delete('/api/admin/events/golden-tide/biomes/:biomeId', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const biomeId = String((req.params as any).biomeId);
+    const res = await adminResetGoldenTideBiome(biomeId);
+    await audit(session.username, 'golden_tide.biome.reset', 'biome', biomeId, res);
+    return { success: true, ...res };
   });
 
   // ============ weather / content control ============
   app.post('/api/admin/weather/override', async (req, reply) => {
-    await requireAdmin(req, reply);
+    await requireOpsAdmin(req, reply);
     const body = z.object({ weatherId: z.string(), biomeId: z.string().optional().nullable().default(null) }).parse(req.body as any);
     const key = body.biomeId ? `weatherOverride:${body.biomeId}` : 'weatherOverride:all';
     await db.insert(schema.globalSettings).values({ key, value: { weatherId: body.weatherId, setAt: new Date().toISOString() } })
@@ -354,7 +887,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/admin/weather/clear-override', async (req, reply) => {
-    await requireAdmin(req, reply);
+    await requireOpsAdmin(req, reply);
     const biomeId = (req.body as any)?.biomeId ?? null;
     const key = biomeId ? `weatherOverride:${biomeId}` : 'weatherOverride:all';
     await db.delete(schema.globalSettings).where(eq(schema.globalSettings.key, key));
@@ -483,53 +1016,60 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   // ============ announcements ============
   app.get('/api/admin/announcements', async (req, reply) => {
-    await requireAdmin(req, reply);
+    await requireOpsAdmin(req, reply);
     return { items: await db.select().from(schema.announcements).orderBy(desc(schema.announcements.createdAt)).limit(100) };
   });
 
   app.post('/api/admin/announcements', async (req, reply) => {
-    await requireAdmin(req, reply);
+    const session = await requireOpsAdmin(req, reply);
     const body = z.object({ title: z.string().min(1).max(80), body: z.string().min(1).max(4000), level: z.enum(['info','success','warning','danger']).default('info'), expiresAt: z.string().datetime().nullable().optional() }).parse(req.body as any);
     const row = (await db.insert(schema.announcements).values({ title: body.title, body: body.body, level: body.level, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null }).returning())[0];
-    await audit(ADMIN_USERNAME, 'announcement.create', 'announcement', row.id, { title: row.title });
+    await audit(session.username, 'announcement.create', 'announcement', row.id, { title: row.title });
     return { item: row };
   });
 
   app.put('/api/admin/announcements/:announcementId', async (req, reply) => {
-    await requireAdmin(req, reply);
+    const session = await requireOpsAdmin(req, reply);
     const id = String((req.params as any).announcementId);
     const body = z.object({ title: z.string().min(1).max(80).optional(), body: z.string().min(1).max(4000).optional(), level: z.enum(['info','success','warning','danger']).optional(), isActive: z.boolean().optional() }).parse(req.body as any);
     const row = (await db.update(schema.announcements).set(body).where(eq(schema.announcements.id, id)).returning())[0];
     if (!row) throw new AppError('ANNOUNCEMENT_NOT_FOUND', '公告不存在。', 404);
-    await audit(ADMIN_USERNAME, 'announcement.update', 'announcement', id, body);
+    await audit(session.username, 'announcement.update', 'announcement', id, body);
     return { item: row };
   });
 
   app.delete('/api/admin/announcements/:announcementId', async (req, reply) => {
-    await requireAdmin(req, reply);
+    const session = await requireOpsAdmin(req, reply);
     const id = String((req.params as any).announcementId);
     const row = (await db.delete(schema.announcements).where(eq(schema.announcements.id, id)).returning())[0];
     if (!row) throw new AppError('ANNOUNCEMENT_NOT_FOUND', '公告不存在。', 404);
-    await audit(ADMIN_USERNAME, 'announcement.delete', 'announcement', id, { title: row.title });
+    await audit(session.username, 'announcement.delete', 'announcement', id, { title: row.title });
     return { success: true };
   });
 
   // ============ settings ============
   app.get('/api/admin/settings', async (req, reply) => {
     await requireAdmin(req, reply);
-    return { items: await db.select().from(schema.globalSettings).orderBy(asc(schema.globalSettings.key)) };
+    const rows = await db.select().from(schema.globalSettings).orderBy(asc(schema.globalSettings.key));
+    return { items: filterVisibleAdminSettings(rows) };
   });
 
   app.put('/api/admin/settings/:key', async (req, reply) => {
-    await requireAdmin(req, reply);
+    const session = await requireAdmin(req, reply);
     const key = String((req.params as any).key);
+    if (key === 'admin-rmt-reviews' || key === 'admin.opsAccounts' || key === 'leaderboard-excluded-players' || key === ARCANE_SACRIFICE_SCHEDULE_KEY || key.startsWith('event.buff.') || key.startsWith('golden-tide:')) {
+      throw new AppError('SETTING_PROTECTED', '请通过专用管理面板修改该配置。', 403);
+    }
     const body = z.object({ value: z.unknown() }).parse(req.body as any);
     const row = (await db.insert(schema.globalSettings).values({ key, value: body.value })
       .onConflictDoUpdate({ target: [schema.globalSettings.key], set: { value: body.value, updatedAt: new Date() } }).returning())[0];
+    if (key === SAME_IP_TRADE_SETTING_KEY) {
+      invalidateSameIpTradeConfigCache();
+    }
     const auditValue = key === 'mail.smtp' && body.value && typeof body.value === 'object'
       ? { ...(body.value as Record<string, unknown>), password: body.value && (body.value as any).password ? '***' : '' }
       : body.value;
-    await audit(ADMIN_USERNAME, 'setting.update', 'setting', key, { value: auditValue });
+    await audit(session.username, 'setting.update', 'setting', key, { value: auditValue });
     return { item: row };
   });
 
@@ -543,7 +1083,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   // ============ market / social oversight ============
   app.get('/api/admin/market/orders', async (req, reply) => {
-    await requireAdmin(req, reply);
+    await requireOpsAdmin(req, reply);
     const rows = await db.select().from(schema.marketOrders).orderBy(desc(schema.marketOrders.createdAt)).limit(200);
     const owners = await db.select({ id: schema.players.id, nickname: schema.players.nickname, publicId: schema.players.publicId }).from(schema.players);
     const ownerMap = new Map(owners.map((o) => [o.id, o]));
@@ -551,23 +1091,358 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/admin/market/orders/:orderId/cancel', async (req, reply) => {
-    await requireAdmin(req, reply);
+    const session = await requireOpsAdmin(req, reply);
     const id = String((req.params as any).orderId);
-    const row = (await db.update(schema.marketOrders).set({ status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date() }).where(eq(schema.marketOrders.id, id)).returning())[0];
-    if (!row) throw new AppError('ORDER_NOT_FOUND', '订单不存在。', 404);
-    await audit(ADMIN_USERNAME, 'market.order.cancel', 'market_order', id);
+    await closeMarketOrder(id);
+    await audit(session.username, 'market.order.cancel', 'market_order', id);
     return { success: true };
   });
 
   app.get('/api/admin/social/overview', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const [guilds, boats, guildMembersCounts, boatMembersCounts, players, boatDefs, biomes] = await Promise.all([
+      db.select().from(schema.guilds)
+        .where(sql`NOT EXISTS (SELECT 1 FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = ${schema.guilds.leaderId} AND a.email LIKE '%@bot.reelax.local')`)
+        .orderBy(desc(schema.guilds.createdAt)).limit(200),
+      db.select().from(schema.partyBoats).orderBy(desc(schema.partyBoats.createdAt)).limit(200),
+      db.select({ guildId: schema.guildMembers.guildId, count: sql<number>`count(*)::int` }).from(schema.guildMembers).groupBy(schema.guildMembers.guildId),
+      db.select({ boatId: schema.partyBoatMembers.boatId, count: sql<number>`count(*)::int` }).from(schema.partyBoatMembers).groupBy(schema.partyBoatMembers.boatId),
+      db.select({ id: schema.players.id, nickname: schema.players.nickname, publicId: schema.players.publicId }).from(schema.players),
+      db.select().from(schema.boatDefinitions).orderBy(asc(schema.boatDefinitions.orderIndex)),
+      db.select({ id: schema.biomes.id, name: schema.biomes.name, orderIndex: schema.biomes.orderIndex }).from(schema.biomes).orderBy(asc(schema.biomes.orderIndex)),
+    ]);
+    const guildMemberMap = new Map(guildMembersCounts.map((m) => [m.guildId, Number(m.count)]));
+    const boatMemberMap = new Map(boatMembersCounts.map((m) => [m.boatId, Number(m.count)]));
+    const playerMap = new Map(players.map((p) => [p.id, p]));
+    const defMap = new Map(boatDefs.map((d) => [d.id, d]));
+    const biomeMap = new Map(biomes.map((b) => [b.id, b.name]));
+
+    return {
+      guilds: guilds.map((g) => {
+        const memberCount = guildMemberMap.get(g.id) ?? 0;
+        const leader = memberCount > 0 ? playerMap.get(g.leaderId) : null;
+        return {
+          ...g,
+          memberCount,
+          isUnclaimed: memberCount === 0,
+          leaderNickname: leader?.nickname ?? null,
+          leaderPublicId: leader?.publicId ?? null,
+        };
+      }),
+      boats: boats.map((b) => {
+        const memberCount = boatMemberMap.get(b.id) ?? 0;
+        const captain = memberCount > 0 ? playerMap.get(b.captainId) : null;
+        const def = defMap.get(b.boatDefinitionId);
+        return {
+          ...b,
+          memberCount,
+          capacity: def?.capacity ?? 3,
+          boatDefName: def?.name ?? b.boatDefinitionId,
+          biomeName: biomeMap.get(b.biomeId) ?? b.biomeId,
+          isUnclaimed: memberCount === 0,
+          captainNickname: captain?.nickname ?? null,
+          captainPublicId: captain?.publicId ?? null,
+        };
+      }),
+      boatDefinitions: boatDefs.map((d) => ({
+        id: d.id,
+        name: d.name,
+        capacity: d.capacity,
+        crewExperienceBonusBasisPoints: d.crewExperienceBonusBasisPoints,
+      })),
+      biomes: biomes.map((b) => ({ id: b.id, name: b.name })),
+    };
+  });
+
+  app.post('/api/admin/social/guilds/empty', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const body = z.object({
+      name: z.string().trim().max(24).optional().default(''),
+      tag: z.string().trim().max(8).optional().default(''),
+      publicDescription: z.string().trim().max(120).optional().default(''),
+      level: z.number().int().min(1).max(100).optional().default(1),
+      treasuryGold: z.number().int().min(0).optional().default(0),
+      taxRatePercent: z.number().int().min(0).max(30).optional().default(0),
+      recruitmentMode: z.enum(['open', 'approval', 'closed']).optional().default('open'),
+    }).parse((req.body ?? {}) as any);
+
+    const placeholderLeaderId = await ensureOfficialBuybackPlayerId();
+    const existingGuilds = await db.select({ name: schema.guilds.name, tag: schema.guilds.tag }).from(schema.guilds);
+    const usedNames = new Set(existingGuilds.map((g) => g.name));
+    const usedTags = new Set(existingGuilds.map((g) => g.tag));
+
+    let name = body.name;
+    let tag = body.tag;
+    if (!name) {
+      for (let i = 1; i <= 9999; i += 1) {
+        const cand = `奥术公会#${String(i).padStart(2, '0')}`;
+        if (!usedNames.has(cand)) { name = cand; break; }
+      }
+    }
+    if (!tag) {
+      for (let i = 1; i <= 9999; i += 1) {
+        const cand = `新会${String(i).padStart(2, '0')}`;
+        if (!usedTags.has(cand)) { tag = cand; break; }
+      }
+    }
+    if (name.length < 2) throw new AppError('VALIDATION_ERROR', '公会名称至少需要 2 个字符。');
+    if (tag.length < 1) throw new AppError('VALIDATION_ERROR', '公会简称不能为空。');
+    if (usedNames.has(name) || usedTags.has(tag)) throw new AppError('GUILD_EXISTS', '公会名称或简称已被使用。');
+
+    const created = await db.transaction(async (tx) => {
+      const [g] = await tx.insert(schema.guilds).values({
+        name,
+        tag,
+        publicDescription: body.publicDescription || '官方创建的 0 人空置公会，首位加入的玩家将成为会长。',
+        level: body.level,
+        treasuryGold: body.treasuryGold,
+        taxRatePercent: body.taxRatePercent,
+        recruitmentMode: body.recruitmentMode,
+        leaderId: placeholderLeaderId,
+      }).returning();
+      for (const type of ['strength', 'luck', 'experience', 'members', 'treasure']) {
+        await tx.insert(schema.guildTotems).values({ guildId: g!.id, type });
+      }
+      return g!;
+    });
+
+    await audit(session.username, 'social.guild.create_empty', 'guild', created.id, {
+      name: created.name,
+      tag: created.tag,
+      level: created.level,
+      treasuryGold: created.treasuryGold,
+    });
+    return { success: true, guild: created };
+  });
+
+  app.delete('/api/admin/social/guilds/:guildId', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const guildId = z.string().uuid().parse((req.params as any).guildId);
+    const existing = (await db.select().from(schema.guilds).where(eq(schema.guilds.id, guildId)).limit(1))[0];
+    if (!existing) throw new AppError('NOT_FOUND', '公会不存在。', 404);
+    await db.delete(schema.guilds).where(eq(schema.guilds.id, guildId));
+    await audit(session.username, 'social.guild.delete', 'guild', guildId, { name: existing.name, tag: existing.tag });
+    return { success: true };
+  });
+
+  app.post('/api/admin/social/boats/empty', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const body = z.object({
+      name: z.string().trim().max(24).optional().default(''),
+      boatDefinitionId: z.string().trim().max(64).optional().default(''),
+      biomeId: z.string().trim().max(16).optional().default('b_001'),
+      visibility: z.enum(['public', 'private']).optional().default('public'),
+      isPermanent: z.boolean().optional().default(true),
+      rentalHours: z.number().int().min(1).max(720).optional().default(24),
+    }).parse((req.body ?? {}) as any);
+
+    const [placeholderCaptainId, boatDefs, existingBoats] = await Promise.all([
+      ensureOfficialBuybackPlayerId(),
+      db.select().from(schema.boatDefinitions).orderBy(asc(schema.boatDefinitions.orderIndex)),
+      db.select({ name: schema.partyBoats.name, joinCode: schema.partyBoats.joinCode }).from(schema.partyBoats),
+    ]);
+    const selectedDef = (body.boatDefinitionId ? boatDefs.find((d) => d.id === body.boatDefinitionId) : null) ?? boatDefs[boatDefs.length - 1] ?? boatDefs[0];
+    if (!selectedDef) throw new AppError('BOAT_DEF_NOT_FOUND', '未找到可用的船只类型。');
+
+    const usedNames = new Set(existingBoats.map((b) => b.name));
+    const usedCodes = new Set(existingBoats.map((b) => b.joinCode));
+    let name = body.name;
+    if (!name) {
+      for (let i = 1; i <= 9999; i += 1) {
+        const cand = `奥术组队船#${String(i).padStart(2, '0')}`;
+        if (!usedNames.has(cand)) { name = cand; break; }
+      }
+    }
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let joinCode = '';
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      let cand = '';
+      for (let j = 0; j < 6; j += 1) cand += chars[Math.floor(Math.random() * chars.length)]!;
+      if (!usedCodes.has(cand)) { joinCode = cand; break; }
+    }
+    if (!joinCode) joinCode = randomBytes(3).toString('hex').toUpperCase();
+
+    const now = new Date();
+    const [created] = await db.insert(schema.partyBoats).values({
+      captainId: placeholderCaptainId,
+      name,
+      boatDefinitionId: selectedDef.id,
+      status: 'active',
+      visibility: body.visibility,
+      joinCode,
+      biomeId: body.biomeId || 'b_001',
+      isPermanent: body.isPermanent,
+      maintenanceDueAt: body.isPermanent ? new Date(now.getTime() + 14 * 86400_000) : null,
+      rentalEndsAt: body.isPermanent ? null : new Date(now.getTime() + body.rentalHours * 3600_000),
+    }).returning();
+
+    await audit(session.username, 'social.boat.create_empty', 'party_boat', created!.id, {
+      name: created!.name,
+      boatDefinitionId: created!.boatDefinitionId,
+      joinCode: created!.joinCode,
+      visibility: created!.visibility,
+      isPermanent: created!.isPermanent,
+    });
+    return { success: true, boat: created };
+  });
+
+  app.delete('/api/admin/social/boats/:boatId', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const boatId = z.string().uuid().parse((req.params as any).boatId);
+    const existing = (await db.select().from(schema.partyBoats).where(eq(schema.partyBoats.id, boatId)).limit(1))[0];
+    if (!existing) throw new AppError('NOT_FOUND', '组队船不存在。', 404);
+    await db.delete(schema.partyBoats).where(eq(schema.partyBoats.id, boatId));
+    await audit(session.username, 'social.boat.delete', 'party_boat', boatId, { name: existing.name, joinCode: existing.joinCode });
+    return { success: true };
+  });
+
+  // ============ AI bots & bot guilds ============
+  app.get('/api/admin/bots/overview', async (req, reply) => {
     await requireAdmin(req, reply);
-    const [guilds, boats, members] = await Promise.all([
-      db.select().from(schema.guilds).orderBy(desc(schema.guilds.level)).limit(100),
-      db.select().from(schema.partyBoats).orderBy(desc(schema.partyBoats.createdAt)).limit(100),
+    const [status, botCountRow, botGuilds, memberCounts] = await Promise.all([
+      getBotSystemStatus(),
+      db.select({
+        count: sql<number>`count(*)::int`,
+        minLevel: sql<number>`COALESCE(min(${schema.players.level}), 0)::int`,
+        maxLevel: sql<number>`COALESCE(max(${schema.players.level}), 0)::int`,
+        avgLevel: sql<number>`COALESCE(round(avg(${schema.players.level})), 0)::int`,
+      })
+        .from(schema.players)
+        .innerJoin(schema.accounts, eq(schema.players.accountId, schema.accounts.id))
+        .where(sql`${schema.accounts.email} LIKE '%@bot.reelax.local'`),
+      db.select().from(schema.guilds)
+        .where(sql`EXISTS (SELECT 1 FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = ${schema.guilds.leaderId} AND a.email LIKE '%@bot.reelax.local')`)
+        .orderBy(desc(schema.guilds.level), asc(schema.guilds.name)),
       db.select({ guildId: schema.guildMembers.guildId, count: sql<number>`count(*)::int` }).from(schema.guildMembers).groupBy(schema.guildMembers.guildId),
     ]);
-    const memberMap = new Map(members.map((m) => [m.guildId, Number(m.count)]));
-    return { guilds: guilds.map((g) => ({ ...g, memberCount: memberMap.get(g.id) ?? 0 })), boats };
+    const mMap = new Map(memberCounts.map((m) => [m.guildId, Number(m.count)]));
+    return {
+      status,
+      summary: {
+        botCount: Number(botCountRow[0]?.count ?? 0),
+        botGuildCount: botGuilds.length,
+        minLevel: Number(botCountRow[0]?.minLevel ?? 0),
+        maxLevel: Number(botCountRow[0]?.maxLevel ?? 0),
+        avgLevel: Number(botCountRow[0]?.avgLevel ?? 0),
+      },
+      guilds: botGuilds.map((g) => ({
+        id: g.id,
+        name: g.name,
+        tag: g.tag,
+        level: g.level,
+        treasuryGold: g.treasuryGold,
+        announcement: g.announcement,
+        memberCount: mMap.get(g.id) ?? 0,
+      })),
+    };
+  });
+
+  app.get('/api/admin/bots/players', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const q = (req.query ?? {}) as any;
+    const page = Math.max(1, Number(q.page ?? 1));
+    const limit = Math.min(100, Math.max(10, Number(q.limit ?? 30)));
+    const search = String(q.q ?? '').trim();
+    const guildId = String(q.guildId ?? '').trim();
+
+    const conds: any[] = [
+      sql`EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND a.email LIKE '%@bot.reelax.local')`,
+    ];
+    if (search) {
+      conds.push(sql`(${schema.players.nickname} ilike ${'%' + search + '%'} OR ${schema.players.publicId}::text like ${'%' + search + '%'})`);
+    }
+    if (guildId) {
+      conds.push(sql`EXISTS (SELECT 1 FROM guild_members gm WHERE gm.player_id = ${schema.players.id} AND gm.guild_id = ${guildId})`);
+    }
+
+    const [rows, totalRow, memberships, guilds] = await Promise.all([
+      db.select().from(schema.players).where(and(...conds)).orderBy(desc(schema.players.level), asc(schema.players.publicId)).limit(limit).offset((page - 1) * limit),
+      db.select({ count: sql<number>`count(*)::int` }).from(schema.players).where(and(...conds)),
+      db.select().from(schema.guildMembers),
+      db.select({ id: schema.guilds.id, name: schema.guilds.name, tag: schema.guilds.tag }).from(schema.guilds),
+    ]);
+    const guildMap = new Map(guilds.map((g) => [g.id, g]));
+    const memberGuildMap = new Map(memberships.map((m) => [m.playerId, guildMap.get(m.guildId) ?? null]));
+
+    return {
+      items: rows.map((p) => {
+        const g = memberGuildMap.get(p.id);
+        return {
+          id: p.id,
+          publicId: p.publicId,
+          nickname: p.nickname,
+          level: p.level,
+          gold: p.gold,
+          currentBiomeId: p.currentBiomeId,
+          totalCasts: p.totalCasts,
+          totalFishCaught: p.totalFishCaught,
+          baseStrength: p.baseStrength,
+          baseIntelligence: p.baseIntelligence,
+          baseLuck: p.baseLuck,
+          baseEndurance: p.baseEndurance,
+          guildId: g?.id ?? null,
+          guildName: g?.name ?? '无公会',
+          guildTag: g?.tag ?? '',
+        };
+      }),
+      total: Number(totalRow[0]?.count ?? 0),
+      page,
+      limit,
+    };
+  });
+
+  app.post('/api/admin/bots/toggle', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const enabled = z.boolean().parse((req.body as any)?.enabled);
+    const res = await setBotSimulationEnabled(enabled);
+    await audit(ADMIN_USERNAME, 'bots.toggle', 'bot_system', 'global', res);
+    return { success: true, ...res };
+  });
+
+  app.post('/api/admin/bots/sync-now', async (req, reply) => {
+    await requireAdmin(req, reply);
+    await runBotBootstrapAndTick(true);
+    await audit(ADMIN_USERNAME, 'bots.sync_now', 'bot_system', 'global', {});
+    return { success: true };
+  });
+
+  app.put('/api/admin/bots/guilds/:guildId', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const guildId = String((req.params as any).guildId);
+    const body = z.object({
+      name: z.string().trim().min(1).max(24).optional(),
+      tag: z.string().trim().min(1).max(8).optional(),
+      level: z.number().int().min(1).max(500).optional(),
+      announcement: z.string().max(120).optional(),
+    }).parse(req.body as any);
+    const updated = (await db.update(schema.guilds).set(body).where(eq(schema.guilds.id, guildId)).returning())[0];
+    if (!updated) throw new AppError('GUILD_NOT_FOUND', '人机公会不存在。', 404);
+    await audit(ADMIN_USERNAME, 'bots.guild.update', 'guild', guildId, body);
+    return { guild: updated };
+  });
+
+  app.put('/api/admin/bots/players/:playerId', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const body = z.object({
+      nickname: z.string().trim().min(1).max(24).optional(),
+      level: z.number().int().min(1).max(20_000).optional(),
+      gold: z.number().int().min(0).optional(),
+    }).parse(req.body as any);
+    const updated = (await db.update(schema.players).set(body).where(eq(schema.players.id, playerId)).returning())[0];
+    if (!updated) throw new AppError('PLAYER_NOT_FOUND', '人机玩家不存在。', 404);
+    await audit(ADMIN_USERNAME, 'bots.player.update', 'player', playerId, body);
+    return { player: updated };
+  });
+
+  app.delete('/api/admin/bots/players/:playerId', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const p = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
+    if (!p) throw new AppError('PLAYER_NOT_FOUND', '人机玩家不存在。', 404);
+    await db.delete(schema.accounts).where(eq(schema.accounts.id, p.accountId));
+    await audit(ADMIN_USERNAME, 'bots.player.delete', 'player', playerId, { nickname: p.nickname });
+    return { success: true };
   });
 
   app.get('/api/admin/audit', async (req, reply) => {
@@ -590,8 +1465,22 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   // ============ global buff ============
+  app.get('/api/admin/global-buffs', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const rows = await db.select().from(schema.globalBuffs).where(sql`${schema.globalBuffs.endsAt} > now()`).orderBy(desc(schema.globalBuffs.endsAt));
+    return {
+      items: rows.map((b) => ({
+        id: b.id,
+        buffType: b.buffType,
+        bonusBasisPoints: b.bonusBasisPoints,
+        startsAt: b.startsAt.toISOString(),
+        endsAt: b.endsAt.toISOString(),
+      })),
+    };
+  });
+
   app.post('/api/admin/global-buff', async (req, reply) => {
-    await requireAdmin(req, reply);
+    const session = await requireOpsAdmin(req, reply);
     const body = z.object({
       buffType: z.enum(['experience', 'gold', 'strength', 'intelligence', 'luck', 'endurance']),
       bonusBasisPoints: z.number().int(),
@@ -603,7 +1492,402 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       startsAt: new Date(),
       endsAt: new Date(Date.now() + body.durationHours * 3600 * 1000),
     });
+    await audit(session.username, 'global_buff.create', 'buff', body.buffType, body);
     return { success: true };
+  });
+
+  app.delete('/api/admin/global-buffs/:buffId', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const buffId = String((req.params as any).buffId);
+    await db.delete(schema.globalBuffs).where(eq(schema.globalBuffs.id, buffId));
+    await audit(session.username, 'global_buff.delete', 'buff', buffId);
+    return { success: true };
+  });
+
+  // ============ event buffs (manual & auto schedules) ============
+  app.get('/api/admin/event-buffs', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const [active, schedules] = await Promise.all([
+      listActiveEventBuffs(),
+      loadEventBuffSchedules(),
+    ]);
+    return { active, schedules };
+  });
+
+  app.post('/api/admin/event-buffs', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const body = z.object({
+      displayTag: z.string().trim().max(40).optional(),
+      buffType: z.enum(EVENT_BUFF_TYPES),
+      bonusBasisPoints: z.number().int().min(100).max(100_000),
+      durationMinutes: z.number().int().min(1).max(43_200),
+    }).parse(req.body as any);
+    const created = await activateEventBuff({
+      displayTag: body.displayTag,
+      buffType: body.buffType,
+      bonusBasisPoints: body.bonusBasisPoints,
+      durationMinutes: body.durationMinutes,
+      mode: 'manual',
+    });
+    await audit(session.username, 'event_buff.activate_manual', 'event_buff', created.id, body);
+    return { success: true, item: created };
+  });
+
+  app.delete('/api/admin/event-buffs/:buffId', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const buffId = String((req.params as any).buffId);
+    await revokeEventBuff(buffId);
+    await audit(session.username, 'event_buff.revoke', 'event_buff', buffId);
+    return { success: true };
+  });
+
+  app.post('/api/admin/event-buffs/schedules', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const body = z.object({
+      name: z.string().trim().min(1).max(40),
+      enabled: z.boolean().default(true),
+      buffType: z.enum(EVENT_BUFF_TYPES),
+      bonusBasisPoints: z.number().int().min(100).max(100_000),
+      durationMinutes: z.number().int().min(1).max(43_200),
+      daysOfWeek: z.array(z.number().int().min(0).max(6)).default([]),
+      startHour: z.number().int().min(0).max(23),
+      startMinute: z.number().int().min(0).max(59),
+    }).parse(req.body as any);
+    const created = await createEventBuffSchedule(body);
+    await tickEventBuffSchedules().catch(() => {});
+    await audit(session.username, 'event_buff.schedule_create', 'event_buff_schedule', created.id, body);
+    return { success: true, item: created };
+  });
+
+  app.put('/api/admin/event-buffs/schedules/:id', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const id = String((req.params as any).id);
+    const body = z.object({
+      name: z.string().trim().min(1).max(40).optional(),
+      enabled: z.boolean().optional(),
+      buffType: z.enum(EVENT_BUFF_TYPES).optional(),
+      bonusBasisPoints: z.number().int().min(100).max(100_000).optional(),
+      durationMinutes: z.number().int().min(1).max(43_200).optional(),
+      daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
+      startHour: z.number().int().min(0).max(23).optional(),
+      startMinute: z.number().int().min(0).max(59).optional(),
+    }).parse(req.body as any);
+    const updated = await updateEventBuffSchedule(id, body);
+    if (!updated) throw new AppError('NOT_FOUND', '自动开启规则不存在。', 404);
+    if (updated.enabled) await tickEventBuffSchedules().catch(() => {});
+    await audit(session.username, 'event_buff.schedule_update', 'event_buff_schedule', id, body);
+    return { success: true, item: updated };
+  });
+
+  app.delete('/api/admin/event-buffs/schedules/:id', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const id = String((req.params as any).id);
+    const deleted = await deleteEventBuffSchedule(id);
+    if (!deleted) throw new AppError('NOT_FOUND', '自动开启规则不存在。', 404);
+    await audit(session.username, 'event_buff.schedule_delete', 'event_buff_schedule', id);
+    return { success: true };
+  });
+
+  // ============ lighthouse & broadcast ============
+  app.post('/api/admin/lighthouse/light', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const minutes = z.number().int().min(1).max(43200).parse((req.body as any)?.minutes ?? 60);
+    const key = 'lighthouse-lottery-state';
+    const nextState = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key})::bigint)`);
+      const now = new Date();
+      const row = (await tx.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, key)))[0];
+      const prev = (row?.value && typeof row.value === 'object' ? row.value : {}) as any;
+      const prevMs = typeof prev.litUntil === 'string' ? Date.parse(prev.litUntil) : Number.NaN;
+      const baseMs = Number.isFinite(prevMs) ? Math.max(now.getTime(), prevMs) : now.getTime();
+      const litUntilIso = new Date(baseMs + minutes * 60_000).toISOString();
+      const state = {
+        totalContributedGold: Number(prev.totalContributedGold ?? 0),
+        currentStepGold: Number(prev.currentStepGold ?? 0),
+        litUntil: litUntilIso,
+      };
+      await tx.insert(schema.globalSettings).values({ key, value: state })
+        .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: state, updatedAt: now } });
+      await extendConvenienceEntitlementsForLighthouseTx(
+        tx,
+        Number.isFinite(prevMs) ? new Date(prevMs) : null,
+        new Date(litUntilIso),
+        now,
+      );
+      return state;
+    });
+    await audit(session.username, 'lighthouse.light', 'lighthouse', key, { minutes, litUntil: nextState.litUntil });
+    return { success: true, litUntil: nextState.litUntil };
+  });
+
+  app.post('/api/admin/broadcast', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const body = z.object({
+      message: z.string().trim().min(1).max(200),
+      minutes: z.number().int().min(1).max(1440).optional().default(30),
+    }).parse(req.body as any);
+    const now = new Date();
+    await db.insert(schema.announcements).values({
+      title: '全服通知',
+      content: body.message,
+      level: 'warning',
+      isPinned: true,
+      startsAt: now,
+      endsAt: new Date(now.getTime() + body.minutes * 60_000),
+    } as any);
+    await audit(session.username, 'broadcast.send', 'announcement', 'global', body);
+    return { success: true };
+  });
+
+  // ============ QQ whitelist ============
+  app.get('/api/admin/qq-whitelist', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const cfg = await loadQqWhitelist();
+    return {
+      enabled: cfg.enabled,
+      qqNumbers: cfg.qqNumbers,
+      count: cfg.qqNumbers.length,
+      updatedAt: cfg.updatedAt,
+    };
+  });
+
+  app.put('/api/admin/qq-whitelist', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      qqNumbers: z.array(z.string()).optional(),
+      rawText: z.string().optional(),
+      mode: z.enum(['replace', 'append', 'remove']).optional().default('replace'),
+    }).parse(req.body as any);
+    const saved = await saveQqWhitelist(body);
+    await audit(ADMIN_USERNAME, 'security.qq_whitelist.update', 'setting', 'security.qqWhitelist', {
+      enabled: saved.enabled,
+      mode: body.mode,
+      count: saved.qqNumbers.length,
+    });
+    return {
+      enabled: saved.enabled,
+      qqNumbers: saved.qqNumbers,
+      count: saved.qqNumbers.length,
+      updatedAt: saved.updatedAt,
+    };
+  });
+
+
+  // ============ RMT / Gold-transfer detection & review (倒金审查) ============
+  app.get('/api/admin/rmt/reviews', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const q = (req.query ?? {}) as any;
+    const minRatio = Math.max(1, Number(q.minRatio ?? 5));
+    const minGross = Math.max(0, Number(q.minGross ?? 100000));
+    const statusFilter = String(q.status ?? 'all');
+    const assetTypeFilter = String(q.assetType ?? 'all');
+    const limit = Math.min(300, Math.max(1, Number(q.limit ?? 100)));
+
+    const [tradeRows, reviewsMap, fishRows] = await Promise.all([
+      db.select().from(schema.marketTrades).orderBy(desc(schema.marketTrades.createdAt)).limit(2000),
+      loadRmtReviews(),
+      db.select().from(schema.fish),
+    ]);
+
+    const orderIds = [...new Set(tradeRows.flatMap((t) => [t.sellerOrderId, t.buyerOrderId]).filter((id): id is string => !!id))];
+    const playerIds = [...new Set(tradeRows.flatMap((t) => [t.sellerId, t.buyerId]).filter(Boolean))];
+
+    const [orderRows, playerRows, bannedRows] = await Promise.all([
+      orderIds.length ? db.select().from(schema.marketOrders).where(inArray(schema.marketOrders.id, orderIds)) : Promise.resolve([]),
+      playerIds.length ? db.select({
+        id: schema.players.id,
+        publicId: schema.players.publicId,
+        nickname: schema.players.nickname,
+        level: schema.players.level,
+        gold: schema.players.gold,
+        goldPenaltyTotal: schema.players.goldPenaltyTotal,
+        marketAccessStatus: schema.players.marketAccessStatus,
+      }).from(schema.players).where(inArray(schema.players.id, playerIds)) : Promise.resolve([]),
+      playerIds.length ? db.select().from(schema.bannedPlayers).where(inArray(schema.bannedPlayers.playerId, playerIds)) : Promise.resolve([]),
+    ]);
+
+    const gearIds = [...new Set(orderRows.map((o) => o.gearId).filter((id): id is string => !!id))];
+    const gearRows = gearIds.length ? await db.select().from(schema.gearItems).where(inArray(schema.gearItems.id, gearIds)) : [];
+
+    const fishMap = new Map(fishRows.map((f) => [f.id, f]));
+    const orderMap = new Map(orderRows.map((o) => [o.id, o]));
+    const gearMap = new Map(gearRows.map((g) => [g.id, g]));
+    const playerMap = new Map(playerRows.map((p) => [p.id, p]));
+    const bannedSet = new Set(bannedRows.map((b) => b.playerId));
+
+    const flaggedAll: any[] = [];
+    let pendingCount = 0;
+    let handledCount = 0;
+
+    for (const t of tradeRows) {
+      if (assetTypeFilter !== 'all' && t.assetType !== assetTypeFilter) continue;
+      const metrics = evaluateTradeRef(t, fishMap, orderMap, gearMap);
+      if (metrics.priceRatio < minRatio || metrics.gross < minGross) continue;
+
+      const review = reviewsMap[t.id] ?? null;
+      const reviewStatus = review?.status ?? 'pending';
+      if (reviewStatus === 'pending') pendingCount += 1;
+      else handledCount += 1;
+
+      if (statusFilter === 'pending' && reviewStatus !== 'pending') continue;
+      if (statusFilter === 'handled' && reviewStatus === 'pending') continue;
+
+      const seller = playerMap.get(t.sellerId);
+      const buyer = playerMap.get(t.buyerId);
+      flaggedAll.push({
+        id: t.id,
+        assetType: t.assetType,
+        assetName: metrics.assetName,
+        assetRarity: metrics.assetRarity,
+        assetQuality: metrics.assetQuality,
+        assetUpgradeLevel: metrics.assetUpgradeLevel,
+        assetUnavailable: metrics.assetUnavailable,
+        assetHistoryEstimated: metrics.assetHistoryEstimated,
+        referenceReliable: metrics.referenceReliable,
+        unitPrice: Number(t.unitPrice),
+        quantity: Number(t.quantity),
+        gross: metrics.gross,
+        refUnitValue: metrics.refUnitValue,
+        refTotalValue: metrics.refTotalValue,
+        excessGold: metrics.excessGold,
+        priceRatio: metrics.priceRatio,
+        seller: {
+          id: t.sellerId,
+          publicId: seller?.publicId ?? 0,
+          nickname: seller?.nickname ?? t.sellerId.slice(0, 8),
+          level: seller?.level ?? 0,
+          gold: Number(seller?.gold ?? 0),
+          goldPenaltyTotal: Number(seller?.goldPenaltyTotal ?? 0),
+          marketAccessStatus: seller?.marketAccessStatus ?? 'enabled',
+          isBanned: bannedSet.has(t.sellerId) || seller?.marketAccessStatus === 'banned',
+        },
+        buyer: {
+          id: t.buyerId,
+          publicId: buyer?.publicId ?? 0,
+          nickname: buyer?.nickname ?? t.buyerId.slice(0, 8),
+          level: buyer?.level ?? 0,
+          gold: Number(buyer?.gold ?? 0),
+          goldPenaltyTotal: Number(buyer?.goldPenaltyTotal ?? 0),
+          marketAccessStatus: buyer?.marketAccessStatus ?? 'enabled',
+          isBanned: bannedSet.has(t.buyerId) || buyer?.marketAccessStatus === 'banned',
+        },
+        reviewStatus,
+        review,
+        createdAt: t.createdAt.toISOString(),
+      });
+    }
+
+    return {
+      items: flaggedAll.slice(0, limit),
+      summary: { totalFlagged: flaggedAll.length, pendingCount, handledCount },
+      serverTime: new Date().toISOString(),
+    };
+  });
+
+  app.post('/api/admin/rmt/trades/:tradeId/action', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const tradeId = z.string().uuid().parse((req.params as any).tradeId);
+    const body = z.object({
+      target: z.enum(['seller', 'buyer', 'both']).default('seller'),
+      fineMultiplier: z.number().min(0).max(100).default(0),
+      fineBase: z.enum(['gross', 'excess']).default('gross'),
+      closeMarket: z.boolean().default(false),
+      banAccount: z.boolean().default(false),
+      banReason: z.string().max(200).optional().default('倒金违规'),
+      ignoreOnly: z.boolean().default(false),
+      note: z.string().max(200).optional().default(''),
+    }).parse(req.body as any);
+
+    const trade = (await db.select().from(schema.marketTrades).where(eq(schema.marketTrades.id, tradeId)))[0];
+    if (!trade) throw new AppError('TRADE_NOT_FOUND', '未找到该成交记录。', 404);
+
+    const [fishRows, orderRows] = await Promise.all([
+      trade.fishId ? db.select().from(schema.fish).where(eq(schema.fish.id, trade.fishId)) : Promise.resolve([]),
+      trade.sellerOrderId || trade.buyerOrderId
+        ? db.select().from(schema.marketOrders).where(inArray(schema.marketOrders.id, [trade.sellerOrderId, trade.buyerOrderId].filter((x): x is string => !!x)))
+        : Promise.resolve([]),
+    ]);
+    const gearIds = orderRows.map((o) => o.gearId).filter((x): x is string => !!x);
+    const gearRows = gearIds.length ? await db.select().from(schema.gearItems).where(inArray(schema.gearItems.id, gearIds)) : [];
+
+    const metrics = evaluateTradeRef(
+      trade,
+      new Map(fishRows.map((f) => [f.id, f])),
+      new Map(orderRows.map((o) => [o.id, o])),
+      new Map(gearRows.map((g) => [g.id, g])),
+    );
+
+    const baseVal = body.fineBase === 'excess' ? metrics.excessGold : metrics.gross;
+    const fineAmount = body.ignoreOnly ? 0 : computeRmtFineAmount(baseVal, body.fineMultiplier);
+
+    const targetIds = body.ignoreOnly
+      ? []
+      : body.target === 'both'
+        ? [...new Set([trade.sellerId, trade.buyerId])]
+        : body.target === 'buyer'
+          ? [trade.buyerId]
+          : [trade.sellerId];
+
+    const affectedPlayers: Array<{ playerId: string; nickname: string; goldAfter: number; marketAccessStatus: string }> = [];
+
+    await db.transaction(async (tx) => {
+      await lockRmtReviewsTx(tx);
+      const reviews = await loadRmtReviews(tx);
+      if (reviews[tradeId]?.status && reviews[tradeId].status !== 'pending') {
+        throw new AppError('RMT_ALREADY_HANDLED', '该交易已处理，不能重复处置。', 409);
+      }
+      await lockPlayersTx(tx, targetIds);
+      if (!body.ignoreOnly && targetIds.length > 0) {
+        const targetPlayers = await tx.select().from(schema.players).where(inArray(schema.players.id, targetIds)).orderBy(asc(schema.players.id));
+        for (const tp of targetPlayers) {
+          let nextMarketStatus = tp.marketAccessStatus;
+          if (body.banAccount) nextMarketStatus = 'banned';
+          else if (body.closeMarket) nextMarketStatus = 'disabled';
+
+          const [updated] = await tx.update(schema.players).set({
+            gold: sql`${schema.players.gold} - ${fineAmount}`,
+            goldPenaltyTotal: sql`${schema.players.goldPenaltyTotal} + ${fineAmount}`,
+            marketAccessStatus: nextMarketStatus,
+          }).where(eq(schema.players.id, tp.id)).returning();
+
+          if (body.banAccount) {
+            await tx.delete(schema.sessions).where(eq(schema.sessions.accountId, tp.accountId));
+            await tx.execute(sql`INSERT INTO banned_players (player_id, reason, expires_at, created_at) VALUES (${tp.id}, ${body.banReason || '倒金违规'}, NULL, now()) ON CONFLICT (player_id) DO UPDATE SET reason = EXCLUDED.reason, expires_at = EXCLUDED.expires_at`);
+          }
+
+          affectedPlayers.push({
+            playerId: tp.id,
+            nickname: tp.nickname,
+            goldAfter: Number(updated?.gold ?? tp.gold),
+            marketAccessStatus: nextMarketStatus,
+          });
+        }
+      }
+
+      reviews[tradeId] = {
+        status: body.ignoreOnly ? 'ignored' : 'penalized',
+        target: body.ignoreOnly ? null : body.target,
+        fineMultiplier: body.ignoreOnly ? 0 : body.fineMultiplier,
+        fineBase: body.fineBase,
+        fineAmount,
+        closeMarket: body.ignoreOnly ? false : body.closeMarket,
+        banAccount: body.ignoreOnly ? false : body.banAccount,
+        banReason: body.banReason,
+        note: body.note,
+        handledBy: ADMIN_USERNAME,
+        handledAt: new Date().toISOString(),
+        affectedPlayers,
+      };
+      await saveRmtReviews(reviews, tx);
+      await tx.insert(schema.adminAuditLogs).values({
+        actor: ADMIN_USERNAME, action: body.ignoreOnly ? 'rmt.ignore' : 'rmt.penalize',
+        targetType: 'market_trade', targetId: tradeId,
+        details: { ...body, fineAmount, affectedPlayers },
+      });
+    });
+
+    return { success: true, fineAmount, affectedPlayers };
   });
 
   // ============ logs ============
@@ -611,13 +1895,36 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     await requireAdmin(req, reply);
     const q = req.query as any;
     const limit = Math.min(200, Number(q.limit ?? 100));
-    const [loginLogs, redemptionLogs] = await Promise.all([
+    const [loginLogs, redemptionLogs, tradeLogs, players] = await Promise.all([
       db.select().from(schema.playerLoginLogs).orderBy(desc(schema.playerLoginLogs.createdAt)).limit(limit),
       db.select().from(schema.cdkRedemptions).orderBy(desc(schema.cdkRedemptions.redeemedAt)).limit(limit),
+      db.select().from(schema.marketTrades).orderBy(desc(schema.marketTrades.createdAt)).limit(limit),
+      db.select({ id: schema.players.id, publicId: schema.players.publicId, nickname: schema.players.nickname }).from(schema.players),
     ]);
+    const pMap = new Map(players.map((p) => [p.id, p]));
     return {
-      logins: loginLogs.map((l) => ({ playerId: l.playerId, ip: l.ip, userAgent: l.userAgent, createdAt: l.createdAt.toISOString() })),
-      redemptions: redemptionLogs.map((r) => ({ code: r.code, playerId: r.playerId, redeemedAt: r.redeemedAt.toISOString() })),
+      logins: loginLogs.map((l) => ({
+        playerId: l.playerId,
+        nickname: pMap.get(l.playerId)?.nickname ?? l.playerId.slice(0, 8),
+        ip: l.ip, userAgent: l.userAgent, createdAt: l.createdAt.toISOString(),
+      })),
+      redemptions: redemptionLogs.map((r) => ({
+        code: r.code,
+        playerId: r.playerId,
+        publicId: pMap.get(r.playerId)?.publicId ?? 0,
+        nickname: pMap.get(r.playerId)?.nickname ?? r.playerId.slice(0, 8),
+        redeemedAt: r.redeemedAt.toISOString(),
+      })),
+      trades: tradeLogs.map((t) => ({
+        id: t.id,
+        assetType: t.assetType,
+        fishId: t.fishId,
+        quantity: t.quantity,
+        unitPrice: t.unitPrice,
+        sellerNickname: pMap.get(t.sellerId)?.nickname ?? t.sellerId.slice(0, 8),
+        buyerNickname: pMap.get(t.buyerId)?.nickname ?? t.buyerId.slice(0, 8),
+        createdAt: t.createdAt.toISOString(),
+      })),
     };
   });
 }

@@ -1,8 +1,27 @@
 import { useEffect, useState } from 'react';
 import { api, apiGet, apiPost, apiPut } from '../lib/api';
-import { fmt } from '../lib/ui';
+import { fmt, RARITIES, rarityStyle } from '../lib/ui';
 
 type Toast = (message: string) => void;
+
+function RmtAsset({ item }: { item: any }) {
+  const rarity = RARITIES.find((value) => value.id === item.assetRarity);
+  const isGear = item.assetType === 'gear';
+  const upgrade = Number(item.assetUpgradeLevel);
+  const name = String(item.assetName || '交易物品');
+  const displayName = isGear && Number.isInteger(upgrade) && upgrade > 0 && !/\+\s*\d+\s*$/.test(name) ? `${name} +${upgrade}` : name;
+  const quality = item.assetQuality;
+  const style = rarity ? rarityStyle(rarity.id) : undefined;
+  return (
+    <span className="rmt-asset">
+      <span className="rmt-asset-name rmt-asset-tone" data-gradient={!!rarity && rarity.colors.length > 1} style={style}>{displayName}</span>
+      {(rarity || isGear) && <span className="rmt-asset-rarity rmt-asset-tone" data-gradient={!!rarity && rarity.colors.length > 1} style={style}>{rarity?.name || '稀有度未知'}</span>}
+      {isGear && typeof quality === 'number' && Number.isFinite(quality) && <span className="rmt-asset-detail">品质 {quality.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%</span>}
+      {isGear && item.assetUnavailable && <span className="rmt-asset-detail">已回收 / 销毁</span>}
+      {isGear && item.assetHistoryEstimated && <span className="rmt-asset-detail">历史资料恢复，待核实</span>}
+    </span>
+  );
+}
 
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
@@ -148,13 +167,20 @@ export function AdminContentTab({ toast }: { toast: Toast }) {
   );
 }
 
+const ANNOUNCEMENT_LEVEL_LABELS: Record<string, string> = {
+  info: '信息',
+  success: '成功',
+  warning: '警告',
+  danger: '紧急',
+};
+
 export function AdminAnnouncementsTab({ toast }: { toast: Toast }) {
   const { data, error, reload } = useLoad<any>('/api/admin/announcements');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [level, setLevel] = useState('info');
   const create = async () => {
-    await apiPost('/api/admin/announcements', { title, body, level });
+    await apiPost('/api/admin/announcements', { title: title.trim(), body: body.trim(), level });
     setTitle(''); setBody(''); toast('公告已发布'); await reload();
   };
   const toggle = async (item: any) => { await apiPut(`/api/admin/announcements/${item.id}`, { isActive: !item.isActive }); await reload(); };
@@ -163,19 +189,79 @@ export function AdminAnnouncementsTab({ toast }: { toast: Toast }) {
     <div className="admin-panels">
       <section className="admin-panel">
         <h3>发布全服公告</h3>
-        <div className="admin-form-card admin-form-inline">
-          <label>标题<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-          <label>正文<textarea value={body} onChange={(e) => setBody(e.target.value)} /></label>
-          <label>级别<select value={level} onChange={(e) => setLevel(e.target.value)}><option value="info">信息</option><option value="success">成功</option><option value="warning">警告</option><option value="danger">紧急</option></select></label>
-          <button className="primary-button" disabled={!title || !body} onClick={create}>发布</button>
+        <div className="admin-form-card admin-announcement-form">
+          <div className="admin-announcement-top">
+            <label className="admin-announcement-title">
+              标题
+              <input
+                value={title}
+                maxLength={80}
+                placeholder="输入公告标题…"
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
+            <label className="admin-announcement-level">
+              级别
+              <select value={level} onChange={(e) => setLevel(e.target.value)}>
+                <option value="info">信息</option>
+                <option value="success">成功</option>
+                <option value="warning">警告</option>
+                <option value="danger">紧急</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            正文
+            <textarea
+              rows={4}
+              maxLength={4000}
+              placeholder="输入全服公告正文内容…"
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </label>
+          <div className="admin-form-actions">
+            <button className="primary-button" type="button" disabled={!title.trim() || !body.trim()} onClick={create}>发布公告</button>
+          </div>
         </div>
       </section>
       {error && <div className="operation-error">{error}</div>}
       <section className="admin-panel">
-        <h3>公告列表</h3>
-        <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>标题</th><th>正文</th><th>级别</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>
-          {data?.items?.map((item: any) => <tr key={item.id}><td>{item.title}</td><td className="admin-long-cell">{item.body}</td><td>{item.level}</td><td>{item.isActive ? '展示中' : '已下线'}</td><td className="mono">{new Date(item.createdAt).toLocaleString('zh-CN')}</td><td className="admin-row-actions"><button className="secondary-button" onClick={() => toggle(item)}>{item.isActive ? '下线' : '上线'}</button><button className="danger-button" onClick={() => remove(item)}>删除</button></td></tr>)}
-        </tbody></table></div>
+        <h3>公告列表（{data?.items?.length ?? 0}）</h3>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th style={{ minWidth: 140 }}>标题</th>
+                <th>正文</th>
+                <th style={{ width: 72 }}>级别</th>
+                <th style={{ width: 82 }}>状态</th>
+                <th style={{ width: 160 }}>发布时间</th>
+                <th style={{ width: 136 }}>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(!data?.items || data.items.length === 0) && (
+                <tr><td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 24 }}>暂无公告。</td></tr>
+              )}
+              {data?.items?.map((item: any) => (
+                <tr key={item.id}>
+                  <td><b>{item.title}</b></td>
+                  <td className="admin-long-cell">{item.body}</td>
+                  <td>{ANNOUNCEMENT_LEVEL_LABELS[item.level] ?? item.level}</td>
+                  <td>{item.isActive ? '展示中' : '已下线'}</td>
+                  <td className="mono" style={{ whiteSpace: 'nowrap' }}>{new Date(item.createdAt).toLocaleString('zh-CN')}</td>
+                  <td>
+                    <div className="admin-row-actions">
+                      <button className="secondary-button" type="button" onClick={() => toggle(item)}>{item.isActive ? '下线' : '上线'}</button>
+                      <button className="danger-button" type="button" onClick={() => remove(item)}>删除</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
   );
@@ -190,21 +276,15 @@ const SETTINGS_DEFAULTS = {
     icpRecord: '粤ICP备2026111521号',
     policeRecord: '粤公网安备44040202001962号',
   },
-  'mail.smtp': {
-    enabled: false,
-    host: '',
-    port: 465,
-    secure: true,
-    user: '',
-    password: '',
-    fromName: '奥术摸鱼大师',
-    fromAddress: '',
-    replyTo: '',
-  },
   'security.registration': {
     allowRegistration: true,
-    requireEmailVerification: true,
+    requireEmailVerification: false,
     requireAgreement: true,
+  },
+  'security.sameIpTrade': {
+    enabled: true,
+    lookbackHours: 168,
+    whitelistIps: [] as string[],
   },
 };
 
@@ -212,17 +292,59 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   const { data, error, reload } = useLoad<any>('/api/admin/settings');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [branding, setBranding] = useState<any>(SETTINGS_DEFAULTS['site.branding']);
-  const [mail, setMail] = useState<any>(SETTINGS_DEFAULTS['mail.smtp']);
   const [registration, setRegistration] = useState<any>(SETTINGS_DEFAULTS['security.registration']);
-  const [testRecipient, setTestRecipient] = useState('');
-  const [testPending, setTestPending] = useState(false);
+  const [sameIpTrade, setSameIpTrade] = useState<any>(SETTINGS_DEFAULTS['security.sameIpTrade']);
+  const [sameIpWhitelistText, setSameIpWhitelistText] = useState('');
+  const [qqEnabled, setQqEnabled] = useState(true);
+  const [qqText, setQqText] = useState('');
+  const [qqCount, setQqCount] = useState(0);
+  const [qqUpdatedAt, setQqUpdatedAt] = useState<string | null>(null);
+  const [qqSaving, setQqSaving] = useState(false);
+  const loadQq = async () => {
+    try {
+      const r = await api<any>('/api/admin/qq-whitelist');
+      setQqEnabled(Boolean(r.enabled));
+      setQqText(Array.isArray(r.qqNumbers) ? r.qqNumbers.join('\n') : '');
+      setQqCount(Number(r.count ?? 0));
+      setQqUpdatedAt(r.updatedAt ?? null);
+    } catch { /* ignore */ }
+  };
+  useEffect(() => { loadQq(); }, []);
+  const saveQq = async (mode: 'replace' | 'append' | 'remove', overrideText?: string, overrideEnabled?: boolean) => {
+    setQqSaving(true);
+    try {
+      const r = await apiPut<any>('/api/admin/qq-whitelist', {
+        enabled: overrideEnabled ?? qqEnabled,
+        rawText: overrideText ?? qqText,
+        mode,
+      });
+      setQqEnabled(Boolean(r.enabled));
+      setQqText(Array.isArray(r.qqNumbers) ? r.qqNumbers.join('\n') : '');
+      setQqCount(Number(r.count ?? 0));
+      setQqUpdatedAt(r.updatedAt ?? null);
+      toast(`QQ 白名单已更新，当前共 ${r.count} 个 QQ 号`);
+    } catch (e: any) { toast(`保存失败：${e.message}`); }
+    finally { setQqSaving(false); }
+  };
+  const onQqFileUpload = (file: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result ?? '');
+      setQqText(content);
+      toast(`已读取文件「${file.name}」，请点击「覆盖保存」或「追加导入」生效`);
+    };
+    reader.readAsText(file, 'utf-8');
+  };
   useEffect(() => {
     if (!data?.items) return;
     setDrafts(Object.fromEntries(data.items.map((item: any) => [item.key, JSON.stringify(item.value)])));
     const map = new Map(data.items.map((item: any) => [item.key, item.value]));
     setBranding({ ...SETTINGS_DEFAULTS['site.branding'], ...(map.get('site.branding') as object || {}) });
-    setMail({ ...SETTINGS_DEFAULTS['mail.smtp'], ...(map.get('mail.smtp') as object || {}) });
     setRegistration({ ...SETTINGS_DEFAULTS['security.registration'], ...(map.get('security.registration') as object || {}) });
+    const mergedSameIp = { ...SETTINGS_DEFAULTS['security.sameIpTrade'], ...(map.get('security.sameIpTrade') as object || {}) };
+    setSameIpTrade(mergedSameIp);
+    setSameIpWhitelistText(Array.isArray(mergedSameIp.whitelistIps) ? mergedSameIp.whitelistIps.join('\n') : '');
   }, [data]);
   const save = async (key: string, value?: unknown) => {
     try {
@@ -232,57 +354,57 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
     } catch (e: any) { toast(e.message); }
   };
   const saveStructured = async (key: keyof typeof SETTINGS_DEFAULTS, value: any) => {
-    if (key === 'mail.smtp' && !String(value.password || '').trim()) {
-      const current = data?.items?.find((item: any) => item.key === key)?.value;
-      value = { ...value, password: current?.password || '' };
-    }
     await save(key, value);
   };
-  const sendTestMail = async () => {
-    if (!testRecipient) return;
-    setTestPending(true);
-    try {
-      await apiPost('/api/admin/mail/test', { to: testRecipient });
-      toast('测试邮件已发送，请检查收件箱');
-    } catch (e: any) { toast(`发送失败：${e.message}`); }
-    finally { setTestPending(false); }
+  const knownKeys = new Set([...Object.keys(SETTINGS_DEFAULTS), 'security.qqWhitelist', 'mail.smtp', 'bot.config']);
+  const otherSettings = (data?.items ?? []).filter((item: any) => !knownKeys.has(item.key));
+  const OTHER_SETTING_LABELS: Record<string, string> = {
+    weeklyTournamentActive: '周赛启用开关（true / false）',
   };
-  const knownKeys = new Set(Object.keys(SETTINGS_DEFAULTS));
   return (
     <div className="admin-panels">
       {error && <div className="operation-error">{error}</div>}
       <section className="admin-panel">
-        <h3>站点与社区</h3>
-        <p className="muted">这里的 QQ 群和备案信息会通过公开配置接口同步到玩家端。</p>
+        <h3>站点配置</h3>
+        <p className="muted">设置站点基础名称。</p>
         <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(240px, 1fr))', gap: 12 }}>
           <label>游戏名称<input value={branding.appName ?? ''} onChange={(e) => setBranding({ ...branding, appName: e.target.value })} /></label>
-          <label>客服邮箱<input type="email" value={branding.supportEmail ?? ''} onChange={(e) => setBranding({ ...branding, supportEmail: e.target.value })} /></label>
-          <label>QQ 群号<input value={branding.qqGroupNumber ?? ''} onChange={(e) => setBranding({ ...branding, qqGroupNumber: e.target.value })} /></label>
-          <label>QQ 群加入链接<input value={branding.qqGroupUrl ?? ''} onChange={(e) => setBranding({ ...branding, qqGroupUrl: e.target.value })} /></label>
-          <label>ICP 备案号<input value={branding.icpRecord ?? ''} onChange={(e) => setBranding({ ...branding, icpRecord: e.target.value })} /></label>
-          <label>公安备案号<input value={branding.policeRecord ?? ''} onChange={(e) => setBranding({ ...branding, policeRecord: e.target.value })} /></label>
         </div>
-        <div className="admin-toolbar"><button className="primary-button" type="button" onClick={() => saveStructured('site.branding', branding)}>保存站点配置</button></div>
+        <div className="admin-toolbar"><button className="primary-button" type="button" onClick={() => saveStructured('site.branding', { appName: branding.appName ?? '' })}>保存站点配置</button></div>
       </section>
 
       <section className="admin-panel">
-        <h3>邮件服务</h3>
-        <p className="muted">启用后，注册、找回密码和邮箱验证会通过 SMTP 发送验证码。密码只在管理员接口中读取。</p>
-        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(240px, 1fr))', gap: 12 }}>
-          <label>启用 SMTP<select value={mail.enabled ? 'true' : 'false'} onChange={(e) => setMail({ ...mail, enabled: e.target.value === 'true' })}><option value="false">未启用</option><option value="true">已启用</option></select></label>
-          <label>加密方式<select value={mail.secure ? 'true' : 'false'} onChange={(e) => setMail({ ...mail, secure: e.target.value === 'true' })}><option value="true">SSL/TLS（通常 465）</option><option value="false">STARTTLS（通常 587）</option></select></label>
-          <label>SMTP 主机<input value={mail.host ?? ''} onChange={(e) => setMail({ ...mail, host: e.target.value })} placeholder="smtp.example.com" /></label>
-          <label>端口<input type="number" value={mail.port ?? 465} onChange={(e) => setMail({ ...mail, port: Number(e.target.value) })} /></label>
-          <label>SMTP 用户<input value={mail.user ?? ''} onChange={(e) => setMail({ ...mail, user: e.target.value })} /></label>
-          <label>SMTP 密码<input type="password" value={mail.password ?? ''} onChange={(e) => setMail({ ...mail, password: e.target.value })} placeholder="留空则保留原密码" /></label>
-          <label>发件人名称<input value={mail.fromName ?? ''} onChange={(e) => setMail({ ...mail, fromName: e.target.value })} /></label>
-          <label>发件人地址<input type="email" value={mail.fromAddress ?? ''} onChange={(e) => setMail({ ...mail, fromAddress: e.target.value })} /></label>
-          <label>回复地址<input type="email" value={mail.replyTo ?? ''} onChange={(e) => setMail({ ...mail, replyTo: e.target.value })} /></label>
-        </div>
-        <div className="admin-toolbar" style={{ marginTop: 12 }}>
-          <button className="primary-button" type="button" onClick={() => saveStructured('mail.smtp', mail)}>保存邮件配置</button>
-          <input type="email" placeholder="测试收件邮箱" value={testRecipient} onChange={(e) => setTestRecipient(e.target.value)} />
-          <button className="secondary-button" type="button" disabled={!testRecipient || testPending} onClick={sendTestMail}>{testPending ? '发送中…' : '发送测试邮件'}</button>
+        <h3>QQ 白名单验证（仅交易行）</h3>
+        <p className="muted">启用后，注册已对所有邮箱开放；仅白名单内的 QQ 号对应的 QQ 邮箱（<code>QQ号@qq.com</code>）可通过交易行验证并使用交易功能，无需邮件验证码。当前已收录 <b>{qqCount}</b> 个 QQ 号{qqUpdatedAt ? `（更新于 ${new Date(qqUpdatedAt).toLocaleString('zh-CN')}）` : ''}。</p>
+        <div className="admin-form-card" style={{ display: 'grid', gap: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              启用 QQ 白名单验证
+              <select value={qqEnabled ? 'true' : 'false'} onChange={(e) => { const next = e.target.value === 'true'; setQqEnabled(next); saveQq('replace', undefined, next); }}>
+                <option value="true">已启用（不限制注册，仅白名单 QQ 邮箱可交易）</option>
+                <option value="false">已关闭</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              上传 QQ 列表文件（.txt / .csv）
+              <input type="file" accept=".txt,.csv,.text" onChange={(e) => onQqFileUpload(e.target.files?.[0] ?? null)} />
+            </label>
+          </div>
+          <label>
+            QQ 号列表（支持换行、逗号、空格分隔，也兼容直接粘贴 <code>123456@qq.com</code>）
+            <textarea
+              rows={8}
+              style={{ width: '100%', fontFamily: 'monospace', marginTop: 6 }}
+              placeholder={'12345678\n87654321\n10001@qq.com'}
+              value={qqText}
+              onChange={(e) => setQqText(e.target.value)}
+            />
+          </label>
+          <div className="admin-toolbar">
+            <button className="primary-button" type="button" disabled={qqSaving} onClick={() => saveQq('replace')}>{qqSaving ? '保存中…' : '覆盖保存白名单'}</button>
+            <button className="secondary-button" type="button" disabled={qqSaving} onClick={() => saveQq('append')}>追加导入</button>
+            <button className="danger-button" type="button" disabled={qqSaving} onClick={() => { if (window.confirm('确认清空全部 QQ 白名单？')) saveQq('replace', ''); }}>清空列表</button>
+          </div>
         </div>
       </section>
 
@@ -297,9 +419,199 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
       </section>
 
       <section className="admin-panel">
-        <h3>其他运行参数</h3>
-        <div className="admin-settings-list">
-          {data?.items?.filter((item: any) => !knownKeys.has(item.key)).map((item: any) => <div className="admin-setting-row" key={item.key}><div><b className="mono">{item.key}</b><small>值支持 JSON；对象和数组会原样保存。</small></div><input value={drafts[item.key] ?? ''} onChange={(e) => setDrafts({ ...drafts, [item.key]: e.target.value })} /><button className="primary-button" onClick={() => save(item.key)}>保存</button></div>)}
+        <h3>同 IP 交易限制</h3>
+        <p className="admin-muted" style={{ marginBottom: 10 }}>
+          开启后，近期在同一公网 IP 登录过的不同账号之间禁止直接购买装备/鱼/道具、禁止以物易物交换，且市场盘口撮合会自动跳过同 IP 买卖单（自动忽略内网/反向代理网关 IP）。
+        </p>
+        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(240px, 1fr))', gap: 12 }}>
+          <label>限制同 IP 账号交易
+            <select value={sameIpTrade.enabled ? 'true' : 'false'} onChange={(e) => setSameIpTrade({ ...sameIpTrade, enabled: e.target.value === 'true' })}>
+              <option value="true">已开启（禁止同 IP 交易）</option>
+              <option value="false">已关闭</option>
+            </select>
+          </label>
+          <label>登录 IP 回溯窗口（小时，默认 168 = 7 天）
+            <input type="number" min="1" max="8760" value={sameIpTrade.lookbackHours} onChange={(e) => setSameIpTrade({ ...sameIpTrade, lookbackHours: Number(e.target.value) || 168 })} />
+          </label>
+          <label style={{ gridColumn: '1 / -1' }}>
+            豁免白名单公网 IP（可选，每行一个，适用于同寝室/同办公室）
+            <textarea
+              rows={3}
+              style={{ width: '100%', fontFamily: 'monospace', marginTop: 6 }}
+              placeholder={'例如：\n180.152.58.242'}
+              value={sameIpWhitelistText}
+              onChange={(e) => setSameIpWhitelistText(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="admin-toolbar">
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => saveStructured('security.sameIpTrade', {
+              enabled: Boolean(sameIpTrade.enabled),
+              lookbackHours: Math.max(1, Math.min(8760, Math.round(Number(sameIpTrade.lookbackHours) || 168))),
+              whitelistIps: sameIpWhitelistText.split(/[\s,;\n]+/).map((s) => s.trim()).filter(Boolean),
+            })}
+          >
+            保存同 IP 交易限制
+          </button>
+        </div>
+      </section>
+
+      {otherSettings.length > 0 && (
+        <section className="admin-panel">
+          <h3>其他运行参数</h3>
+          <div className="admin-settings-list">
+            {otherSettings.map((item: any) => (
+              <div className="admin-setting-row" key={item.key}>
+                <div>
+                  <b className="mono">{item.key}</b>
+                  <small>{OTHER_SETTING_LABELS[item.key] ?? '值支持 JSON；对象和数组会原样保存。'}</small>
+                </div>
+                <input value={drafts[item.key] ?? ''} onChange={(e) => setDrafts({ ...drafts, [item.key]: e.target.value })} />
+                <button className="primary-button" onClick={() => save(item.key)}>保存</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function AdminOpsAdminsTab({ toast }: { toast: Toast }) {
+  const { data, error, reload } = useLoad<any>('/api/admin/ops-admins');
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<any[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [note, setNote] = useState('');
+
+  const searchPlayers = async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) { setResults([]); return; }
+    setSearching(true);
+    try {
+      const r = await apiGet<any>(`/api/admin/players?q=${encodeURIComponent(trimmed)}&limit=20`);
+      const list = (r?.players ?? []).filter((p: any) => !String(p.email ?? '').endsWith('@bot.reelax.local') && !String(p.email ?? '').endsWith('@system.reelax.local'));
+      setResults(list);
+    } catch {
+      setResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  useEffect(() => {
+    const t = setTimeout(() => { void searchPlayers(query); }, 250);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const opsIds = new Set<string>((data?.items ?? []).map((x: any) => x.playerId));
+
+  const assignOps = async (p: any) => {
+    if (!window.confirm(`确认将玩家「${p.nickname} (#${p.publicId})」指定为运营管理员？指定后将自动排除出全服排行榜。`)) return;
+    try {
+      await apiPost('/api/admin/ops-admins', { playerId: p.id, note: note.trim() });
+      toast(`已指定 ${p.nickname} 为运营管理员，并自动排除出排行榜`);
+      setNote('');
+      await reload();
+    } catch (e: any) {
+      toast(e.message || '指定失败');
+    }
+  };
+
+  const revokeOps = async (item: any, restoreLeaderboard: boolean) => {
+    const tip = restoreLeaderboard
+      ? `确认撤销「${item.nickname}」的运营管理员权限，并恢复其排行榜资格？`
+      : `确认撤销「${item.nickname}」的运营管理员权限（保持排除排行榜）？`;
+    if (!window.confirm(tip)) return;
+    try {
+      await api(`/api/admin/ops-admins/${item.playerId}?restoreLeaderboard=${restoreLeaderboard ? '1' : '0'}`, { method: 'DELETE' });
+      toast(`已撤销 ${item.nickname} 的运营权限`);
+      await reload();
+    } catch (e: any) {
+      toast(e.message || '撤销失败');
+    }
+  };
+
+  return (
+    <div className="admin-panels">
+      {error && <div className="operation-error">{error}</div>}
+      <section className="admin-panel">
+        <h3>指定玩家为运营管理员</h3>
+        <p className="admin-muted" style={{ marginBottom: 10 }}>
+          运营管理员可使用自己的游戏账号（邮箱、昵称或 ID）+ 游戏密码登录管理后台，仅可访问游戏运营模块（总览、CDK、事件与活动 Buff、公告、市场、倒金审查、社交），无权修改玩家资产/属性/爆率/站点参数。被指定的玩家将<b>自动排除出全服排行榜及个人/周赛</b>。
+        </p>
+        <div className="admin-toolbar">
+          <input
+            style={{ minWidth: 260 }}
+            placeholder="搜索真实玩家昵称 / ID / 邮箱…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <input
+            style={{ minWidth: 180 }}
+            placeholder="备注（可选，如：活动运营）"
+            maxLength={80}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <button className="secondary-button" type="button" onClick={() => searchPlayers(query)}>
+            {searching ? '搜索中…' : '搜索玩家'}
+          </button>
+        </div>
+        {results.length > 0 && (
+          <div className="admin-table-wrap" style={{ marginTop: 10 }}>
+            <table className="admin-table">
+              <thead><tr><th>ID</th><th>昵称</th><th>邮箱</th><th>等级</th><th>操作</th></tr></thead>
+              <tbody>
+                {results.map((p) => (
+                  <tr key={p.id}>
+                    <td className="mono">#{p.publicId}</td>
+                    <td>{p.nickname}</td>
+                    <td className="mono">{p.email}</td>
+                    <td className="mono">Lv.{p.level}</td>
+                    <td>
+                      {opsIds.has(p.id) ? (
+                        <span className="muted">已是运营管理员</span>
+                      ) : (
+                        <button className="primary-button" type="button" onClick={() => assignOps(p)}>指定为运营</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="admin-panel">
+        <h3>当前运营管理员（{data?.items?.length ?? 0} 人）</h3>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>玩家 ID</th><th>昵称</th><th>登录邮箱</th><th>排行榜状态</th><th>备注</th><th>指定时间</th><th>操作</th></tr></thead>
+            <tbody>
+              {(!data?.items || data.items.length === 0) && (
+                <tr><td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 24 }}>暂未指定运营管理员。</td></tr>
+              )}
+              {data?.items?.map((item: any) => (
+                <tr key={item.playerId}>
+                  <td className="mono">#{item.publicId}</td>
+                  <td>{item.nickname}</td>
+                  <td className="mono">{item.email}</td>
+                  <td>{item.leaderboardExcluded ? '已自动排除' : '未排除'}</td>
+                  <td>{item.note || '—'}</td>
+                  <td className="mono">{item.addedAt ? new Date(item.addedAt).toLocaleString('zh-CN') : '—'}</td>
+                  <td style={{ display: 'flex', gap: 6 }}>
+                    <button className="danger-button" type="button" onClick={() => revokeOps(item, false)}>撤销权限</button>
+                    <button className="secondary-button" type="button" onClick={() => revokeOps(item, true)}>撤销并恢复榜单</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
     </div>
@@ -320,17 +632,200 @@ export function AdminMarketTab({ toast }: { toast: Toast }) {
   );
 }
 
-export function AdminSocialTab() {
-  const { data, error } = useLoad<any>('/api/admin/social/overview');
+export function AdminSocialTab({ toast }: { toast?: Toast }) {
+  const { data, error, reload } = useLoad<any>('/api/admin/social/overview');
+  const notify = (msg: string) => { if (toast) toast(msg); };
+
+  // 0-member guild creation form
+  const [guildName, setGuildName] = useState('');
+  const [guildTag, setGuildTag] = useState('');
+  const [guildLevel, setGuildLevel] = useState('1');
+  const [guildTreasury, setGuildTreasury] = useState('0');
+  const [guildDesc, setGuildDesc] = useState('');
+  const [creatingGuild, setCreatingGuild] = useState(false);
+
+  // 0-member party boat creation form
+  const [boatName, setBoatName] = useState('');
+  const [boatDefId, setBoatDefId] = useState('');
+  const [boatBiomeId, setBoatBiomeId] = useState('b_001');
+  const [boatVisibility, setBoatVisibility] = useState<'public' | 'private'>('public');
+  const [boatPermanent, setBoatPermanent] = useState(true);
+  const [boatRentalHours, setBoatRentalHours] = useState('24');
+  const [creatingBoat, setCreatingBoat] = useState(false);
+
+  const boatDefs: any[] = data?.boatDefinitions ?? [];
+  const biomes: any[] = data?.biomes ?? [];
+
+  const createEmptyGuild = async () => {
+    setCreatingGuild(true);
+    try {
+      const r = await apiPost<any>('/api/admin/social/guilds/empty', {
+        name: guildName.trim(),
+        tag: guildTag.trim(),
+        level: Math.max(1, Number(guildLevel) || 1),
+        treasuryGold: Math.max(0, Number(guildTreasury) || 0),
+        publicDescription: guildDesc.trim(),
+        recruitmentMode: 'open',
+      });
+      setGuildName('');
+      setGuildTag('');
+      setGuildDesc('');
+      notify(`已创建 0 人公会「${r?.guild?.name ?? ''}」[${r?.guild?.tag ?? ''}]，首位加入的玩家将成为会长`);
+      await reload();
+    } catch (e: any) {
+      notify(`创建公会失败：${e.message}`);
+    } finally {
+      setCreatingGuild(false);
+    }
+  };
+
+  const deleteGuild = async (g: any) => {
+    if (!window.confirm(`确认删除/解散公会「${g.name}」[${g.tag}]（当前 ${g.memberCount} 人）？`)) return;
+    try {
+      await api(`/api/admin/social/guilds/${g.id}`, { method: 'DELETE' });
+      notify(`已删除公会「${g.name}」`);
+      await reload();
+    } catch (e: any) {
+      notify(`删除失败：${e.message}`);
+    }
+  };
+
+  const createEmptyBoat = async () => {
+    setCreatingBoat(true);
+    try {
+      const r = await apiPost<any>('/api/admin/social/boats/empty', {
+        name: boatName.trim(),
+        boatDefinitionId: boatDefId || undefined,
+        biomeId: boatBiomeId || 'b_001',
+        visibility: boatVisibility,
+        isPermanent: boatPermanent,
+        rentalHours: Math.max(1, Number(boatRentalHours) || 24),
+      });
+      setBoatName('');
+      notify(`已创建 0 人组队船「${r?.boat?.name ?? ''}」（邀请码 ${r?.boat?.joinCode ?? ''}），首位加入的玩家将成为船长`);
+      await reload();
+    } catch (e: any) {
+      notify(`创建组队船失败：${e.message}`);
+    } finally {
+      setCreatingBoat(false);
+    }
+  };
+
+  const deleteBoat = async (b: any) => {
+    if (!window.confirm(`确认删除/解散组队船「${b.name}」（当前 ${b.memberCount} 人）？`)) return;
+    try {
+      await api(`/api/admin/social/boats/${b.id}`, { method: 'DELETE' });
+      notify(`已删除组队船「${b.name}」`);
+      await reload();
+    } catch (e: any) {
+      notify(`删除失败：${e.message}`);
+    }
+  };
+
   return (
     <div className="admin-panels">
       {error && <div className="operation-error">{error}</div>}
-      <section className="admin-panel"><h3>公会</h3><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>公会</th><th>简称</th><th>等级</th><th>成员</th><th>资金</th><th>税率</th></tr></thead><tbody>
-        {data?.guilds?.map((g: any) => <tr key={g.id}><td>{g.name}</td><td>[{g.tag}]</td><td>{g.level}</td><td>{g.memberCount}</td><td className="gold-text mono">{fmt(g.treasuryGold)}</td><td>{g.taxRatePercent}%</td></tr>)}
-      </tbody></table></div></section>
-      <section className="admin-panel"><h3>组队船</h3><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>船只</th><th>地图</th><th>状态</th><th>公开性</th><th>资金</th><th>创建时间</th></tr></thead><tbody>
-        {data?.boats?.map((b: any) => <tr key={b.id}><td>{b.name}</td><td>{b.biomeId}</td><td>{b.status}</td><td>{b.visibility}</td><td className="gold-text mono">{fmt(b.treasuryGold)}</td><td className="mono">{new Date(b.createdAt).toLocaleString('zh-CN')}</td></tr>)}
-      </tbody></table></div></section>
+
+      <section className="admin-panel">
+        <h3>公会管理（{data?.guilds?.length ?? 0}）</h3>
+        <p className="admin-muted" style={{ marginBottom: 10 }}>
+          可一键创建 0 人空置公会（名称/简称留空将自动生成），对外开放加入，第一位加入该公会的玩家会自动成为<b>会长</b>。
+        </p>
+        <div className="admin-toolbar" style={{ marginBottom: 12 }}>
+          <label>公会名称 <input value={guildName} onChange={(e) => setGuildName(e.target.value)} placeholder="留空自动生成" style={{ width: 150 }} /></label>
+          <label>简称 <input value={guildTag} onChange={(e) => setGuildTag(e.target.value)} placeholder="留空自动生成" style={{ width: 100 }} /></label>
+          <label>等级 <input type="number" min="1" max="100" value={guildLevel} onChange={(e) => setGuildLevel(e.target.value)} style={{ width: 70 }} /></label>
+          <label>初始资金 <input type="number" min="0" value={guildTreasury} onChange={(e) => setGuildTreasury(e.target.value)} style={{ width: 110 }} /></label>
+          <label>公开介绍 <input value={guildDesc} onChange={(e) => setGuildDesc(e.target.value)} placeholder="可选" style={{ width: 180 }} /></label>
+          <button className="primary-button" type="button" disabled={creatingGuild} onClick={createEmptyGuild}>
+            {creatingGuild ? '创建中…' : '一键添加 0 人公会'}
+          </button>
+        </div>
+        <div className="admin-table-wrap"><table className="admin-table">
+          <thead><tr><th>公会</th><th>简称</th><th>会长</th><th>等级</th><th>成员</th><th>资金</th><th>税率</th><th>操作</th></tr></thead>
+          <tbody>
+            {(data?.guilds?.length ?? 0) === 0 && (
+              <tr><td colSpan={8} className="muted" style={{ textAlign: 'center', padding: 20 }}>暂无真实玩家公会</td></tr>
+            )}
+            {data?.guilds?.map((g: any) => (
+              <tr key={g.id}>
+                <td><b>{g.name}</b></td>
+                <td className="mono">[{g.tag}]</td>
+                <td>{g.isUnclaimed ? <span className="muted">虚位以待（首人成会长）</span> : <>{g.leaderNickname ?? '—'} {g.leaderPublicId ? <span className="muted mono">#{g.leaderPublicId}</span> : null}</>}</td>
+                <td className="mono">{g.level}</td>
+                <td className="mono">{g.memberCount}</td>
+                <td className="gold-text mono">{fmt(g.treasuryGold)}</td>
+                <td className="mono">{g.taxRatePercent}%</td>
+                <td><div className="admin-row-actions"><button className="danger-button" type="button" onClick={() => deleteGuild(g)}>删除</button></div></td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      </section>
+
+      <section className="admin-panel">
+        <h3>组队船管理（{data?.boats?.length ?? 0}）</h3>
+        <p className="admin-muted" style={{ marginBottom: 10 }}>
+          可一键创建 0 人空置组队船（名称留空将自动生成），公开组队船会直接显示在玩家公共船队列表，第一位加入的玩家会自动成为<b>船长</b>。
+        </p>
+        <div className="admin-toolbar" style={{ marginBottom: 12 }}>
+          <label>船只名称 <input value={boatName} onChange={(e) => setBoatName(e.target.value)} placeholder="留空自动生成" style={{ width: 150 }} /></label>
+          <label>船型
+            <select value={boatDefId} onChange={(e) => setBoatDefId(e.target.value)}>
+              <option value="">默认（最高载客量）</option>
+              {boatDefs.map((d: any) => (
+                <option key={d.id} value={d.id}>{d.name}（{d.capacity} 人 · 经验 +{(d.crewExperienceBonusBasisPoints / 100).toFixed(0)}%）</option>
+              ))}
+            </select>
+          </label>
+          <label>初始地图
+            <select value={boatBiomeId} onChange={(e) => setBoatBiomeId(e.target.value)}>
+              {biomes.length > 0
+                ? biomes.map((b: any) => <option key={b.id} value={b.id}>{b.name} ({b.id})</option>)
+                : <option value="b_001">月落溪谷 (b_001)</option>}
+            </select>
+          </label>
+          <label>公开性
+            <select value={boatVisibility} onChange={(e) => setBoatVisibility(e.target.value as 'public' | 'private')}>
+              <option value="public">公开</option>
+              <option value="private">私密（邀请码加入）</option>
+            </select>
+          </label>
+          <label>类型
+            <select value={boatPermanent ? 'permanent' : 'rental'} onChange={(e) => setBoatPermanent(e.target.value === 'permanent')}>
+              <option value="permanent">永久船（14 天保养期）</option>
+              <option value="rental">租赁船</option>
+            </select>
+          </label>
+          {!boatPermanent && (
+            <label>租期（小时）<input type="number" min="1" max="720" value={boatRentalHours} onChange={(e) => setBoatRentalHours(e.target.value)} style={{ width: 80 }} /></label>
+          )}
+          <button className="primary-button" type="button" disabled={creatingBoat} onClick={createEmptyBoat}>
+            {creatingBoat ? '创建中…' : '一键添加 0 人组队船'}
+          </button>
+        </div>
+        <div className="admin-table-wrap"><table className="admin-table">
+          <thead><tr><th>船只</th><th>船型</th><th>船长</th><th>邀请码</th><th>成员</th><th>地图</th><th>公开性</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            {(data?.boats?.length ?? 0) === 0 && (
+              <tr><td colSpan={9} className="muted" style={{ textAlign: 'center', padding: 20 }}>暂无组队船</td></tr>
+            )}
+            {data?.boats?.map((b: any) => (
+              <tr key={b.id}>
+                <td><b>{b.name}</b></td>
+                <td>{b.boatDefName}</td>
+                <td>{b.isUnclaimed ? <span className="muted">虚位以待（首人成船长）</span> : <>{b.captainNickname ?? '—'} {b.captainPublicId ? <span className="muted mono">#{b.captainPublicId}</span> : null}</>}</td>
+                <td className="mono">{b.joinCode}</td>
+                <td className="mono">{b.memberCount} / {b.capacity}</td>
+                <td>{b.biomeName}</td>
+                <td>{b.visibility === 'public' ? '公开' : '私密'}</td>
+                <td>{b.status === 'active' ? (b.isPermanent ? '永久·启用' : '租赁·启用') : b.status}</td>
+                <td><div className="admin-row-actions"><button className="danger-button" type="button" onClick={() => deleteBoat(b)}>删除</button></div></td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      </section>
     </div>
   );
 }
@@ -347,3 +842,420 @@ export function AdminAuditTab() {
     </section>
   );
 }
+
+export function AdminBotsTab({ toast }: { toast: Toast }) {
+  const [subTab, setSubTab] = useState<'guilds' | 'players'>('guilds');
+  const [overview, setOverview] = useState<any>(null);
+  const [playersData, setPlayersData] = useState<any>({ items: [], total: 0, page: 1, limit: 30 });
+  const [query, setQuery] = useState('');
+  const [guildFilter, setGuildFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [busy, setBusy] = useState(false);
+
+  const loadOverview = async () => {
+    try { setOverview(await apiGet<any>('/api/admin/bots/overview')); }
+    catch (e: any) { toast(`读取人机总览失败：${e.message}`); }
+  };
+
+  const loadPlayers = async (nextPage = page, nextQ = query, nextGuild = guildFilter) => {
+    try {
+      const qs = new URLSearchParams({ page: String(nextPage), limit: '30' });
+      if (nextQ.trim()) qs.set('q', nextQ.trim());
+      if (nextGuild) qs.set('guildId', nextGuild);
+      setPlayersData(await apiGet<any>(`/api/admin/bots/players?${qs.toString()}`));
+    } catch (e: any) { toast(`读取人机玩家失败：${e.message}`); }
+  };
+
+  useEffect(() => { void loadOverview(); void loadPlayers(1, '', ''); }, []);
+
+  const toggleRunning = async () => {
+    if (!overview) return;
+    setBusy(true);
+    try {
+      const next = !overview.status.enabled;
+      await apiPost('/api/admin/bots/toggle', { enabled: next });
+      toast(next ? '人机模拟已恢复运行' : '人机模拟已暂停');
+      await loadOverview();
+    } catch (e: any) { toast(`操作失败：${e.message}`); }
+    finally { setBusy(false); }
+  };
+
+  const syncNow = async () => {
+    setBusy(true);
+    try {
+      await apiPost('/api/admin/bots/sync-now', {});
+      toast('已完成一次人机成长同步与钓鱼结算');
+      await Promise.all([loadOverview(), loadPlayers(page, query, guildFilter)]);
+    } catch (e: any) { toast(`同步失败：${e.message}`); }
+    finally { setBusy(false); }
+  };
+
+  const editGuild = async (g: any) => {
+    const name = window.prompt('人机公会名称', g.name);
+    if (name === null) return;
+    const tag = window.prompt('公会简称（1-8字）', g.tag);
+    if (tag === null) return;
+    const lvRaw = window.prompt('公会等级', String(g.level));
+    if (lvRaw === null) return;
+    const level = Number(lvRaw);
+    if (!Number.isInteger(level) || level < 1) { toast('等级必须是正整数'); return; }
+    try {
+      await apiPut(`/api/admin/bots/guilds/${g.id}`, { name: name.trim(), tag: tag.trim(), level });
+      toast('人机公会已更新');
+      await loadOverview();
+    } catch (e: any) { toast(`更新失败：${e.message}`); }
+  };
+
+  const editBotPlayer = async (p: any) => {
+    const nickname = window.prompt('人机昵称', p.nickname);
+    if (nickname === null) return;
+    const lvRaw = window.prompt('人机等级', String(p.level));
+    if (lvRaw === null) return;
+    const level = Number(lvRaw);
+    if (!Number.isInteger(level) || level < 1) { toast('等级必须是正整数'); return; }
+    try {
+      await apiPut(`/api/admin/bots/players/${p.id}`, { nickname: nickname.trim(), level });
+      toast('人机玩家已更新');
+      await loadPlayers(page, query, guildFilter);
+    } catch (e: any) { toast(`更新失败：${e.message}`); }
+  };
+
+  const removeBotPlayer = async (p: any) => {
+    if (!window.confirm(`确认删除人机玩家「${p.nickname}」(#${p.publicId})？`)) return;
+    try {
+      await api(`/api/admin/bots/players/${p.id}`, { method: 'DELETE' });
+      toast('已删除人机玩家');
+      await Promise.all([loadOverview(), loadPlayers(page, query, guildFilter)]);
+    } catch (e: any) { toast(`删除失败：${e.message}`); }
+  };
+
+  const totalPages = Math.max(1, Math.ceil((playersData.total ?? 0) / (playersData.limit ?? 30)));
+
+  return (
+    <div className="admin-panels">
+      {overview && (
+        <>
+          <div className="admin-grid">
+            <div className="admin-stat"><span>人机玩家数</span><b className="mono">{fmt(overview.summary.botCount)}</b></div>
+            <div className="admin-stat"><span>人机公会数</span><b className="mono">{fmt(overview.summary.botGuildCount)}</b></div>
+            <div className="admin-stat"><span>人机等级区间</span><b className="mono">{overview.summary.minLevel} ~ {overview.summary.maxLevel}</b></div>
+            <div className="admin-stat"><span>主流真人锚点等级</span><b className="mono">{fmt(overview.status.mainstreamAnchorLevel)}</b></div>
+            <div className="admin-stat"><span>运行状态</span><b className="mono">{overview.status.enabled ? '运行中' : '已暂停'}</b></div>
+          </div>
+
+          <section className="admin-panel">
+            <div className="admin-toolbar">
+              <div className="segmented-control">
+                <button type="button" aria-pressed={subTab === 'guilds'} onClick={() => setSubTab('guilds')}>人机公会 ({overview.summary.botGuildCount})</button>
+                <button type="button" aria-pressed={subTab === 'players'} onClick={() => setSubTab('players')}>人机玩家 ({overview.summary.botCount})</button>
+              </div>
+              <button className={overview.status.enabled ? 'danger-button' : 'primary-button'} type="button" disabled={busy} onClick={toggleRunning}>
+                {overview.status.enabled ? '暂停人机模拟' : '恢复人机模拟'}
+              </button>
+              <button className="secondary-button" type="button" disabled={busy} onClick={syncNow}>
+                {busy ? '处理中…' : '立即同步成长并执行钓鱼'}
+              </button>
+            </div>
+          </section>
+        </>
+      )}
+
+      {subTab === 'guilds' && overview && (
+        <section className="admin-panel">
+          <h3>人机公会列表</h3>
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead><tr><th>公会名称</th><th>简称</th><th>等级</th><th>成员数</th><th>公会资金</th><th>操作</th></tr></thead>
+              <tbody>
+                {overview.guilds.map((g: any) => (
+                  <tr key={g.id}>
+                    <td>{g.name}</td>
+                    <td>[{g.tag}]</td>
+                    <td className="mono">{g.level}</td>
+                    <td className="mono">{g.memberCount}</td>
+                    <td className="gold-text mono">{fmt(g.treasuryGold)}</td>
+                    <td className="admin-row-actions">
+                      <button className="secondary-button" type="button" onClick={() => { setGuildFilter(g.id); setPage(1); setSubTab('players'); void loadPlayers(1, query, g.id); }}>查看成员</button>
+                      <button className="secondary-button" type="button" onClick={() => editGuild(g)}>编辑</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {subTab === 'players' && (
+        <section className="admin-panel">
+          <h3>人机玩家列表</h3>
+          <div className="admin-toolbar" style={{ marginBottom: 10 }}>
+            <input placeholder="搜索人机昵称 / ID" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); void loadPlayers(1, query, guildFilter); } }} />
+            <select value={guildFilter} onChange={(e) => { setGuildFilter(e.target.value); setPage(1); void loadPlayers(1, query, e.target.value); }}>
+              <option value="">全部人机公会</option>
+              {overview?.guilds?.map((g: any) => <option key={g.id} value={g.id}>[{g.tag}] {g.name}</option>)}
+            </select>
+            <button className="secondary-button" type="button" onClick={() => { setPage(1); void loadPlayers(1, query, guildFilter); }}>筛选</button>
+          </div>
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead><tr><th>ID</th><th>昵称</th><th>所属公会</th><th>等级</th><th>基础属性 (力/智/运/耐)</th><th>当前地图</th><th>总抛竿</th><th>操作</th></tr></thead>
+              <tbody>
+                {playersData.items.map((p: any) => (
+                  <tr key={p.id}>
+                    <td className="mono">#{p.publicId}</td>
+                    <td>{p.nickname}</td>
+                    <td>{p.guildTag ? `[${p.guildTag}] ${p.guildName}` : p.guildName}</td>
+                    <td className="mono">{p.level}</td>
+                    <td className="mono">{p.baseStrength}/{p.baseIntelligence}/{p.baseLuck}/{p.baseEndurance}</td>
+                    <td className="mono">{p.currentBiomeId}</td>
+                    <td className="mono">{fmt(p.totalCasts)}</td>
+                    <td className="admin-row-actions">
+                      <button className="secondary-button" type="button" onClick={() => editBotPlayer(p)}>编辑</button>
+                      <button className="danger-button" type="button" onClick={() => removeBotPlayer(p)}>删除</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="admin-toolbar" style={{ marginTop: 10 }}>
+            <button className="secondary-button" type="button" disabled={page <= 1} onClick={() => { const next = page - 1; setPage(next); void loadPlayers(next, query, guildFilter); }}>上一页</button>
+            <span className="mono">第 {page} / {totalPages} 页（共 {playersData.total} 名）</span>
+            <button className="secondary-button" type="button" disabled={page >= totalPages} onClick={() => { const next = page + 1; setPage(next); void loadPlayers(next, query, guildFilter); }}>下一页</button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function AdminRmtTab({ toast }: { toast: Toast }) {
+  const [minRatio, setMinRatio] = useState('5');
+  const [minGross, setMinGross] = useState('100000');
+  const [assetType, setAssetType] = useState<'all' | 'fish' | 'gear' | 'item'>('all');
+  const [status, setStatus] = useState<'all' | 'pending' | 'handled'>('all');
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [selected, setSelected] = useState<any>(null);
+  const [target, setTarget] = useState<'seller' | 'buyer' | 'both'>('seller');
+  const [fineBase, setFineBase] = useState<'gross' | 'excess'>('gross');
+  const [fineMultiplier, setFineMultiplier] = useState('2');
+  const [closeMarket, setCloseMarket] = useState(true);
+  const [banAccount, setBanAccount] = useState(false);
+  const [banReason, setBanReason] = useState('倒金违规');
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        minRatio: String(Math.max(1, Number(minRatio) || 5)),
+        minGross: String(Math.max(0, Number(minGross) || 0)),
+        assetType,
+        status,
+        limit: '150',
+      });
+      setData(await apiGet<any>(`/api/admin/rmt/reviews?${params.toString()}`));
+      setError('');
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assetType, status]);
+
+  const previewFine = () => {
+    if (!selected) return 0;
+    const mult = Number(fineMultiplier);
+    if (!Number.isFinite(mult) || mult <= 0) return 0;
+    const base = fineBase === 'excess' ? Number(selected.excessGold ?? 0) : Number(selected.gross ?? 0);
+    return Math.round(base * mult);
+  };
+
+  const submitAction = async (ignoreOnly: boolean, tradeItem?: any) => {
+    const item = tradeItem ?? selected;
+    if (!item) return;
+    if (ignoreOnly && !window.confirm(`确认忽略这笔 ${item.assetName}（溢价 ${item.priceRatio}x）？`)) return;
+    const mult = Number(fineMultiplier);
+    if (!ignoreOnly && (!Number.isFinite(mult) || mult < 0 || mult > 100)) {
+      toast('罚款倍数必须在 0 到 100 之间');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiPost<any>(`/api/admin/rmt/trades/${item.id}/action`, ignoreOnly ? {
+        ignoreOnly: true,
+      } : {
+        target,
+        fineMultiplier: mult,
+        fineBase,
+        closeMarket,
+        banAccount,
+        banReason,
+        note,
+        ignoreOnly: false,
+      });
+      toast(ignoreOnly ? '已标记忽略' : `处置完成，罚款 ${fmt(res.fineAmount ?? 0)} 金币`);
+      setSelected(null);
+      await load();
+    } catch (e: any) {
+      toast(`操作失败：${e.message}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="admin-panels">
+      <section className="admin-panel">
+        <h3>倒金检测筛选</h3>
+        <div className="admin-toolbar" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            最低溢价倍数
+            <input type="number" min="1" step="0.5" style={{ width: 90 }} value={minRatio} onChange={(e) => setMinRatio(e.target.value)} />
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            最低成交额
+            <input type="number" min="0" step="10000" style={{ width: 120 }} value={minGross} onChange={(e) => setMinGross(e.target.value)} />
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            类型
+            <select value={assetType} onChange={(e) => setAssetType(e.target.value as any)}>
+              <option value="all">全部</option>
+              <option value="fish">鱼获</option>
+              <option value="gear">装备</option>
+              <option value="item">道具</option>
+            </select>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            状态
+            <select value={status} onChange={(e) => setStatus(e.target.value as any)}>
+              <option value="all">全部</option>
+              <option value="pending">待审查</option>
+              <option value="handled">已处置/忽略</option>
+            </select>
+          </label>
+          <button className="primary-button" type="button" onClick={load} disabled={loading}>检索异常交易</button>
+          {data?.summary && (
+            <span className="muted mono" style={{ marginLeft: 'auto' }}>
+              异常共 {data.summary.totalFlagged} 笔 · 待审查 {data.summary.pendingCount} · 已处理 {data.summary.handledCount}
+            </span>
+          )}
+        </div>
+        {error && <div className="operation-error">{error}</div>}
+      </section>
+
+      {selected && (
+        <section className="admin-panel" style={{ borderColor: 'var(--coral, #e05252)' }}>
+          <h3>处置异常交易：<RmtAsset item={selected} />（成交 {fmt(selected.gross)} / 参考 {fmt(selected.refTotalValue)} · {selected.priceRatio}x）</h3>
+          <div className="admin-form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
+            <label>处罚对象
+              <select value={target} onChange={(e) => setTarget(e.target.value as any)}>
+                <option value="seller">卖家（{selected.seller.nickname} · 当前金币 {fmt(selected.seller.gold)}）</option>
+                <option value="buyer">买家（{selected.buyer.nickname} · 当前金币 {fmt(selected.buyer.gold)}）</option>
+                <option value="both">买卖双方均处罚</option>
+              </select>
+            </label>
+            <label>罚款基数
+              <select value={fineBase} onChange={(e) => setFineBase(e.target.value as any)}>
+                <option value="gross">成交总额（{fmt(selected.gross)}）</option>
+                <option value="excess">溢价差额（{fmt(selected.excessGold)}）</option>
+              </select>
+            </label>
+            <label>罚款倍数（支持小数，0 为不罚款）
+              <input type="number" min="0" max="100" step="0.1" value={fineMultiplier} onChange={(e) => setFineMultiplier(e.target.value)} />
+            </label>
+            <label>封禁原因
+              <input value={banReason} onChange={(e) => setBanReason(e.target.value)} placeholder="倒金违规" />
+            </label>
+            <label>审查备注
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="可选备注" />
+            </label>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, marginTop: 12 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={closeMarket} onChange={(e) => setCloseMarket(e.target.checked)} />
+              关闭市场交易权限
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--coral, #e05252)' }}>
+              <input type="checkbox" checked={banAccount} onChange={(e) => setBanAccount(e.target.checked)} />
+              封禁账号（踢出登录并禁用交易）
+            </label>
+            <span className="gold-text mono">
+              预计扣除金币：{fmt(previewFine())}（允许扣成负数）
+            </span>
+          </div>
+          <div className="admin-row-actions" style={{ marginTop: 12 }}>
+            <button className="danger-button" type="button" disabled={submitting} onClick={() => submitAction(false)}>确认执行处罚</button>
+            <button className="secondary-button" type="button" disabled={submitting} onClick={() => setSelected(null)}>取消</button>
+          </div>
+        </section>
+      )}
+
+      <section className="admin-panel">
+        <h3>倒金审查名单</h3>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>物品</th>
+                <th>数量×单价</th>
+                <th>成交额 / 参考价</th>
+                <th>溢价倍数</th>
+                <th>卖家（当前金币/状态）</th>
+                <th>买家（当前金币/状态）</th>
+                <th>审查状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data?.items ?? []).length === 0 ? (
+                <tr><td colSpan={9} className="muted" style={{ textAlign: 'center', padding: 20 }}>{loading ? '正在检索...' : '当前阈值下无异常倒金交易'}</td></tr>
+              ) : (data?.items ?? []).map((item: any) => (
+                <tr key={item.id}>
+                  <td className="mono">{item.createdAt?.slice(0, 19).replace('T', ' ')}</td>
+                  <td><RmtAsset item={item} /> <span className="muted">({({ fish: '鱼获', gear: '装备', item: '道具' } as Record<string, string>)[item.assetType] || item.assetType})</span></td>
+                  <td className="mono">{item.quantity} × {fmt(item.unitPrice)}</td>
+                  <td className="mono"><span className="gold-text">{fmt(item.gross)}</span> / {fmt(item.refTotalValue)}</td>
+                  <td className="mono" style={{ color: item.priceRatio >= 10 ? 'var(--coral, #e05252)' : undefined, fontWeight: 700 }}>{item.priceRatio}x</td>
+                  <td>
+                    <div>{item.seller.nickname} <span className="muted mono">#{item.seller.publicId}</span></div>
+                    <div className="mono muted">{fmt(item.seller.gold)} · {item.seller.isBanned ? '已封号' : item.seller.marketAccessStatus === 'disabled' ? '禁交易' : '正常'}</div>
+                  </td>
+                  <td>
+                    <div>{item.buyer.nickname} <span className="muted mono">#{item.buyer.publicId}</span></div>
+                    <div className="mono muted">{fmt(item.buyer.gold)} · {item.buyer.isBanned ? '已封号' : item.buyer.marketAccessStatus === 'disabled' ? '禁交易' : '正常'}</div>
+                  </td>
+                  <td className="mono">
+                    {item.reviewStatus === 'pending'
+                      ? '待审查'
+                      : item.reviewStatus === 'ignored'
+                        ? '已忽略'
+                        : `已罚 ${fmt(item.review?.fineAmount ?? 0)} (${item.review?.fineMultiplier ?? 0}x)${item.review?.banAccount ? ' · 已封号' : item.review?.closeMarket ? ' · 已禁交易' : ''}`}
+                  </td>
+                  <td className="admin-row-actions">
+                    {item.reviewStatus === 'pending' && <button className="primary-button" type="button" disabled={submitting} onClick={() => { setSelected(item); setNote(''); }}>处置</button>}
+                    {item.reviewStatus === 'pending' && (
+                      <button className="secondary-button" type="button" onClick={() => submitAction(true, item)}>忽略</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
