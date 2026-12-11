@@ -101,12 +101,14 @@ export function rollGearStats(templateId: string, quality: number, rarity: strin
     : (ONLINE_GEAR_TEMPLATES.find((item) => item.id === templateId) ?? ONLINE_GEAR_TEMPLATES[0]);
   const templateIndex = RARITY_ORDER.indexOf(rarity as any);
   const count = gearStatCount(rarity);
-  const selected: GearStat[] = [];
-  while (selected.length < count) {
-    const pick = weightedPick(GEAR_STATS, GEAR_STATS.map((stat) => template.omission[stat]), new Set(selected));
+  const omitCount = Math.max(0, GEAR_STATS.length - count);
+  const omitted = new Set<GearStat>();
+  while (omitted.size < omitCount) {
+    const pick = weightedPick(GEAR_STATS, GEAR_STATS.map((stat) => template.omission[stat]), omitted);
     if (!pick) break;
-    selected.push(pick);
+    omitted.add(pick);
   }
+  const selected = GEAR_STATS.filter((stat) => !omitted.has(stat));
 
   const total = gearStatBudget(templateIndex, quality);
   const randomWeights = selected.map((stat) => template.allocation[stat] * (0.2 + Math.random() * 1.8));

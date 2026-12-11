@@ -81,9 +81,12 @@ export function normalizeSameIpTradeConfig(raw: any): SameIpTradeConfig {
 }
 
 let cachedConfig: { value: SameIpTradeConfig; loadedAt: number } | null = null;
+const playerIpCache = new Map<string, { ips: Set<string>; loadedAt: number }>();
+const PLAYER_IP_CACHE_TTL_MS = 30_000;
 
 export function invalidateSameIpTradeConfigCache() {
   cachedConfig = null;
+  playerIpCache.clear();
 }
 
 export async function loadSameIpTradeConfig(conn: any = db): Promise<SameIpTradeConfig> {
@@ -131,21 +134,42 @@ export async function loadPlayerLoginIpSets(
   }
 
   const uniqueIds = [...new Set(playerIds)];
-  const cutoffIso = new Date(Date.now() - cfg.lookbackHours * 3600 * 1000).toISOString();
+  const nowMs = Date.now();
+  const missingIds: string[] = [];
+  for (const id of uniqueIds) {
+    const cached = playerIpCache.get(id);
+    if (cached && nowMs - cached.loadedAt < PLAYER_IP_CACHE_TTL_MS) {
+      if (cached.ips.size > 0) {
+        const filtered = new Set<string>();
+        for (const ip of cached.ips) {
+          if (!whitelistSet.has(ip)) filtered.add(ip);
+        }
+        if (filtered.size > 0) ipMap.set(id, filtered);
+      }
+    } else {
+      missingIds.push(id);
+    }
+  }
 
-  // Query recent logs within lookbackHours + latest log per player
+  if (missingIds.length === 0) {
+    return { config: cfg, ipMap, whitelistSet };
+  }
+
+  const cutoffIso = new Date(nowMs - cfg.lookbackHours * 3600 * 1000).toISOString();
+
+  // Query recent logs within lookbackHours + latest log per player for cache-missed players only
   const [recentRes, latestRes] = await Promise.all([
     conn.execute(sql`
       SELECT DISTINCT player_id, ip
       FROM player_login_logs
-      WHERE player_id IN (${sql.join(uniqueIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      WHERE player_id IN (${sql.join(missingIds.map((id) => sql`${id}::uuid`), sql`, `)})
         AND ip IS NOT NULL
         AND created_at >= ${cutoffIso}::timestamp
     `),
     conn.execute(sql`
       SELECT DISTINCT ON (player_id) player_id, ip
       FROM player_login_logs
-      WHERE player_id IN (${sql.join(uniqueIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      WHERE player_id IN (${sql.join(missingIds.map((id) => sql`${id}::uuid`), sql`, `)})
         AND ip IS NOT NULL
         AND ip NOT LIKE '172.%'
         AND ip NOT LIKE '10.%'
@@ -156,22 +180,37 @@ export async function loadPlayerLoginIpSets(
     `),
   ]);
 
+  const freshRawMap = new Map<string, Set<string>>();
+  for (const id of missingIds) freshRawMap.set(id, new Set<string>());
+
   const addRows = (res: any) => {
     const rows: any[] = res?.rows ?? (Array.isArray(res) ? res : []);
     for (const r of rows) {
       const pid = String(r.player_id ?? '');
       const ip = normalizePublicLoginIp(r.ip);
-      if (!pid || !ip || whitelistSet.has(ip)) continue;
-      let set = ipMap.get(pid);
-      if (!set) {
-        set = new Set<string>();
-        ipMap.set(pid, set);
+      if (!pid || !ip) continue;
+      let rawSet = freshRawMap.get(pid);
+      if (!rawSet) {
+        rawSet = new Set<string>();
+        freshRawMap.set(pid, rawSet);
       }
-      set.add(ip);
+      rawSet.add(ip);
     }
   };
   addRows(recentRes);
   addRows(latestRes);
+
+  if (playerIpCache.size > 2000) playerIpCache.clear();
+  for (const [pid, rawSet] of freshRawMap) {
+    playerIpCache.set(pid, { ips: rawSet, loadedAt: nowMs });
+    if (rawSet.size > 0) {
+      const filtered = new Set<string>();
+      for (const ip of rawSet) {
+        if (!whitelistSet.has(ip)) filtered.add(ip);
+      }
+      if (filtered.size > 0) ipMap.set(pid, filtered);
+    }
+  }
 
   return { config: cfg, ipMap, whitelistSet };
 }

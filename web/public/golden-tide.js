@@ -129,13 +129,15 @@
       });
       document.body.appendChild(pill);
     }
+    let nextText = '';
     if (active.length) {
       const first = active[0];
-      pill.textContent = `千金引潮进行中：【${first.biomeName}】T${first.tierLevel || 1} 剩余 ${first.remainingTotal}/${first.initialTotal} · ${fmtCountdown(first.endsAt)} · 查看`;
+      nextText = `千金引潮进行中：【${first.biomeName}】T${first.tierLevel || 1} 剩余 ${first.remainingTotal}/${first.initialTotal} · ${fmtCountdown(first.endsAt)} · 查看`;
     } else {
       const ov = overcharging[0];
-      pill.textContent = `千金引潮冲档中：【${ov.biomeName}】T${ov.tierLevel || 1} ${ov.tierName || ''} · ${fmtCountdown(ov.overchargeEndsAt)} 后引爆 · 查看`;
+      nextText = `千金引潮冲档中：【${ov.biomeName}】T${ov.tierLevel || 1} ${ov.tierName || ''} · ${fmtCountdown(ov.overchargeEndsAt)} 后引爆 · 查看`;
     }
+    if (pill.textContent !== nextText) pill.textContent = nextText;
   }
 
   function escapeHtml(s) {
@@ -271,11 +273,11 @@
       const contribCount = (t.contributionLogs?.length || 0) || (t.leaderboard?.length || 0);
       const startedMs = t.startedAt ? Date.parse(t.startedAt) : Date.now();
       const elapsedSec = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
-      const phaseLabel = elapsedSec < 60
-        ? '前 1 分钟：奥秘鱼/奥秘指引仅限【优势钓位】抢钓'
-        : elapsedSec < 120
-          ? '1~2 分钟：奥秘鱼/奥秘指引开放【优势 + 次级钓位】'
-          : '2 分钟后：奥秘鱼/奥秘指引全员开放抢钓';
+      const phaseLabel = elapsedSec < 300
+        ? '前 5 分钟：奥秘鱼/奥秘指引仅限【优势钓位】抢钓'
+        : elapsedSec < 600
+          ? '5~10 分钟：奥秘鱼/奥秘指引开放【优势 + 次级钓位】'
+          : '10 分钟后：奥秘鱼/奥秘指引全员开放抢钓';
       const unlockMs = t.myTopPrizeUnlockAt ? Date.parse(t.myTopPrizeUnlockAt) : null;
       const myTopUnlocked = t.isEligible && (unlockMs === null || unlockMs <= Date.now());
       const spotTagClass = t.mySpotTier === 'prime' ? 'gt-tag-brass' : t.mySpotTier === 'secondary' ? 'gt-tag-ok' : '';
@@ -477,8 +479,8 @@
             <thead><tr><th>钓位等级</th><th>达成条件</th><th>奥秘鱼 & 奥秘指引开放时间</th><th>其他限量奖池（奇异鱼/宝箱/礼盒）</th></tr></thead>
             <tbody>
               <tr><td><b>优势钓位</b></td><td>本场撒金排名前 5 名（且 ≥ 100 万）</td><td><b>开启即开放（0 分钟起）</b></td><td>开启即开放</td></tr>
-              <tr><td><b>次级钓位</b></td><td>非前 5 名，累计撒金 ≥ 300 万（满保底线）</td><td><b>开启 1 分钟后开放</b></td><td>开启即开放</td></tr>
-              <tr><td><b>普通钓位</b></td><td>累计撒金 ≥ 100 万（获得入场资格）</td><td><b>开启 2 分钟后全员开放</b></td><td>开启即开放</td></tr>
+              <tr><td><b>次级钓位</b></td><td>非前 5 名，累计撒金 ≥ 300 万（满保底线）</td><td><b>开启 5 分钟后开放</b></td><td>开启即开放</td></tr>
+              <tr><td><b>普通钓位</b></td><td>累计撒金 ≥ 100 万（获得入场资格）</td><td><b>开启 10 分钟后全员开放</b></td><td>开启即开放</td></tr>
             </tbody>
           </table>
         </div>
@@ -535,7 +537,7 @@
         <div class="gt-panel-head" style="margin-bottom:0;align-items:center">
           <div>
             <h3>档位奖池与分段保底</h3>
-            <span class="gt-muted">前 5 为优势钓位（0 分起抢奥秘），满 300 万为次级钓位（1 分后抢奥秘），满 100 万为普通钓位（2 分后全员开放）</span>
+            <span class="gt-muted">前 5 为优势钓位（0 分起抢奥秘），满 300 万为次级钓位（5 分后抢奥秘），满 100 万为普通钓位（10 分后全员开放）</span>
           </div>
           <button type="button" class="secondary-button gt-btn-xs" id="gt-toggle-guide">${showTierGuide ? '收起档位与保底表' : '查看档位与保底表'}</button>
         </div>
@@ -738,6 +740,10 @@
   }
 
   function ensureEventsTab() {
+    if (!window.location.pathname.startsWith('/events')) {
+      if (isActiveView) isActiveView = false;
+      return;
+    }
     const eventsPage = document.querySelector('.events-page');
     const tabBar = eventsPage?.querySelector('.world-event-tabs');
     if (!eventsPage || !tabBar) {
@@ -766,20 +772,40 @@
       });
     }
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('event') === 'golden-tide' && !isActiveView) {
+    if (!isActiveView && window.location.search.includes('event=golden-tide')) {
       openGoldenTideTab();
     }
   }
 
-  const observer = new MutationObserver(() => {
-    ensureEventsTab();
-  });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  let ensureScheduled = false;
+  function scheduleEnsureEventsTab() {
+    if (ensureScheduled) return;
+    if (!window.location.pathname.startsWith('/events')) {
+      if (isActiveView) isActiveView = false;
+      return;
+    }
+    ensureScheduled = true;
+    window.requestAnimationFrame(() => {
+      ensureScheduled = false;
+      ensureEventsTab();
+    });
+  }
 
+  const rootTarget = document.getElementById('root') || document.body;
+  const observer = new MutationObserver(() => {
+    scheduleEnsureEventsTab();
+  });
+  observer.observe(rootTarget, { childList: true, subtree: true });
+  window.addEventListener('popstate', scheduleEnsureEventsTab);
+
+  let pollTicks = 0;
   window.setInterval(() => {
     if (document.visibilityState !== 'visible') return;
-    fetchOverview();
+    pollTicks += 1;
+    // Active Golden Tide tab: refresh every 15s; other pages: refresh every 60s
+    if (isActiveView || pollTicks % 4 === 0) {
+      fetchOverview();
+    }
   }, 15_000);
 
   window.setInterval(() => {

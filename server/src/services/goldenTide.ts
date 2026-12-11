@@ -34,12 +34,15 @@ export function spotTierLabel(tier: GoldenTideSpotTier): string {
   return '未入场';
 }
 
+export const GOLDEN_TIDE_SECONDARY_UNLOCK_MS = 5 * 60_000;
+export const GOLDEN_TIDE_NORMAL_UNLOCK_MS = 10 * 60_000;
+
 /**
  * Filters the remaining limited pool according to spot tier & elapsed time since eruption:
- * - 0~1 min (< 60s): arcaneFish & arcaneGuidance open ONLY to 'prime' (Top 5)
- * - 1~2 min (60s..120s): arcaneFish & arcaneGuidance open to 'prime' + 'secondary' (>= 3M)
- * - >= 2 min (>= 120s): arcaneFish & arcaneGuidance open to all eligible spots ('prime' + 'secondary' + 'normal')
- * Other pool rewards (exoticFish, arcaneChest, giftBox) are open to all eligible spots from 0s.
+ * - 0~5 min (< 300s): arcaneFish & arcaneGuidance open ONLY to 'prime' (Top 5)
+ * - 5~10 min (300s..600s): arcaneFish & arcaneGuidance open to 'prime' + 'secondary' (>= 3M)
+ * - >= 10 min (>= 600s): arcaneFish & arcaneGuidance open to all eligible spots ('prime' + 'secondary' + 'normal')
+ * Other pool rewards (exoticFish, arcaneChest, giftBox, mythicFish, furnaceCarbon, relicPack) are open from 0s.
  */
 export function filterPoolForSpotAtTime(
   remaining: GoldenTidePoolCounts,
@@ -51,8 +54,8 @@ export function filterPoolForSpotAtTime(
   }
   const canClaimTop =
     spotTier === 'prime'
-    || (spotTier === 'secondary' && elapsedMs >= 60_000)
-    || (spotTier === 'normal' && elapsedMs >= 120_000);
+    || (spotTier === 'secondary' && elapsedMs >= GOLDEN_TIDE_SECONDARY_UNLOCK_MS)
+    || (spotTier === 'normal' && elapsedMs >= GOLDEN_TIDE_NORMAL_UNLOCK_MS);
   if (canClaimTop) {
     return { ...remaining };
   }
@@ -198,28 +201,28 @@ export function getGoldenTidePoolTiers(config: GoldenTideConfig = DEFAULT_GOLDEN
       level: 2,
       name: '千金巨浪',
       minGold: Math.max(t1Min + 20_000_000, 150_000_000),
-      durationMinutes: Math.max(t1Dur, 15),
+      durationMinutes: Math.max(t1Dur, 35),
       pool: { arcaneFish: 4, exoticFish: 15, arcaneGuidance: 2, arcaneChest: 5, giftBox: 8, mythicFish: 30, furnaceCarbon: 20, relicPack: 30 },
     },
     {
       level: 3,
       name: '万金狂潮',
       minGold: 350_000_000,
-      durationMinutes: Math.max(t1Dur, 20),
+      durationMinutes: Math.max(t1Dur, 45),
       pool: { arcaneFish: 6, exoticFish: 24, arcaneGuidance: 3, arcaneChest: 9, giftBox: 14, mythicFish: 48, furnaceCarbon: 32, relicPack: 48 },
     },
     {
       level: 4,
       name: '鎏金渊涌',
       minGold: 650_000_000,
-      durationMinutes: Math.max(t1Dur, 20),
+      durationMinutes: Math.max(t1Dur, 50),
       pool: { arcaneFish: 9, exoticFish: 34, arcaneGuidance: 5, arcaneChest: 14, giftBox: 20, mythicFish: 70, furnaceCarbon: 48, relicPack: 70 },
     },
     {
       level: 5,
       name: '十亿圣潮',
       minGold: GOLDEN_TIDE_MAX_TOTAL_GOLD,
-      durationMinutes: Math.max(t1Dur, 25),
+      durationMinutes: Math.max(t1Dur, 60),
       pool: { arcaneFish: 12, exoticFish: 45, arcaneGuidance: 8, arcaneChest: 20, giftBox: 28, mythicFish: 95, furnaceCarbon: 65, relicPack: 95 },
     },
   ];
@@ -304,7 +307,7 @@ export interface GoldenTideConfig {
 export const DEFAULT_GOLDEN_TIDE_CONFIG: GoldenTideConfig = {
   enabled: true,
   targetGold: 50_000_000,
-  durationMinutes: 15,
+  durationMinutes: 30,
   minContributionGold: 1,
   triggerChancePerCast: 0.08,
   pool: {
@@ -570,8 +573,16 @@ let activeCache: {
   activeByBiome: Map<string, { endsAtMs: number; eligibleIds: Set<string>; remainingTotal: number }>;
 } | null = null;
 
+let overviewCache: {
+  loadedAt: number;
+  config: GoldenTideConfig;
+  state: GoldenTideState;
+  biomes: Array<{ id: string; name: string; requiredLevel: number; orderIndex: number }>;
+} | null = null;
+
 export function invalidateGoldenTideCache() {
   activeCache = null;
+  overviewCache = null;
 }
 
 export async function loadGoldenTideConfig(conn: any = db): Promise<GoldenTideConfig> {
@@ -647,13 +658,13 @@ export function buildHistoryEntry(
       gold: c.gold,
       lastAt: c.lastAt,
     })),
-    contributionLogs: [...(round.contributionLogs ?? [])].slice(0, 100),
+    contributionLogs: [...(round.contributionLogs ?? [])].slice(0, 50),
   };
 }
 
 function archiveRound(state: GoldenTideState, round: GoldenTideRound, now: Date, endReason: GoldenTideHistoryEntry['endReason']) {
   state.history.unshift(buildHistoryEntry(round, now, endReason));
-  if (state.history.length > 20) state.history = state.history.slice(0, 20);
+  if (state.history.length > 15) state.history = state.history.slice(0, 15);
   delete state.roundsByBiome[round.biomeId];
 }
 
@@ -825,15 +836,23 @@ export async function tickGoldenTideRounds(): Promise<boolean> {
 }
 
 export async function getGoldenTideOverview(playerId?: string | null) {
-  await tickGoldenTideRounds().catch(() => {});
   const now = new Date();
+  const nowMs = now.getTime();
   const sched = getGoldenTideScheduleInfo(now);
-  const [config, state, biomes] = await Promise.all([
-    loadGoldenTideConfig(),
-    loadStateRaw(),
-    db.select({ id: schema.biomes.id, name: schema.biomes.name, requiredLevel: schema.biomes.requiredLevel, orderIndex: schema.biomes.orderIndex })
-      .from(schema.biomes),
-  ]);
+  let config: GoldenTideConfig;
+  let state: GoldenTideState;
+  let biomes: Array<{ id: string; name: string; requiredLevel: number; orderIndex: number }>;
+  if (overviewCache && nowMs - overviewCache.loadedAt < 3_000) {
+    ({ config, state, biomes } = overviewCache);
+  } else {
+    [config, state, biomes] = await Promise.all([
+      loadGoldenTideConfig(),
+      loadStateRaw(),
+      db.select({ id: schema.biomes.id, name: schema.biomes.name, requiredLevel: schema.biomes.requiredLevel, orderIndex: schema.biomes.orderIndex })
+        .from(schema.biomes),
+    ]);
+    overviewCache = { loadedAt: nowMs, config, state, biomes };
+  }
   const poolTiers = getGoldenTidePoolTiers(config);
   const sortedBiomes = [...biomes].sort((a, b) => a.orderIndex - b.orderIndex);
   const rounds = Object.values(state.roundsByBiome).map((r) => {
@@ -849,7 +868,13 @@ export async function getGoldenTideOverview(playerId?: string | null) {
     const myGold = myContrib?.gold ?? 0;
     const mySpotTier = resolveGoldenTideSpotTier(myRank, myGold);
     const startedMs = r.startedAt ? Date.parse(r.startedAt) : null;
-    const myTopPrizeDelayMs = mySpotTier === 'prime' ? 0 : mySpotTier === 'secondary' ? 60_000 : mySpotTier === 'normal' ? 120_000 : null;
+    const myTopPrizeDelayMs = mySpotTier === 'prime'
+      ? 0
+      : mySpotTier === 'secondary'
+        ? GOLDEN_TIDE_SECONDARY_UNLOCK_MS
+        : mySpotTier === 'normal'
+          ? GOLDEN_TIDE_NORMAL_UNLOCK_MS
+          : null;
     const myTopPrizeUnlockAt = startedMs !== null && myTopPrizeDelayMs !== null
       ? new Date(startedMs + myTopPrizeDelayMs).toISOString()
       : null;

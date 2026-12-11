@@ -170,7 +170,7 @@ describe('goldenTide', () => {
     }
   });
 
-  it('assigns spot tiers (prime top 5, secondary >= 3M, normal >= 1M) and enforces staggered 1m / 2m top-prize windows', () => {
+  it('assigns spot tiers (prime top 5, secondary >= 3M, normal >= 1M) and enforces staggered 5m / 10m top-prize windows', () => {
     expect(resolveGoldenTideSpotTier(1, 1_000_000)).toBe('prime');
     expect(resolveGoldenTideSpotTier(5, 2_000_000)).toBe('prime');
     expect(resolveGoldenTideSpotTier(6, 3_000_000)).toBe('secondary');
@@ -179,18 +179,18 @@ describe('goldenTide', () => {
 
     const pool = { arcaneFish: 2, exoticFish: 8, arcaneGuidance: 1, arcaneChest: 2, giftBox: 4, mythicFish: 15, furnaceCarbon: 10, relicPack: 15 };
 
-    // 0~1 min (30s): only prime can claim arcaneFish & arcaneGuidance; normal & secondary can still claim common + other rewards
-    expect(filterPoolForSpotAtTime(pool, 'prime', 30_000)).toMatchObject({ arcaneFish: 2, arcaneGuidance: 1, exoticFish: 8, mythicFish: 15, furnaceCarbon: 10, relicPack: 15 });
-    expect(filterPoolForSpotAtTime(pool, 'secondary', 30_000)).toMatchObject({ arcaneFish: 0, arcaneGuidance: 0, exoticFish: 8, mythicFish: 15, furnaceCarbon: 10, relicPack: 15 });
-    expect(filterPoolForSpotAtTime(pool, 'normal', 30_000)).toMatchObject({ arcaneFish: 0, arcaneGuidance: 0, exoticFish: 8, mythicFish: 15, furnaceCarbon: 10, relicPack: 15 });
+    // 0~5 min (4m = 240s): only prime can claim arcaneFish & arcaneGuidance; normal & secondary can still claim common + other rewards
+    expect(filterPoolForSpotAtTime(pool, 'prime', 240_000)).toMatchObject({ arcaneFish: 2, arcaneGuidance: 1, exoticFish: 8, mythicFish: 15, furnaceCarbon: 10, relicPack: 15 });
+    expect(filterPoolForSpotAtTime(pool, 'secondary', 240_000)).toMatchObject({ arcaneFish: 0, arcaneGuidance: 0, exoticFish: 8, mythicFish: 15, furnaceCarbon: 10, relicPack: 15 });
+    expect(filterPoolForSpotAtTime(pool, 'normal', 240_000)).toMatchObject({ arcaneFish: 0, arcaneGuidance: 0, exoticFish: 8, mythicFish: 15, furnaceCarbon: 10, relicPack: 15 });
 
-    // 1~2 min (90s): prime + secondary open, normal still locked out of arcaneFish & arcaneGuidance
-    expect(filterPoolForSpotAtTime(pool, 'secondary', 90_000)).toMatchObject({ arcaneFish: 2, arcaneGuidance: 1 });
-    expect(filterPoolForSpotAtTime(pool, 'normal', 90_000)).toMatchObject({ arcaneFish: 0, arcaneGuidance: 0, exoticFish: 8 });
+    // 5~10 min (7m = 420s): prime + secondary open, normal still locked out of arcaneFish & arcaneGuidance
+    expect(filterPoolForSpotAtTime(pool, 'secondary', 420_000)).toMatchObject({ arcaneFish: 2, arcaneGuidance: 1 });
+    expect(filterPoolForSpotAtTime(pool, 'normal', 420_000)).toMatchObject({ arcaneFish: 0, arcaneGuidance: 0, exoticFish: 8 });
 
-    // >= 2 min (120s): everyone eligible open
-    expect(filterPoolForSpotAtTime(pool, 'normal', 120_000)).toMatchObject({ arcaneFish: 2, arcaneGuidance: 1 });
-    expect(filterPoolForSpotAtTime(pool, 'none', 180_000)).toMatchObject({ arcaneFish: 0, exoticFish: 0, arcaneGuidance: 0, arcaneChest: 0, giftBox: 0 });
+    // >= 10 min (600s): everyone eligible open
+    expect(filterPoolForSpotAtTime(pool, 'normal', 600_000)).toMatchObject({ arcaneFish: 2, arcaneGuidance: 1 });
+    expect(filterPoolForSpotAtTime(pool, 'none', 700_000)).toMatchObject({ arcaneFish: 0, exoticFish: 0, arcaneGuidance: 0, arcaneChest: 0, giftBox: 0 });
   });
 
   it('detects active round globally and preserves per-round rewards & contributions in history', () => {
