@@ -40,6 +40,7 @@ const ITEM_OPTIONS = [
   { id: 'exotic_gear_crystal', label: '奇异结晶' },
   { id: 'relic_fragment_gift_box', label: '遗物碎片礼盒' },
   { id: 'arcane_guidance', label: '奥秘指引' },
+  { id: 'event_red_packet', label: '活动红包' },
 ];
 
 function fmtCnDateTime(iso?: string | null) {
@@ -816,6 +817,12 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
   const [sacSurgeHours, setSacSurgeHours] = useState('4');
   // 千金引潮
   const [goldenTide, setGoldenTide] = useState<any>(null);
+  // 活动红包掉落
+  const [redPacketStatus, setRedPacketStatus] = useState<any>(null);
+  const [rpEnabled, setRpEnabled] = useState(false);
+  const [rpRatePct, setRpRatePct] = useState('1');
+  const [rpStartsAt, setRpStartsAt] = useState('');
+  const [rpEndsAt, setRpEndsAt] = useState('');
   const [gtEnabled, setGtEnabled] = useState(true);
   const [gtTargetGold, setGtTargetGold] = useState('80000000');
   const [gtDurationMin, setGtDurationMin] = useState('15');
@@ -851,17 +858,25 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
   const [schedDays, setSchedDays] = useState<number[]>([]);
 
   const loadBuffs = async () => {
-    const [r, eb, si, gt] = await Promise.all([
+    const [r, eb, si, gt, rp] = await Promise.all([
       apiGet<any>('/api/admin/global-buffs').catch(() => null),
       apiGet<any>('/api/admin/event-buffs').catch(() => null),
       apiGet<any>('/api/admin/events/sacrifice/info').catch(() => null),
       apiGet<any>('/api/admin/events/golden-tide').catch(() => null),
+      apiGet<any>('/api/admin/events/red-packet').catch(() => null),
     ]);
     setActiveBuffs(r?.items ?? []);
     setActiveEventBuffs(eb?.active ?? []);
     setEventSchedules(eb?.schedules ?? []);
     setSacrificeInfo(si);
     setGoldenTide(gt);
+    setRedPacketStatus(rp);
+    if (rp?.config) {
+      setRpEnabled(Boolean(rp.config.enabled));
+      setRpRatePct(String(Math.round((Number(rp.config.dropRatePerCast ?? 0.01) * 100) * 1000) / 1000));
+      setRpStartsAt(rp.config.startsAt ? String(rp.config.startsAt).slice(0, 16) : '');
+      setRpEndsAt(rp.config.endsAt ? String(rp.config.endsAt).slice(0, 16) : '');
+    }
     if (gt?.config) {
       setGtEnabled(Boolean(gt.config.enabled));
       setGtTargetGold(String(gt.config.targetGold ?? 80000000));
@@ -1148,6 +1163,45 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
             </table>
           </div>
         )}
+      </section>
+
+      <section className="admin-panel">
+        <h3>活动红包掉落 · 配置</h3>
+        <p className="admin-muted" style={{ marginBottom: 8 }}>
+          开启后，真实玩家每次抛竿均有概率钓得「活动红包」（可在道具市场交易；开启后随机获得金币、遗物、奥秘碎片、任意鱼类或稀有道具，越稀有概率越低，开出的鱼不计入图鉴钓获）。
+          当前状态：<b>{redPacketStatus?.active ? '活动生效中' : '未生效'}</b>
+        </p>
+        <div className="admin-toolbar" style={{ marginBottom: 8 }}>
+          <label>开关
+            <select value={rpEnabled ? 'true' : 'false'} onChange={(e) => setRpEnabled(e.target.value === 'true')}>
+              <option value="true">已开启</option>
+              <option value="false">已关闭</option>
+            </select>
+          </label>
+          <label>单杆掉落率（%）
+            <input type="number" step="0.1" min="0" max="100" style={{ width: 84 }} value={rpRatePct} onChange={(e) => setRpRatePct(e.target.value)} />
+          </label>
+          <label>开始时间（可选，留空立即生效）
+            <input type="datetime-local" value={rpStartsAt} onChange={(e) => setRpStartsAt(e.target.value)} />
+          </label>
+          <label>结束时间（可选，留空长期有效）
+            <input type="datetime-local" value={rpEndsAt} onChange={(e) => setRpEndsAt(e.target.value)} />
+          </label>
+          <button className="primary-button" type="button" onClick={async () => {
+            const pct = Number(rpRatePct);
+            const dropRatePerCast = Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : 0.01;
+            const startsAt = rpStartsAt ? new Date(rpStartsAt).toISOString() : null;
+            const endsAt = rpEndsAt ? new Date(rpEndsAt).toISOString() : null;
+            await apiPut('/api/admin/events/red-packet/config', {
+              enabled: rpEnabled,
+              dropRatePerCast,
+              startsAt,
+              endsAt,
+            });
+            toast('活动红包配置已保存');
+            loadBuffs();
+          }}>保存红包配置</button>
+        </div>
       </section>
 
       <section className="admin-panel">

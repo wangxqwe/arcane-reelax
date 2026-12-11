@@ -7,6 +7,10 @@ import {
   contributeGoldenTideGold,
   getGoldenTideOverview,
 } from '../services/goldenTide.js';
+import {
+  isRedPacketEventActive,
+  loadEventRedPacketConfig,
+} from '../services/redPacket.js';
 import { weeklyRewardForRank, WEEKLY_REWARD_TIERS, WEEKLY_MEDAL_STAT_CAP } from '../services/weeklyTournamentRewards.js';
 import { isLeaderboardExcluded } from '../services/leaderboardExclusion.js';
 import { FastifyInstance } from 'fastify';
@@ -1760,6 +1764,16 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
   });
 
   // ============ GOLDEN TIDE (千金引潮) ============
+  app.get('/api/events/red-packet', async () => {
+    const config = await loadEventRedPacketConfig();
+    const now = new Date();
+    return {
+      active: isRedPacketEventActive(config, now),
+      config,
+      serverTime: now.toISOString(),
+    };
+  });
+
   app.get('/api/events/golden-tide', async (req, reply) => {
     const player = await requireAuth(req, reply);
     const [overview, unlockedRows, playerRow] = await Promise.all([
@@ -2048,6 +2062,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
           exotic_gear_crystal: '奇异结晶',
           relic_fragment_gift_box: '遗物碎片礼盒',
           arcane_guidance: '奥秘指引',
+          event_red_packet: '活动红包',
         };
         let grantedItemId: string | null = null;
         let grantedItemName: string | null = null;

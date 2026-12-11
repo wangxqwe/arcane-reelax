@@ -9,6 +9,12 @@ import {
   addArcaneGuidanceCharges,
   loadArcaneGuidanceCharges,
 } from '../services/arcaneGuidance.js';
+import {
+  EVENT_RED_PACKET_ITEM_ID,
+  EVENT_RED_PACKET_ITEM_META,
+  openEventRedPacketsTx,
+  type RedPacketOpenSummary,
+} from '../services/redPacket.js';
 import { isDismantlableGearRarity, dismantleGearReward } from '../services/gearDismantle.js';
 import { canRecycleGear, computeGearRecycleRefund, isRecyclableGearLevel } from '../services/gearRecycle.js';
 import { eq, and, sql, desc, asc, inArray } from 'drizzle-orm';
@@ -436,10 +442,16 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
     }).parse((req.body ?? {}) as any);
     const quantity = body.quantity;
     const isGuidance = itemId === ARCANE_GUIDANCE_ITEM_ID;
-    const relicsGained = isGuidance ? 0 : Number(item.openReward.relics ?? 0) * quantity;
-    const fragmentsGained = isGuidance ? 0 : Number(item.openReward.fragments ?? 0) * quantity;
+    const isRedPacket = itemId === EVENT_RED_PACKET_ITEM_ID;
+    const relicsGained = isGuidance || isRedPacket ? 0 : Number(item.openReward.relics ?? 0) * quantity;
+    const fragmentsGained = isGuidance || isRedPacket ? 0 : Number(item.openReward.fragments ?? 0) * quantity;
 
-    const { counts, activeCharges } = await withPlayerLock(player.id, async (tx) => {
+    const { counts, activeCharges, redPacketSummary } = await withPlayerLock(player.id, async (tx) => {
+      if (isRedPacket) {
+        const { summary } = await openEventRedPacketsTx(tx, player.id, quantity);
+        const nextCounts = await loadItemCounts(player.id, tx);
+        return { counts: nextCounts, activeCharges: undefined, redPacketSummary: summary as RedPacketOpenSummary };
+      }
       const current = { ...(await loadItemCounts(player.id, tx)) };
       const ownedQty = Math.floor(Number(current[itemId] ?? 0));
       if (ownedQty < quantity) throw new AppError('INSUFFICIENT_ITEMS', '道具数量不足。');
@@ -447,13 +459,13 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
       await saveItemCounts(player.id, current, tx);
       if (isGuidance) {
         const nextCharges = await addArcaneGuidanceCharges(player.id, quantity, tx);
-        return { counts: current, activeCharges: nextCharges };
+        return { counts: current, activeCharges: nextCharges, redPacketSummary: undefined };
       }
       await tx.update(schema.players).set({
         relics: sql`${schema.players.relics} + ${relicsGained}`,
         fragments: sql`${schema.players.fragments} + ${fragmentsGained}`,
       }).where(eq(schema.players.id, player.id));
-      return { counts: current, activeCharges: undefined };
+      return { counts: current, activeCharges: undefined, redPacketSummary: undefined };
     });
     const [rows, currentGuidanceCharges] = await Promise.all([
       playerRow(player.id),
@@ -469,14 +481,25 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
       quantity: Number(counts[entry.itemId] ?? 0),
     }));
     const updatedItem = items.find((entry) => entry.itemId === itemId)!;
+    const rewardsPayload = isRedPacket && redPacketSummary
+      ? {
+          relics: redPacketSummary.relics,
+          fragments: redPacketSummary.fragments,
+          gold: redPacketSummary.gold,
+          fish: redPacketSummary.fish,
+          items: redPacketSummary.items,
+          chests: redPacketSummary.chests,
+          isRedPacket: true,
+        }
+      : { relics: relicsGained, fragments: fragmentsGained, ...(isGuidance ? { guidanceCharges: quantity } : {}) };
     return {
       item: updatedItem,
       items,
       quantityOpened: quantity,
       ...(isGuidance ? { activeCharges: currentGuidanceCharges } : {}),
-      rewards: { relics: relicsGained, fragments: fragmentsGained, ...(isGuidance ? { guidanceCharges: quantity } : {}) },
-      reward: { relics: relicsGained, fragments: fragmentsGained, ...(isGuidance ? { guidanceCharges: quantity } : {}) },
-      balances: { relics: rows.relics, fragments: rows.fragments },
+      rewards: rewardsPayload,
+      reward: rewardsPayload,
+      balances: { gold: rows.gold, relics: rows.relics, fragments: rows.fragments },
       serverTime: new Date().toISOString(),
     };
   });
@@ -1021,6 +1044,7 @@ const INVENTORY_ITEMS = [
   { itemId: 'exotic_gear_crystal', name: '奇异结晶', description: '分解同档装备获得，用于装备破限与魔法石培养，可在道具市场交易。', definitionVersion: 'v1', imagePath: '/items/exotic-gear-crystal.webp', category: 'material', marketSellerFeeBasisPoints: 1500, openReward: null },
   { itemId: 'relic_fragment_gift_box', name: '遗物碎片礼盒', description: '开启后固定获得 800 遗物和 80 奥秘碎片。', definitionVersion: 'v2', imagePath: '/items/relic-fragment-gift-box.webp', category: 'consumable', marketSellerFeeBasisPoints: 1800, openReward: { relics: 800, fragments: 80 } },
   ARCANE_GUIDANCE_ITEM_META,
+  EVENT_RED_PACKET_ITEM_META,
 ];
 
 async function loadItemCounts(playerId: string, conn: any = db): Promise<Record<string, number>> {

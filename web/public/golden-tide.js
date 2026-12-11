@@ -780,14 +780,22 @@
   let ensureScheduled = false;
   function scheduleEnsureEventsTab() {
     if (ensureScheduled) return;
-    if (!window.location.pathname.startsWith('/events')) {
-      if (isActiveView) isActiveView = false;
-      return;
-    }
     ensureScheduled = true;
     window.requestAnimationFrame(() => {
       ensureScheduled = false;
-      ensureEventsTab();
+      if (window.location.pathname.startsWith('/events')) {
+        ensureEventsTab();
+      } else if (isActiveView) {
+        isActiveView = false;
+      }
+      if (rpState?.active && !rpDismissed && !document.getElementById(RP_PILL_ID)) {
+        renderRedPacketPill();
+      }
+      if (currentReleaseData?.popupEnabled && !document.getElementById(RN_MODAL_ID) && !/^\/(login|register|forgot-password|reset-password)/i.test(window.location.pathname)) {
+        let seen = '';
+        try { seen = window.localStorage.getItem(RN_SEEN_KEY) || ''; } catch {}
+        if (seen !== currentReleaseData.version) showReleaseModal(currentReleaseData, false);
+      }
     });
   }
 
@@ -806,7 +814,91 @@
     if (isActiveView || pollTicks % 4 === 0) {
       fetchOverview();
     }
+    if (pollTicks % 2 === 0) {
+      fetchReleaseNotice(false);
+    }
+    if (pollTicks % 4 === 0) {
+      fetchRedPacketStatus();
+    }
   }, 15_000);
+
+  // ============ Red Packet Event Banner (活动红包开启提示) ============
+  const RP_PILL_ID = 'rp-floating-pill';
+  let rpState = null;
+  let rpDismissed = false;
+
+  async function fetchRedPacketStatus() {
+    try {
+      const res = await fetch('/api/events/red-packet', { credentials: 'include' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const wasActive = Boolean(rpState?.active);
+      rpState = data;
+      // If event just transitioned from inactive -> active, un-dismiss so players see the new start
+      if (!wasActive && data?.active) rpDismissed = false;
+      renderRedPacketPill();
+    } catch {
+      // ignore
+    }
+  }
+
+  function renderRedPacketPill() {
+    let el = document.getElementById(RP_PILL_ID);
+    const active = Boolean(rpState?.active) && (!rpState?.config?.endsAt || Date.parse(rpState.config.endsAt) > Date.now());
+    if (!active || rpDismissed) {
+      if (el) el.remove();
+      return;
+    }
+    const host = document.querySelector('.page-scroll-body') || document.querySelector('.main-content');
+    if (!host) return;
+    if (!el) {
+      el = document.createElement('section');
+      el.id = RP_PILL_ID;
+      el.className = 'rp-top-banner';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-label', '活动红包掉落提示');
+      host.prepend(el);
+    } else if (el.parentElement !== host) {
+      host.prepend(el);
+    }
+
+    const ratePct = Math.round(Number(rpState?.config?.dropRatePerCast ?? 0.01) * 10000) / 100;
+    const endsAt = rpState?.config?.endsAt;
+    const subText = endsAt
+      ? `每次抛竿有 ${ratePct}% 概率钓得活动红包 · 随机开出货币、任意鱼类或稀有道具 · 剩余 ${fmtCountdown(endsAt)}`
+      : `每次抛竿有 ${ratePct}% 概率钓得活动红包 · 随机开出金币、遗物、碎片、任意鱼类或稀有道具`;
+
+    const existingSub = el.querySelector('[data-rp-sub]');
+    if (existingSub) {
+      if (existingSub.textContent !== subText) existingSub.textContent = subText;
+      return;
+    }
+
+    el.innerHTML = `
+      <div class="rp-top-banner-left">
+        <img class="rp-top-banner-icon" src="/items/event-red-packet.webp" alt="" aria-hidden="true" />
+        <div class="rp-top-banner-body">
+          <div class="rp-top-banner-head">
+            <span class="rp-top-banner-tag">限时活动</span>
+            <strong class="rp-top-banner-title">活动红包掉落进行中</strong>
+          </div>
+          <span class="rp-top-banner-meta" data-rp-sub="1">${escapeHtml(subText)}</span>
+        </div>
+      </div>
+      <div class="rp-top-banner-actions">
+        <button type="button" class="rp-top-banner-btn" data-rp-go="1">前往道具背包</button>
+        <button type="button" class="rp-top-banner-close" data-rp-close="1" title="暂时隐藏" aria-label="暂时隐藏">×</button>
+      </div>
+    `;
+    el.querySelector('[data-rp-go]')?.addEventListener('click', () => {
+      window.location.href = '/inventory?tab=items';
+    });
+    el.querySelector('[data-rp-close]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      rpDismissed = true;
+      el.remove();
+    });
+  }
 
   window.setInterval(() => {
     if (stateData?.activeTides?.length || stateData?.schedule?.nextEruptAt) {
@@ -822,8 +914,182 @@
         if (anyExpired) fetchOverview();
       }
     }
+    if (rpState?.active && !rpDismissed) {
+      renderRedPacketPill();
+    }
   }, 1_000);
 
   ensureEventsTab();
   fetchOverview();
+  fetchRedPacketStatus();
+  fetchReleaseNotice(true);
+
+  // ============ Release Notice Popup & Online Update Prompt ============
+  const RN_SEEN_KEY = 'reelax:seen-release-notice';
+  const RN_MODAL_ID = 'rn-release-modal';
+  const RN_TOAST_ID = 'rn-update-toast';
+  let initialReleaseVersion = null;
+  let initialReleaseUpdatedAt = null;
+  let dismissedOptionalKey = null;
+  let currentReleaseData = null;
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      fetchReleaseNotice(false);
+    }
+  });
+
+  function renderChangeItemsHtml(changes) {
+    if (!Array.isArray(changes) || !changes.length) return '';
+    const labels = { feature: '新增', improvement: '优化', fix: '修复' };
+    return `<ul class="rn-changes-list">${changes.map((c) => {
+      const k = c.kind === 'feature' || c.kind === 'fix' ? c.kind : 'improvement';
+      return `<li class="rn-change-item"><span class="rn-kind-tag is-${k}">${labels[k]}</span><span>${escapeHtml(c.description || '')}</span></li>`;
+    }).join('')}</ul>`;
+  }
+
+  function showReleaseModal(data, isRequiredUpdate) {
+    const existing = document.getElementById(RN_MODAL_ID);
+    if (existing) {
+      if (existing.getAttribute('data-rn-mode') === (isRequiredUpdate ? 'required' : 'notice')
+        && existing.getAttribute('data-rn-ver') === String(data.version || '')) {
+        return;
+      }
+      existing.remove();
+    }
+    const backdrop = document.createElement('div');
+    backdrop.id = RN_MODAL_ID;
+    backdrop.className = 'rn-modal-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('data-rn-mode', isRequiredUpdate ? 'required' : 'notice');
+    backdrop.setAttribute('data-rn-ver', String(data.version || ''));
+
+    const badgeText = isRequiredUpdate ? `必须更新 · v${data.version}` : `v${data.version}`;
+    const titleText = isRequiredUpdate ? (data.title || '发现新版本，请刷新页面') : (data.title || '版本更新公告');
+    const summaryText = data.summary || (isRequiredUpdate ? '服务器已发布重要更新，请刷新页面加载最新资源后继续游戏。' : '');
+
+    backdrop.innerHTML = `
+      <div class="rn-modal ${isRequiredUpdate ? 'is-required' : ''}">
+        <div class="rn-modal-head">
+          <div>
+            <div class="rn-modal-head-meta">
+              <span class="rn-ver-badge">${escapeHtml(badgeText)}</span>
+              ${data.releasedAt ? `<span class="rn-date-meta">${escapeHtml(data.releasedAt)}</span>` : ''}
+            </div>
+            <h3 class="rn-modal-title">${escapeHtml(titleText)}</h3>
+          </div>
+          ${isRequiredUpdate ? '' : '<button type="button" class="rp-top-banner-close" data-rn-close="1" aria-label="关闭">×</button>'}
+        </div>
+        <div class="rn-modal-body">
+          ${summaryText ? `<p class="rn-modal-summary">${escapeHtml(summaryText)}</p>` : ''}
+          ${renderChangeItemsHtml(data.changes)}
+        </div>
+        <div class="rn-modal-foot">
+          ${isRequiredUpdate
+            ? '<button type="button" class="primary-button" data-rn-reload="1">立即刷新进入新版本</button>'
+            : '<button type="button" class="primary-button" data-rn-ack="1">我知道了</button>'}
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    if (isRequiredUpdate) {
+      backdrop.querySelector('[data-rn-reload]')?.addEventListener('click', () => {
+        window.location.reload();
+      });
+    } else {
+      const closeAndMarkSeen = () => {
+        try { window.localStorage.setItem(RN_SEEN_KEY, String(data.version || '')); } catch {}
+        backdrop.remove();
+      };
+      backdrop.querySelector('[data-rn-ack]')?.addEventListener('click', closeAndMarkSeen);
+      backdrop.querySelector('[data-rn-close]')?.addEventListener('click', closeAndMarkSeen);
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) closeAndMarkSeen();
+      });
+    }
+  }
+
+  function showOptionalUpdateToast(data) {
+    const key = `${data.version || ''}:${data.updatedAt || ''}`;
+    if (dismissedOptionalKey === key) return;
+    let el = document.getElementById(RN_TOAST_ID);
+    if (el && el.getAttribute('data-rn-key') === key) return;
+    if (el) el.remove();
+
+    el = document.createElement('aside');
+    el.id = RN_TOAST_ID;
+    el.className = 'rn-toast' + (document.getElementById(PILL_ID) ? ' is-stacked' : '');
+    el.setAttribute('role', 'status');
+    el.setAttribute('data-rn-key', key);
+    const previewDesc = data.summary || (Array.isArray(data.changes) && data.changes[0]?.description) || '发现新版本资源，刷新页面即可体验最新内容。';
+    el.innerHTML = `
+      <div class="rn-toast-head">
+        <div class="rn-toast-title">
+          <span class="rn-ver-badge">v${escapeHtml(data.version || '')}</span>
+          <span>发现新版本</span>
+        </div>
+        <button type="button" class="rp-top-banner-close" data-rn-dismiss="1" aria-label="稍后">×</button>
+      </div>
+      <p class="rn-toast-desc">${escapeHtml(previewDesc)}</p>
+      <div class="rn-toast-actions">
+        <button type="button" class="secondary-button gt-btn-xs" data-rn-dismiss="1">稍后</button>
+        <button type="button" class="primary-button gt-btn-xs" data-rn-reload="1">立即刷新</button>
+      </div>
+    `;
+    document.body.appendChild(el);
+    el.querySelectorAll('[data-rn-dismiss]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        dismissedOptionalKey = key;
+        el.remove();
+      });
+    });
+    el.querySelector('[data-rn-reload]')?.addEventListener('click', () => {
+      window.location.reload();
+    });
+  }
+
+  async function fetchReleaseNotice(isInitial) {
+    try {
+      const res = await fetch('/api/meta/frontend-release', { cache: 'no-store', credentials: 'include' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || typeof data.version !== 'string') return;
+      currentReleaseData = data;
+
+      if (initialReleaseVersion === null) {
+        initialReleaseVersion = data.version;
+        initialReleaseUpdatedAt = String(data.updatedAt || '');
+      }
+
+      const isAuthPage = /^\/(login|register|forgot-password|reset-password)/i.test(window.location.pathname);
+
+      // 1. Online update prompt when server version or updatedAt changes while player is already online
+      const hasRemoteChange = (data.version !== initialReleaseVersion)
+        || (initialReleaseUpdatedAt !== null && String(data.updatedAt || '') !== initialReleaseUpdatedAt);
+      if (!isInitial && hasRemoteChange) {
+        if (data.updatePolicy === 'required') {
+          const toast = document.getElementById(RN_TOAST_ID);
+          if (toast) toast.remove();
+          showReleaseModal(data, true);
+          return;
+        }
+        if (data.updatePolicy === 'optional') {
+          showOptionalUpdateToast(data);
+        }
+      }
+
+      // 2. Post-login update announcement popup (once per version per browser)
+      if (!isAuthPage && data.popupEnabled) {
+        let seen = '';
+        try { seen = window.localStorage.getItem(RN_SEEN_KEY) || ''; } catch {}
+        if (seen !== data.version) {
+          showReleaseModal(data, false);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
 })();

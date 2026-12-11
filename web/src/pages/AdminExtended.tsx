@@ -179,6 +179,59 @@ export function AdminAnnouncementsTab({ toast }: { toast: Toast }) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [level, setLevel] = useState('info');
+
+  // 版本更新弹窗与公告
+  const [rnVersion, setRnVersion] = useState('0.26.1');
+  const [rnReleasedAt, setRnReleasedAt] = useState(new Date().toISOString().slice(0, 10));
+  const [rnTitle, setRnTitle] = useState('版本更新公告');
+  const [rnSummary, setRnSummary] = useState('');
+  const [rnPolicy, setRnPolicy] = useState<'none' | 'optional' | 'required'>('none');
+  const [rnPopupEnabled, setRnPopupEnabled] = useState(false);
+  const [rnChangesText, setRnChangesText] = useState('');
+
+  const loadReleaseNotice = async () => {
+    const rn = await apiGet<any>('/api/admin/release-notice').catch(() => null);
+    if (rn?.config) {
+      setRnVersion(String(rn.config.version ?? '0.26.1'));
+      setRnReleasedAt(String(rn.config.releasedAt ?? ''));
+      setRnTitle(String(rn.config.title ?? '版本更新公告'));
+      setRnSummary(String(rn.config.summary ?? ''));
+      setRnPolicy((rn.config.updatePolicy === 'optional' || rn.config.updatePolicy === 'required') ? rn.config.updatePolicy : 'none');
+      setRnPopupEnabled(Boolean(rn.config.popupEnabled));
+      const kindTag: Record<string, string> = { feature: '[新增]', improvement: '[优化]', fix: '[修复]' };
+      const lines = Array.isArray(rn.config.changes)
+        ? rn.config.changes.map((c: any) => `${kindTag[c.kind] ?? '[优化]'} ${c.description ?? ''}`.trim())
+        : [];
+      setRnChangesText(lines.join('\n'));
+    }
+  };
+  useEffect(() => { loadReleaseNotice(); }, []);
+
+  const saveReleaseNotice = async () => {
+    const changes = rnChangesText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        if (line.startsWith('[新增]')) return { kind: 'feature', description: line.slice(4).trim() };
+        if (line.startsWith('[修复]')) return { kind: 'fix', description: line.slice(4).trim() };
+        if (line.startsWith('[优化]')) return { kind: 'improvement', description: line.slice(4).trim() };
+        return { kind: 'improvement', description: line };
+      })
+      .filter((c) => c.description.length > 0);
+    await apiPut('/api/admin/release-notice', {
+      version: rnVersion.trim() || '0.26.1',
+      releasedAt: rnReleasedAt.trim() || new Date().toISOString().slice(0, 10),
+      title: rnTitle.trim() || '版本更新公告',
+      summary: rnSummary.trim(),
+      updatePolicy: rnPolicy,
+      popupEnabled: rnPopupEnabled,
+      changes,
+    });
+    toast('版本更新弹窗配置已保存');
+    await loadReleaseNotice();
+  };
+
   const create = async () => {
     await apiPost('/api/admin/announcements', { title: title.trim(), body: body.trim(), level });
     setTitle(''); setBody(''); toast('公告已发布'); await reload();
@@ -187,6 +240,55 @@ export function AdminAnnouncementsTab({ toast }: { toast: Toast }) {
   const remove = async (item: any) => { if (!window.confirm(`删除公告「${item.title}」？`)) return; await api(`/api/admin/announcements/${item.id}`, { method: 'DELETE' }); toast('公告已删除'); await reload(); };
   return (
     <div className="admin-panels">
+      <section className="admin-panel">
+        <h3>版本更新弹窗与公告 · 配置</h3>
+        <p className="admin-muted" style={{ marginBottom: 8 }}>
+          同时支持两种弹窗：① <b>在线刷新提醒</b>（当版本号变更时，对已在线玩家弹出右下角普通提醒或全屏强制刷新弹窗）；② <b>登录后更新公告弹窗</b>（开启后，每个版本号对每位玩家自动弹出一次更新日志）。
+        </p>
+        <div className="admin-form-card">
+          <div className="admin-toolbar" style={{ marginBottom: 8 }}>
+            <label>版本号
+              <input type="text" style={{ width: 100 }} value={rnVersion} onChange={(e) => setRnVersion(e.target.value)} placeholder="如 0.26.2" />
+            </label>
+            <label>发布日期
+              <input type="text" style={{ width: 112 }} value={rnReleasedAt} onChange={(e) => setRnReleasedAt(e.target.value)} placeholder="2026-12-11" />
+            </label>
+            <label>公告标题
+              <input type="text" style={{ width: 200 }} value={rnTitle} onChange={(e) => setRnTitle(e.target.value)} placeholder="版本更新公告" />
+            </label>
+            <label>在线刷新提醒
+              <select value={rnPolicy} onChange={(e) => setRnPolicy(e.target.value as any)}>
+                <option value="none">关闭</option>
+                <option value="optional">普通提醒（右下角可关闭）</option>
+                <option value="required">强制刷新（全屏遮罩）</option>
+              </select>
+            </label>
+            <label>登录后公告弹窗
+              <select value={rnPopupEnabled ? 'true' : 'false'} onChange={(e) => setRnPopupEnabled(e.target.value === 'true')}>
+                <option value="true">开启（每版本弹一次）</option>
+                <option value="false">关闭</option>
+              </select>
+            </label>
+          </div>
+          <div className="admin-toolbar" style={{ marginBottom: 8 }}>
+            <label style={{ flex: 1, minWidth: 260 }}>版本概要（选填）
+              <input type="text" style={{ width: '100%' }} value={rnSummary} onChange={(e) => setRnSummary(e.target.value)} placeholder="一句话概括本次更新重点" />
+            </label>
+          </div>
+          <label style={{ display: 'block', marginBottom: 10 }}>
+            更新条目（每行一条，支持前缀 <code>[新增]</code> / <code>[优化]</code> / <code>[修复]</code>）
+            <textarea
+              rows={4}
+              value={rnChangesText}
+              onChange={(e) => setRnChangesText(e.target.value)}
+              placeholder={'[新增] 活动红包掉落玩法上线\n[优化] 今日统计-其他收获新增奥秘指引与活动红包统计\n[修复] 修复属性重铸随机概率偏差'}
+            />
+          </label>
+          <div className="admin-form-actions">
+            <button className="primary-button" type="button" onClick={saveReleaseNotice}>保存更新弹窗配置</button>
+          </div>
+        </div>
+      </section>
       <section className="admin-panel">
         <h3>发布全服公告</h3>
         <div className="admin-form-card admin-announcement-form">
@@ -286,6 +388,9 @@ const SETTINGS_DEFAULTS = {
     lookbackHours: 168,
     whitelistIps: [] as string[],
   },
+  'game.levelProgression': {
+    statPointsPerLevel: 3,
+  },
 };
 
 export function AdminSettingsTab({ toast }: { toast: Toast }) {
@@ -295,6 +400,7 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   const [registration, setRegistration] = useState<any>(SETTINGS_DEFAULTS['security.registration']);
   const [sameIpTrade, setSameIpTrade] = useState<any>(SETTINGS_DEFAULTS['security.sameIpTrade']);
   const [sameIpWhitelistText, setSameIpWhitelistText] = useState('');
+  const [levelProgression, setLevelProgression] = useState<any>(SETTINGS_DEFAULTS['game.levelProgression']);
   const [qqEnabled, setQqEnabled] = useState(true);
   const [qqText, setQqText] = useState('');
   const [qqCount, setQqCount] = useState(0);
@@ -345,6 +451,7 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
     const mergedSameIp = { ...SETTINGS_DEFAULTS['security.sameIpTrade'], ...(map.get('security.sameIpTrade') as object || {}) };
     setSameIpTrade(mergedSameIp);
     setSameIpWhitelistText(Array.isArray(mergedSameIp.whitelistIps) ? mergedSameIp.whitelistIps.join('\n') : '');
+    setLevelProgression({ ...SETTINGS_DEFAULTS['game.levelProgression'], ...(map.get('game.levelProgression') as object || {}) });
   }, [data]);
   const save = async (key: string, value?: unknown) => {
     try {
@@ -364,6 +471,34 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   return (
     <div className="admin-panels">
       {error && <div className="operation-error">{error}</div>}
+      <section className="admin-panel">
+        <h3>升级属性点配置</h3>
+        <p className="admin-muted" style={{ marginBottom: 8 }}>
+          控制玩家每次升级（及后台调整等级）时每级获得的自由属性点（默认 3 点，范围 1–1000）。修改后对后续升级立即生效，不影响已升级玩家的历史点数。
+        </p>
+        <div className="admin-toolbar">
+          <label>每级获得属性点
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              style={{ width: 96 }}
+              value={levelProgression.statPointsPerLevel ?? 3}
+              onChange={(e) => setLevelProgression({
+                ...levelProgression,
+                statPointsPerLevel: Math.max(1, Math.min(1000, Math.floor(Number(e.target.value) || 1))),
+              })}
+            />
+          </label>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => saveStructured('game.levelProgression', {
+              statPointsPerLevel: Math.max(1, Math.min(1000, Math.floor(Number(levelProgression.statPointsPerLevel) || 3))),
+            })}
+          >保存属性点配置</button>
+        </div>
+      </section>
       <section className="admin-panel">
         <h3>站点配置</h3>
         <p className="muted">设置站点基础名称。</p>

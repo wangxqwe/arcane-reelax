@@ -1016,6 +1016,7 @@ const ITEM_DEFINITIONS: Record<string, {
   exotic_gear_crystal: { itemId: 'exotic_gear_crystal', name: '奇异结晶', description: '分解同档装备获得，用于装备破限与魔法石培养，可在道具市场交易。', imagePath: '/items/exotic-gear-crystal.webp', marketSellerFeeBasisPoints: 1500, category: 'material', openReward: null },
   relic_fragment_gift_box: { itemId: 'relic_fragment_gift_box', name: '遗物碎片礼盒', description: '开启后固定获得 800 遗物和 80 奥秘碎片。', imagePath: '/items/relic-fragment-gift-box.webp', marketSellerFeeBasisPoints: 1800, category: 'consumable', openReward: { relics: 800, fragments: 80 } },
   arcane_guidance: { itemId: 'arcane_guidance', name: '奥秘指引', description: '使用后获得 1 层「奥秘指引」，使下一杆必定钓得当前地图的奥秘鱼 1 条（可叠加层数，不重置原有奥秘保底；奥秘涌流期间抛竿有概率掉落，可在道具市场交易）。', imagePath: '/items/arcane-guidance.webp', marketSellerFeeBasisPoints: 1800, category: 'consumable', openReward: { relics: 0, fragments: 0, guidanceCharges: 1 } },
+  event_red_packet: { itemId: 'event_red_packet', name: '活动红包', description: '活动期间钓鱼有概率钓得，开启后随机获得金币、遗物、奥秘碎片、任意鱼类或稀有道具（越稀有概率越低，开出的鱼不计入图鉴钓获，可在道具市场交易）。', imagePath: '/items/event-red-packet.webp', marketSellerFeeBasisPoints: 1800, category: 'consumable', openReward: { relics: 0, fragments: 0 } },
 };
 
 async function loadMarketItemCounts(playerId: string, conn: any = db): Promise<Record<string, number>> {

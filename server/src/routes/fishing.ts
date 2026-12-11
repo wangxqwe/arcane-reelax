@@ -27,6 +27,8 @@ import {
   shouldDropArcaneGuidance,
 } from '../services/arcaneGuidance.js';
 import { tryClaimGoldenTideForCastBatchTx } from '../services/goldenTide.js';
+import { EVENT_RED_PACKET_ITEM_ID, tryDropEventRedPacketsTx } from '../services/redPacket.js';
+import { loadStatPointsPerLevel } from '../services/levelProgressionConfig.js';
 import { withPlayerLock } from '../services/playerLock.js';
 import { computePartyBoatBonusBasisPoints, resolvePartyBoatCastBonus } from '../services/partyBoatCrossBiome.js';
 import {
@@ -548,6 +550,10 @@ async function settleOnlineDueTx(
   }
   await flushBatchRollContextTx(tx, rollCtx);
   await savePlayerPityState(playerId, pityState, tx);
+  const redPacketsDropped = await tryDropEventRedPacketsTx(tx, { playerId, castCount: actualCasts });
+  if (redPacketsDropped > 0 && results.length > 0) {
+    results[results.length - 1].redPacketCount = Number(results[results.length - 1].redPacketCount ?? 0) + redPacketsDropped;
+  }
   await applyCastRewardsTx(tx, playerId, results);
   await tryClaimGoldenTideForCastBatchTx(tx, { playerId, biomeId: run.biomeId, castCount: actualCasts });
 
@@ -645,6 +651,10 @@ async function settleDueCastsTx(
   }
   await flushBatchRollContextTx(tx, rollCtx);
   await savePlayerPityState(playerId, pityState, tx);
+  const redPacketsDropped = await tryDropEventRedPacketsTx(tx, { playerId, castCount: actualCasts });
+  if (redPacketsDropped > 0 && results.length > 0) {
+    results[results.length - 1].redPacketCount = Number(results[results.length - 1].redPacketCount ?? 0) + redPacketsDropped;
+  }
   await applyCastRewardsTx(tx, playerId, results);
   await tryClaimGoldenTideForCastBatchTx(tx, { playerId, biomeId: run.biomeId, castCount: actualCasts });
 
@@ -1571,7 +1581,7 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
   const player = (await tx.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
   if (!player) return;
 
-  let gold = 0, exp = 0, fishQty = 0, relics = 0, relicDrops = 0, gearDrops = 0, chestDrops = 0, baitCost = 0, artifactLevelsGained = 0;
+  let gold = 0, exp = 0, fishQty = 0, relics = 0, relicDrops = 0, gearDrops = 0, chestDrops = 0, baitCost = 0, artifactLevelsGained = 0, arcaneGuidancesGained = 0, redPacketsGained = 0;
   const fishByRarity: Record<string, number> = {};
   const fishAgg = new Map<string, { qty: number; firstAt: Date; lastAt: Date }>();
   const titanAgg = new Map<string, { fishId: string; titanMultiplierUnits: number; qty: number }>();
@@ -1586,6 +1596,8 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
     chestDrops += r.chests ?? 0;
     baitCost += r.baitCost ?? 0;
     if (r.kind === 'artifact') artifactLevelsGained += 1;
+    if (Number(r.arcaneGuidanceCount ?? 0) > 0) arcaneGuidancesGained += Number(r.arcaneGuidanceCount);
+    if (Number(r.redPacketCount ?? 0) > 0) redPacketsGained += Number(r.redPacketCount);
     if (r.kind === 'fish' && r.fishId) {
       const catches = [
         { fishId: r.fishId, rarity: r.rarity, qty: r.quantity ?? 0, titanMultiplierUnits: Number(r.titanMultiplierUnits ?? TITAN_MULTIPLIER_SCALE) },
@@ -1672,7 +1684,8 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
   if (newLevel >= MAX_PLAYER_LEVEL) {
     newExp = 0;
   }
-  const unspentDelta = levelUps * 3;
+  const statPointsPerLevel = levelUps > 0 ? await loadStatPointsPerLevel() : 3;
+  const unspentDelta = levelUps * statPointsPerLevel;
 
   const today = chinaDate();
   const todayRow = (await tx.select().from(schema.dailyHarvest).where(and(
@@ -1802,14 +1815,20 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
     }).where(eq(schema.playerStats.playerId, playerId));
   }
 
-  if (artifactLevelsGained > 0) {
+  if (artifactLevelsGained > 0 || arcaneGuidancesGained > 0 || redPacketsGained > 0) {
     const dailyArtKey = `daily-artifacts:${playerId}`;
     const prevArtRow = (await tx.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, dailyArtKey)))[0];
-    const prevVal = prevArtRow?.value as { date?: string; levels?: number } | undefined;
-    const nextLevels = (prevVal?.date === today ? Number(prevVal.levels ?? 0) : 0) + artifactLevelsGained;
+    const prevVal = prevArtRow?.value as { date?: string; levels?: number; arcaneGuidances?: number; redPackets?: number } | undefined;
+    const isSameDay = prevVal?.date === today;
+    const nextVal = {
+      date: today,
+      levels: (isSameDay ? Number(prevVal?.levels ?? 0) : 0) + artifactLevelsGained,
+      arcaneGuidances: (isSameDay ? Number(prevVal?.arcaneGuidances ?? 0) : 0) + arcaneGuidancesGained,
+      redPackets: (isSameDay ? Number(prevVal?.redPackets ?? 0) : 0) + redPacketsGained,
+    };
     await tx.insert(schema.globalSettings)
-      .values({ key: dailyArtKey, value: { date: today, levels: nextLevels } })
-      .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: { date: today, levels: nextLevels }, updatedAt: new Date() } });
+      .values({ key: dailyArtKey, value: nextVal })
+      .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: nextVal, updatedAt: new Date() } });
   }
 
   await broadcastRareCatchTx(tx, playerId, results);
@@ -2241,16 +2260,19 @@ async function getDailyHarvest(playerId: string, conn: any = db) {
     conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `daily-artifacts:${playerId}`)),
   ]);
   const row = rows[0];
-  const artVal = dailyArtRows[0]?.value as { date?: string; levels?: number } | undefined;
-  const artifactLevels = artVal?.date === today ? Number(artVal.levels ?? 0) : 0;
+  const artVal = dailyArtRows[0]?.value as { date?: string; levels?: number; arcaneGuidances?: number; redPackets?: number } | undefined;
+  const isToday = artVal?.date === today;
+  const artifactLevels = isToday ? Number(artVal?.levels ?? 0) : 0;
+  const arcaneGuidances = isToday ? Number(artVal?.arcaneGuidances ?? 0) : 0;
+  const redPackets = isToday ? Number(artVal?.redPackets ?? 0) : 0;
   const fishByRarity = Object.fromEntries(RARITY_ORDER.map((rarity) => [rarity, Number(row?.fishByRarity?.[rarity] ?? 0)]));
   if (!row) return {
     date: today, casts: 0, fishByRarity, gear: 0, chests: 0, relics: 0,
-    artifactLevels, goldIncome: 0, baitCost: 0, netGold: 0,
+    artifactLevels, arcaneGuidances, redPackets, goldIncome: 0, baitCost: 0, netGold: 0,
   };
   return {
     date: row.date, casts: row.casts, fishByRarity, gear: row.gear, chests: row.chests,
-    relics: row.relics, artifactLevels, goldIncome: row.goldIncome,
+    relics: row.relics, artifactLevels, arcaneGuidances, redPackets, goldIncome: row.goldIncome,
     baitCost: row.baitCost, netGold: row.netGold,
   };
 }
@@ -2595,6 +2617,7 @@ export async function summarizeSettlement(results: any[], mode: 'online' | 'offl
   let totalCarbon = 0;
   let totalGiftBoxes = 0;
   let totalArcaneGuidances = 0;
+  let totalRedPackets = 0;
   let partyBonusExperienceTotal = 0;
   let minCrew = Infinity;
   let maxCrew = 1;
@@ -2618,11 +2641,15 @@ export async function summarizeSettlement(results: any[], mode: 'online' | 'offl
     if (Number(result.arcaneGuidanceCount ?? 0) > 0) {
       totalArcaneGuidances += Number(result.arcaneGuidanceCount);
     }
+    if (Number(result.redPacketCount ?? 0) > 0) {
+      totalRedPackets += Number(result.redPacketCount);
+    }
   }
   const bonusItems: Array<{ itemId: string; quantity: number }> = [];
   if (totalCarbon > 0) bonusItems.push({ itemId: 'furnace_carbon', quantity: totalCarbon });
   if (totalGiftBoxes > 0) bonusItems.push({ itemId: 'relic_fragment_gift_box', quantity: totalGiftBoxes });
   if (totalArcaneGuidances > 0) bonusItems.push({ itemId: ARCANE_GUIDANCE_ITEM_ID, quantity: totalArcaneGuidances });
+  if (totalRedPackets > 0) bonusItems.push({ itemId: EVENT_RED_PACKET_ITEM_ID, quantity: totalRedPackets });
   const baitConsumedMap = new Map<string, number>();
   let latestAutoRefill: { baitId: string; remainingQuantity: number } | null = null;
   let latestBaitFallback: { fromBaitId: string; toBaitId: string } | null = null;

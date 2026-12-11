@@ -12,6 +12,7 @@ import { RARITIES, RARITY_ORDER, GEAR_SLOTS } from '../constants.js';
 import { loadPlayerContext } from '../services/playerState.js';
 import { getWeatherForBiome, nextCycleStart } from '../services/weather.js';
 import { publicSiteConfig } from '../services/siteConfig.js';
+import { loadReleaseNoticeConfig } from '../services/releaseNotice.js';
 import { withPlayerLock } from '../services/playerLock.js';
 import { settleAllRunsTx, buildFishingState, summarizeSettlement, startFishingRunTx } from './fishing.js';
 import { syncAchievementProgress } from '../services/achievements.js';
@@ -439,13 +440,36 @@ export async function registerContentRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get('/api/meta/frontend-release', async () => ({
-    version: '0.26.1',
-    releasedAt: '2026-10-27',
-    changes: [],
-    documentation: 'script-api',
-    serverTime: new Date().toISOString(),
-  }));
+  app.get('/api/meta/frontend-release', async () => {
+    const cfg = await loadReleaseNoticeConfig();
+    return {
+      version: cfg.version,
+      latestVersion: cfg.version,
+      updatePolicy: cfg.updatePolicy,
+      popupEnabled: cfg.popupEnabled,
+      releasedAt: cfg.releasedAt,
+      title: cfg.title,
+      summary: cfg.summary,
+      changes: cfg.changes,
+      release: {
+        version: cfg.version,
+        releasedAt: cfg.releasedAt,
+        title: cfg.title,
+        summary: cfg.summary,
+        changes: cfg.changes,
+        documentation: 'script-api',
+      },
+      documentation: 'script-api',
+      updatedAt: cfg.updatedAt,
+      serverTime: new Date().toISOString(),
+    };
+  });
+
+  app.get('/frontend-version.json', async (_req, reply) => {
+    const cfg = await loadReleaseNoticeConfig();
+    reply.header('Cache-Control', 'no-store');
+    return { version: cfg.version, updatedAt: cfg.updatedAt };
+  });
 
   app.get('/api/baits', async (req, reply) => {
     const player = await requireAuth(req, reply);

@@ -42,6 +42,22 @@ import { invalidateArcaneSurgeWeatherCache } from '../services/weather.js';
 import { ensureOfficialBuybackPlayerId } from '../services/officialFishBuyback.js';
 import { invalidateSameIpTradeConfigCache, SAME_IP_TRADE_SETTING_KEY } from '../services/sameIpTradeGuard.js';
 import {
+  invalidateLevelProgressionConfigCache,
+  LEVEL_PROGRESSION_SETTING_KEY,
+  loadStatPointsPerLevel,
+} from '../services/levelProgressionConfig.js';
+import {
+  EVENT_RED_PACKET_CONFIG_KEY,
+  isRedPacketEventActive,
+  loadEventRedPacketConfig,
+  saveEventRedPacketConfig,
+} from '../services/redPacket.js';
+import {
+  loadReleaseNoticeConfig,
+  RELEASE_NOTICE_CONFIG_KEY,
+  saveReleaseNoticeConfig,
+} from '../services/releaseNotice.js';
+import {
   adminResetGoldenTideBiome,
   getGoldenTideOverview,
   saveGoldenTideConfig,
@@ -548,7 +564,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const body = z.object({ level: z.number().int().min(1).max(100000) }).parse(req.body as any);
     const p = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
     if (!p) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。');
-    const statPointsGranted = (body.level - p.level) * 3;
+    const statPointsPerLevel = await loadStatPointsPerLevel();
+    const statPointsGranted = (body.level - p.level) * statPointsPerLevel;
     await db.update(schema.players).set({
       level: body.level,
       experience: 0,
@@ -876,6 +893,45 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { success: true, ...res };
   });
 
+  // ============ red packet event (活动红包) ============
+  app.get('/api/admin/events/red-packet', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const config = await loadEventRedPacketConfig();
+    const now = new Date();
+    return {
+      active: isRedPacketEventActive(config, now),
+      config,
+      serverTime: now.toISOString(),
+    };
+  });
+
+  app.put('/api/admin/events/red-packet/config', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const saved = await saveEventRedPacketConfig(req.body ?? {});
+    await audit(session.username, 'red_packet.config.update', 'setting', EVENT_RED_PACKET_CONFIG_KEY, { ...saved });
+    const now = new Date();
+    return { success: true, active: isRedPacketEventActive(saved, now), config: saved };
+  });
+
+  // ============ release notice & update popup (版本更新弹窗与公告) ============
+  app.get('/api/admin/release-notice', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const config = await loadReleaseNoticeConfig();
+    return { config, serverTime: new Date().toISOString() };
+  });
+
+  app.put('/api/admin/release-notice', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const saved = await saveReleaseNoticeConfig(req.body ?? {});
+    await audit(session.username, 'release_notice.config.update', 'setting', RELEASE_NOTICE_CONFIG_KEY, {
+      version: saved.version,
+      updatePolicy: saved.updatePolicy,
+      popupEnabled: saved.popupEnabled,
+      title: saved.title,
+    });
+    return { success: true, config: saved };
+  });
+
   // ============ weather / content control ============
   app.post('/api/admin/weather/override', async (req, reply) => {
     await requireOpsAdmin(req, reply);
@@ -1076,7 +1132,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/:key', async (req, reply) => {
     const session = await requireAdmin(req, reply);
     const key = String((req.params as any).key);
-    if (key === 'admin-rmt-reviews' || key === 'admin.opsAccounts' || key === 'leaderboard-excluded-players' || key === ARCANE_SACRIFICE_SCHEDULE_KEY || key.startsWith('event.buff.') || key.startsWith('golden-tide:')) {
+    if (key === 'admin-rmt-reviews' || key === 'admin.opsAccounts' || key === 'leaderboard-excluded-players' || key === ARCANE_SACRIFICE_SCHEDULE_KEY || key === EVENT_RED_PACKET_CONFIG_KEY || key === RELEASE_NOTICE_CONFIG_KEY || key.startsWith('event.buff.') || key.startsWith('golden-tide:')) {
       throw new AppError('SETTING_PROTECTED', '请通过专用管理面板修改该配置。', 403);
     }
     const body = z.object({ value: z.unknown() }).parse(req.body as any);
@@ -1084,6 +1140,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       .onConflictDoUpdate({ target: [schema.globalSettings.key], set: { value: body.value, updatedAt: new Date() } }).returning())[0];
     if (key === SAME_IP_TRADE_SETTING_KEY) {
       invalidateSameIpTradeConfigCache();
+    }
+    if (key === LEVEL_PROGRESSION_SETTING_KEY) {
+      invalidateLevelProgressionConfigCache();
     }
     const auditValue = key === 'mail.smtp' && body.value && typeof body.value === 'object'
       ? { ...(body.value as Record<string, unknown>), password: body.value && (body.value as any).password ? '***' : '' }
@@ -1312,155 +1371,6 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!existing) throw new AppError('NOT_FOUND', '组队船不存在。', 404);
     await db.delete(schema.partyBoats).where(eq(schema.partyBoats.id, boatId));
     await audit(session.username, 'social.boat.delete', 'party_boat', boatId, { name: existing.name, joinCode: existing.joinCode });
-    return { success: true };
-  });
-
-  // ============ AI bots & bot guilds ============
-  app.get('/api/admin/bots/overview', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const [status, botCountRow, botGuilds, memberCounts] = await Promise.all([
-      getBotSystemStatus(),
-      db.select({
-        count: sql<number>`count(*)::int`,
-        minLevel: sql<number>`COALESCE(min(${schema.players.level}), 0)::int`,
-        maxLevel: sql<number>`COALESCE(max(${schema.players.level}), 0)::int`,
-        avgLevel: sql<number>`COALESCE(round(avg(${schema.players.level})), 0)::int`,
-      })
-        .from(schema.players)
-        .innerJoin(schema.accounts, eq(schema.players.accountId, schema.accounts.id))
-        .where(sql`${schema.accounts.email} LIKE '%@bot.reelax.local'`),
-      db.select().from(schema.guilds)
-        .where(sql`EXISTS (SELECT 1 FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = ${schema.guilds.leaderId} AND a.email LIKE '%@bot.reelax.local')`)
-        .orderBy(desc(schema.guilds.level), asc(schema.guilds.name)),
-      db.select({ guildId: schema.guildMembers.guildId, count: sql<number>`count(*)::int` }).from(schema.guildMembers).groupBy(schema.guildMembers.guildId),
-    ]);
-    const mMap = new Map(memberCounts.map((m) => [m.guildId, Number(m.count)]));
-    return {
-      status,
-      summary: {
-        botCount: Number(botCountRow[0]?.count ?? 0),
-        botGuildCount: botGuilds.length,
-        minLevel: Number(botCountRow[0]?.minLevel ?? 0),
-        maxLevel: Number(botCountRow[0]?.maxLevel ?? 0),
-        avgLevel: Number(botCountRow[0]?.avgLevel ?? 0),
-      },
-      guilds: botGuilds.map((g) => ({
-        id: g.id,
-        name: g.name,
-        tag: g.tag,
-        level: g.level,
-        treasuryGold: g.treasuryGold,
-        announcement: g.announcement,
-        memberCount: mMap.get(g.id) ?? 0,
-      })),
-    };
-  });
-
-  app.get('/api/admin/bots/players', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const q = (req.query ?? {}) as any;
-    const page = Math.max(1, Number(q.page ?? 1));
-    const limit = Math.min(100, Math.max(10, Number(q.limit ?? 30)));
-    const search = String(q.q ?? '').trim();
-    const guildId = String(q.guildId ?? '').trim();
-
-    const conds: any[] = [
-      sql`EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND a.email LIKE '%@bot.reelax.local')`,
-    ];
-    if (search) {
-      conds.push(sql`(${schema.players.nickname} ilike ${'%' + search + '%'} OR ${schema.players.publicId}::text like ${'%' + search + '%'})`);
-    }
-    if (guildId) {
-      conds.push(sql`EXISTS (SELECT 1 FROM guild_members gm WHERE gm.player_id = ${schema.players.id} AND gm.guild_id = ${guildId})`);
-    }
-
-    const [rows, totalRow, memberships, guilds] = await Promise.all([
-      db.select().from(schema.players).where(and(...conds)).orderBy(desc(schema.players.level), asc(schema.players.publicId)).limit(limit).offset((page - 1) * limit),
-      db.select({ count: sql<number>`count(*)::int` }).from(schema.players).where(and(...conds)),
-      db.select().from(schema.guildMembers),
-      db.select({ id: schema.guilds.id, name: schema.guilds.name, tag: schema.guilds.tag }).from(schema.guilds),
-    ]);
-    const guildMap = new Map(guilds.map((g) => [g.id, g]));
-    const memberGuildMap = new Map(memberships.map((m) => [m.playerId, guildMap.get(m.guildId) ?? null]));
-
-    return {
-      items: rows.map((p) => {
-        const g = memberGuildMap.get(p.id);
-        return {
-          id: p.id,
-          publicId: p.publicId,
-          nickname: p.nickname,
-          level: p.level,
-          gold: p.gold,
-          currentBiomeId: p.currentBiomeId,
-          totalCasts: p.totalCasts,
-          totalFishCaught: p.totalFishCaught,
-          baseStrength: p.baseStrength,
-          baseIntelligence: p.baseIntelligence,
-          baseLuck: p.baseLuck,
-          baseEndurance: p.baseEndurance,
-          guildId: g?.id ?? null,
-          guildName: g?.name ?? '无公会',
-          guildTag: g?.tag ?? '',
-        };
-      }),
-      total: Number(totalRow[0]?.count ?? 0),
-      page,
-      limit,
-    };
-  });
-
-  app.post('/api/admin/bots/toggle', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const enabled = z.boolean().parse((req.body as any)?.enabled);
-    const res = await setBotSimulationEnabled(enabled);
-    await audit(ADMIN_USERNAME, 'bots.toggle', 'bot_system', 'global', res);
-    return { success: true, ...res };
-  });
-
-  app.post('/api/admin/bots/sync-now', async (req, reply) => {
-    await requireAdmin(req, reply);
-    await runBotBootstrapAndTick(true);
-    await audit(ADMIN_USERNAME, 'bots.sync_now', 'bot_system', 'global', {});
-    return { success: true };
-  });
-
-  app.put('/api/admin/bots/guilds/:guildId', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const guildId = String((req.params as any).guildId);
-    const body = z.object({
-      name: z.string().trim().min(1).max(24).optional(),
-      tag: z.string().trim().min(1).max(8).optional(),
-      level: z.number().int().min(1).max(500).optional(),
-      announcement: z.string().max(120).optional(),
-    }).parse(req.body as any);
-    const updated = (await db.update(schema.guilds).set(body).where(eq(schema.guilds.id, guildId)).returning())[0];
-    if (!updated) throw new AppError('GUILD_NOT_FOUND', '人机公会不存在。', 404);
-    await audit(ADMIN_USERNAME, 'bots.guild.update', 'guild', guildId, body);
-    return { guild: updated };
-  });
-
-  app.put('/api/admin/bots/players/:playerId', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const playerId = String((req.params as any).playerId);
-    const body = z.object({
-      nickname: z.string().trim().min(1).max(24).optional(),
-      level: z.number().int().min(1).max(20_000).optional(),
-      gold: z.number().int().min(0).optional(),
-    }).parse(req.body as any);
-    const updated = (await db.update(schema.players).set(body).where(eq(schema.players.id, playerId)).returning())[0];
-    if (!updated) throw new AppError('PLAYER_NOT_FOUND', '人机玩家不存在。', 404);
-    await audit(ADMIN_USERNAME, 'bots.player.update', 'player', playerId, body);
-    return { player: updated };
-  });
-
-  app.delete('/api/admin/bots/players/:playerId', async (req, reply) => {
-    await requireAdmin(req, reply);
-    const playerId = String((req.params as any).playerId);
-    const p = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
-    if (!p) throw new AppError('PLAYER_NOT_FOUND', '人机玩家不存在。', 404);
-    await db.delete(schema.accounts).where(eq(schema.accounts.id, p.accountId));
-    await audit(ADMIN_USERNAME, 'bots.player.delete', 'player', playerId, { nickname: p.nickname });
     return { success: true };
   });
 
