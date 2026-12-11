@@ -79,10 +79,13 @@ function recordLoginFailure(key: string) {
 
 
 function setSessionCookie(reply: any, sessionId: string) {
+  const cookieSecure = process.env.COOKIE_SECURE !== undefined
+    ? process.env.COOKIE_SECURE === 'true'
+    : process.env.NODE_ENV === 'production';
   reply.setCookie(SESSION_COOKIE, sessionId, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: cookieSecure,
     path: '/',
     maxAge: Math.floor(sessionMaxAgeMs / 1000),
   });
@@ -201,7 +204,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
   app.post('/api/auth/email-verification/send', async (req) => {
     const body = z.object({ email: emailSchema, nickname: z.string().optional(), captcha: z.unknown().optional() }).parse(req.body as any);
+    const qqCheck = await assertEmailAllowedByQqWhitelist(body.email, 'register');
     const issued = issueEmailCode(body.email, 'register');
+    if (qqCheck.enabled) {
+      return { verificationId: body.email, nextSendAt: issued.nextSendAt, expiresAt: issued.expiresAt, serverTime: new Date().toISOString(), delivery: 'console' as const };
+    }
     const delivery = await deliverEmailCode(body.email, 'register', issued);
     return { verificationId: body.email, nextSendAt: issued.nextSendAt, expiresAt: issued.expiresAt, serverTime: new Date().toISOString(), delivery: delivery.delivery, ...(delivery.devCode ? { devCode: delivery.devCode } : {}) };
   });
