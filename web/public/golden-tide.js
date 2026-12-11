@@ -9,20 +9,39 @@
   let statusMsg = null; // { ok: boolean, text: string }
   let busy = false;
   let isActiveView = false;
+  let showTierGuide = false;
   let chargingTab = 'leaderboard'; // 'leaderboard' | 'logs'
   const activeTabByRound = {}; // { [roundId]: 'rewards' | 'contribs' }
   const expandedHistoryIds = new Set();
   const historyTabById = {}; // { [historyId]: 'rewards' | 'contribs' }
 
   const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
+  const fmtGoldShort = (n) => {
+    const v = Number(n || 0);
+    if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(v % 100_000_000 === 0 ? 0 : 1)} 亿`;
+    if (v >= 10_000) return `${Math.round(v / 10_000).toLocaleString('zh-CN')} 万`;
+    return fmt(v);
+  };
+  const fmtRankReward = (r) => {
+    if (!r) return '—';
+    const parts = [];
+    if (r.lighthouseFreeDraws) parts.push(`灯塔抽奖×${r.lighthouseFreeDraws}`);
+    if (r.arcaneGuidance) parts.push(`奥秘指引×${r.arcaneGuidance}`);
+    if (r.arcaneChest) parts.push(`奥术宝箱×${r.arcaneChest}`);
+    if (r.giftBox) parts.push(`碎片礼盒×${r.giftBox}`);
+    if (r.furnaceCarbon) parts.push(`炉岩碳×${r.furnaceCarbon}`);
+    return parts.length ? parts.join(' + ') : '—';
+  };
   const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('zh-CN') : '—');
   const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-CN') : '—');
   const fmtCountdown = (iso) => {
     if (!iso) return '--:--';
     const ms = Math.max(0, Date.parse(iso) - Date.now());
     const sec = Math.floor(ms / 1000);
-    const m = Math.floor(sec / 60);
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
     const s = sec % 60;
+    if (h > 0) return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
@@ -72,9 +91,9 @@
         statusMsg = {
           ok: true,
           text: body.erupted
-            ? `千金引潮已在该地图引爆！快前往【${body.round?.biomeName || selectedBiomeId}】钓鱼抢限量大奖！`
+            ? `千金引潮已在该地图引爆（T${body.round?.tierLevel || 1} ${body.round?.tierName || ''}）！快前往【${body.round?.biomeName || selectedBiomeId}】钓鱼抢限量大奖！`
             : myGold >= 1_000_000
-              ? `已成功撒金打窝 ${fmt(amount)} 金币（本场累计 ${fmt(myGold)} 金币），你已获得本场鱼潮抢钓资格！`
+              ? `已成功撒金打窝 ${fmt(amount)} 金币（本场累计 ${fmt(myGold)} 金币），你已获得本场鱼潮抢钓资格！将于 ${body.nextSlotLabel || stateData?.schedule?.nextSlotLabel || '12:00 / 19:00'} 准点开启引潮！`
               : `已成功撒金打窝 ${fmt(amount)} 金币（本场累计 ${fmt(myGold)} 金币），累计满 100 万金币即可获得本场鱼潮抢钓资格！`,
         };
       }
@@ -90,12 +109,12 @@
   function renderFloatingPill() {
     let pill = document.getElementById(PILL_ID);
     const active = stateData?.activeTides || [];
+    const overcharging = stateData?.overchargingRounds || [];
     const onGoldenTidePage = window.location.pathname.startsWith('/events') && isActiveView;
-    if (!active.length || onGoldenTidePage) {
+    if ((!active.length && !overcharging.length) || onGoldenTidePage) {
       if (pill) pill.remove();
       return;
     }
-    const first = active[0];
     if (!pill) {
       pill = document.createElement('button');
       pill.id = PILL_ID;
@@ -110,7 +129,13 @@
       });
       document.body.appendChild(pill);
     }
-    pill.textContent = `千金引潮进行中：【${first.biomeName}】剩余 ${first.remainingTotal}/${first.initialTotal} · ${fmtCountdown(first.endsAt)} · 查看`;
+    if (active.length) {
+      const first = active[0];
+      pill.textContent = `千金引潮进行中：【${first.biomeName}】T${first.tierLevel || 1} 剩余 ${first.remainingTotal}/${first.initialTotal} · ${fmtCountdown(first.endsAt)} · 查看`;
+    } else {
+      const ov = overcharging[0];
+      pill.textContent = `千金引潮冲档中：【${ov.biomeName}】T${ov.tierLevel || 1} ${ov.tierName || ''} · ${fmtCountdown(ov.overchargeEndsAt)} 后引爆 · 查看`;
+    }
   }
 
   function escapeHtml(s) {
@@ -210,7 +235,13 @@
     const cfg = stateData.config || {};
     const player = stateData.player || { gold: 0, currentBiomeId: 'b_001' };
     const activeTides = stateData.activeTides || [];
+    const overchargingRounds = stateData.overchargingRounds || [];
     const chargingRounds = stateData.chargingRounds || [];
+    const poolTiers = stateData.poolTiers || [];
+    const personalTiers = stateData.personalTiers || [];
+    const rankRewardsByTier = stateData.rankRewardsByTier || [];
+    const maxTotalGold = stateData.maxTotalGold || 1_000_000_000;
+    const schedule = stateData.schedule || { times: ['12:00', '19:00'], nextEruptAt: null, nextSlotLabel: '12:00 / 19:00' };
     const biomes = stateData.biomes || [];
     const history = stateData.history || [];
 
@@ -219,39 +250,63 @@
     const curCharging = chargingMap.get(selectedBiomeId) || null;
     const curProgress = curCharging?.progressGold || 0;
     const curTarget = curCharging?.targetGold || cfg.targetGold || 80_000_000;
-    const curPct = Math.min(100, Math.round((curProgress / Math.max(1, curTarget)) * 1000) / 10);
-    const remainingToTrigger = Math.max(0, curTarget - curProgress);
+    const curPct = Math.min(100, Math.round((curProgress / Math.max(1, maxTotalGold)) * 1000) / 10);
+    const remainingToFirstTier = Math.max(0, curTarget - curProgress);
+    const remainingToCap = Math.max(0, maxTotalGold - curProgress);
+    const nextTier = poolTiers.find((t) => curProgress < t.minGold) || null;
+    const remainingToNextTier = nextTier ? Math.max(0, nextTier.minGold - curProgress) : 0;
+    const curUnlockedTier = [...poolTiers].reverse().find((t) => curProgress >= t.minGold) || null;
     const curBiomeObj = biomes.find((b) => b.id === selectedBiomeId);
     const curBiomeName = curBiomeObj?.name || selectedBiomeId;
     const isSelectedActive = activeMap.has(selectedBiomeId);
 
     const hasAnyActiveTide = activeTides.length > 0;
     const blockingActive = activeTides[0] || null;
+    const curIsReady = Boolean(curCharging && curProgress >= curTarget);
+    const isInputBlocked = hasAnyActiveTide || remainingToCap <= 0;
 
     const activeHtml = activeTides.map((t) => {
       const tab = activeTabByRound[t.id] || 'rewards';
       const rewardCount = (t.claims?.length || 0) + (t.guaranteedPayouts?.length || 0);
       const contribCount = (t.contributionLogs?.length || 0) || (t.leaderboard?.length || 0);
+      const startedMs = t.startedAt ? Date.parse(t.startedAt) : Date.now();
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
+      const phaseLabel = elapsedSec < 60
+        ? '前 1 分钟：奥秘鱼/奥秘指引仅限【优势钓位】抢钓'
+        : elapsedSec < 120
+          ? '1~2 分钟：奥秘鱼/奥秘指引开放【优势 + 次级钓位】'
+          : '2 分钟后：奥秘鱼/奥秘指引全员开放抢钓';
+      const unlockMs = t.myTopPrizeUnlockAt ? Date.parse(t.myTopPrizeUnlockAt) : null;
+      const myTopUnlocked = t.isEligible && (unlockMs === null || unlockMs <= Date.now());
+      const spotTagClass = t.mySpotTier === 'prime' ? 'gt-tag-brass' : t.mySpotTier === 'secondary' ? 'gt-tag-ok' : '';
       return `
-      <section class="gt-card gt-card-active">
-        <div class="gt-head">
+      <section class="gt-panel gt-panel-brass">
+        <div class="gt-panel-head">
           <div>
-            <span class="gt-badge">千金引潮进行中</span>
+            <span class="gt-tag gt-tag-brass">千金引潮进行中 · T${t.tierLevel || 1} ${escapeHtml(t.tierName || '金潮初涌')}</span>
+            <span class="gt-tag" style="margin-left:6px">${escapeHtml(phaseLabel)}</span>
             <h2 style="margin-top:6px">【${escapeHtml(t.biomeName)}】限量鱼群抢钓</h2>
           </div>
           <div style="text-align:right">
-            <div class="gt-badge">${t.isEligible ? '已获本场抢钓资格' : '未参与本场撒金'}</div>
-            <div class="gt-muted" style="margin-top:4px">剩余时间 <b style="font-family:monospace" data-gt-countdown="${escapeHtml(t.endsAt || '')}">${fmtCountdown(t.endsAt)}</b> · 剩余限量 <b>${t.remainingTotal}/${t.initialTotal}</b></div>
+            <span class="gt-tag ${spotTagClass}">${escapeHtml(t.mySpotLabel || (t.isEligible ? '普通钓位' : '未入场'))}${t.isEligible ? (myTopUnlocked ? ' · 奥秘已开放' : '') : ''}</span>
+            <div class="gt-muted" style="margin-top:4px">剩余时间 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(t.endsAt || '')}">${fmtCountdown(t.endsAt)}</b> · 剩余限量 <b>${t.remainingTotal}/${t.initialTotal}</b></div>
           </div>
         </div>
         <div class="gt-pool-grid">
-          <div class="gt-pool-item"><small>当前地图奥秘鱼</small><strong>${t.remainingPool.arcaneFish} / ${t.initialPool.arcaneFish}</strong></div>
-          <div class="gt-pool-item"><small>当前地图奇异鱼</small><strong>${t.remainingPool.exoticFish} / ${t.initialPool.exoticFish}</strong></div>
-          <div class="gt-pool-item"><small>奥秘指引</small><strong>${t.remainingPool.arcaneGuidance} / ${t.initialPool.arcaneGuidance}</strong></div>
-          <div class="gt-pool-item"><small>奥术宝箱</small><strong>${t.remainingPool.arcaneChest} / ${t.initialPool.arcaneChest}</strong></div>
-          <div class="gt-pool-item"><small>遗物碎片礼盒</small><strong>${t.remainingPool.giftBox} / ${t.initialPool.giftBox}</strong></div>
+          <div class="gt-pool-item"><small>稀有 · 当前地图奥秘鱼</small><strong>${t.remainingPool.arcaneFish || 0} / ${t.initialPool.arcaneFish || 0}</strong></div>
+          <div class="gt-pool-item"><small>稀有 · 当前地图奇异鱼</small><strong>${t.remainingPool.exoticFish || 0} / ${t.initialPool.exoticFish || 0}</strong></div>
+          <div class="gt-pool-item"><small>稀有 · 奥秘指引</small><strong>${t.remainingPool.arcaneGuidance || 0} / ${t.initialPool.arcaneGuidance || 0}</strong></div>
+          <div class="gt-pool-item"><small>稀有 · 奥术宝箱</small><strong>${t.remainingPool.arcaneChest || 0} / ${t.initialPool.arcaneChest || 0}</strong></div>
+          <div class="gt-pool-item"><small>稀有 · 遗物碎片礼盒</small><strong>${t.remainingPool.giftBox || 0} / ${t.initialPool.giftBox || 0}</strong></div>
+          <div class="gt-pool-item"><small>普通 · 当前地图神话鱼</small><strong>${t.remainingPool.mythicFish || 0} / ${t.initialPool.mythicFish || 0}</strong></div>
+          <div class="gt-pool-item"><small>普通 · 炉岩碳 ×5</small><strong>${t.remainingPool.furnaceCarbon || 0} / ${t.initialPool.furnaceCarbon || 0}</strong></div>
+          <div class="gt-pool-item"><small>普通 · 遗物补给 ×100</small><strong>${t.remainingPool.relicPack || 0} / ${t.initialPool.relicPack || 0}</strong></div>
         </div>
-        ${t.isEligible ? `<p class="gt-muted">你已为本场撒金 <b>${fmt(t.myContributionGold)}</b> 金币，请立刻前往 <b>${escapeHtml(t.biomeName)}</b> 钓鱼，每杆均有概率直接从限量池抢钓大奖！</p>` : `<p class="gt-muted">本场仅限在蓄能阶段累计撒金满 100 万金币的玩家抢钓限量池，本轮结束后将开放下一轮撒金打窝。</p>`}
+        ${t.isEligible
+          ? (myTopUnlocked
+            ? `<p class="gt-muted">你当前为 <b>${escapeHtml(t.mySpotLabel || '已入场')}</b>（本场撒金 <b>${fmt(t.myContributionGold)}</b> 金币），奥秘鱼与奥秘指引已对你开放，请立刻前往 <b>${escapeHtml(t.biomeName)}</b> 抢钓！</p>`
+            : `<div class="gt-msg gt-msg-warn">你当前为 <b>${escapeHtml(t.mySpotLabel || '已入场')}</b>（本场撒金 <b>${fmt(t.myContributionGold)}</b> 金币）：奇异鱼 / 宝箱 / 礼盒已可抢钓，<b>奥秘鱼与奥秘指引</b>将在 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(t.myTopPrizeUnlockAt || '')}">${fmtCountdown(t.myTopPrizeUnlockAt)}</b> 后对你开放！</div>`)
+          : `<p class="gt-muted">本场仅限在蓄能阶段累计撒金满 100 万金币的玩家抢钓限量池，本轮结束后将开放下一轮撒金打窝。</p>`}
         <div class="gt-subtabs">
           <button type="button" class="gt-subtab ${tab === 'rewards' ? 'is-active' : ''}" data-active-tab="${escapeHtml(t.id)}" data-tab="rewards">本轮获奖记录（${rewardCount}）</button>
           <button type="button" class="gt-subtab ${tab === 'contribs' ? 'is-active' : ''}" data-active-tab="${escapeHtml(t.id)}" data-tab="contribs">本轮撒金记录（${contribCount}）</button>
@@ -268,19 +323,31 @@
     const biomeOptionsHtml = biomes.map((b) => {
       const ch = chargingMap.get(b.id);
       const act = activeMap.get(b.id);
-      const suffix = act ? '（引潮进行中）' : ch ? `（已蓄 ${fmt(ch.progressGold)} / ${fmt(ch.targetGold)}）` : '';
+      const suffix = act
+        ? `（引潮进行中 · T${act.tierLevel || 1}）`
+        : ch?.status === 'overcharging'
+          ? `（冲档中 · ${fmtGoldShort(ch.progressGold)}）`
+          : ch
+            ? `（已蓄 ${fmtGoldShort(ch.progressGold)} / ${fmtGoldShort(maxTotalGold)}）`
+            : '';
       return `<option value="${escapeHtml(b.id)}" ${b.id === selectedBiomeId ? 'selected' : ''}>${escapeHtml(b.name)}${suffix}</option>`;
     }).join('');
 
     const lbRows = curCharging?.leaderboard?.length
-      ? curCharging.leaderboard.map((row) => `
+      ? curCharging.leaderboard.map((row) => {
+          const spotCls = row.spotTier === 'prime' ? 'gt-tag-brass' : row.spotTier === 'secondary' ? 'gt-tag-ok' : '';
+          const spotBadge = row.spotLabel && row.spotTier !== 'none'
+            ? `<span class="gt-tag ${spotCls}" style="margin-left:4px">${escapeHtml(row.spotLabel)}</span>`
+            : '';
+          return `
           <tr>
             <td>#${row.rank}</td>
-            <td>${escapeHtml(row.nickname)} <span class="gt-muted">#${row.publicId}</span>${row.isMe ? ' <span class="gt-badge gt-badge-ok">我</span>' : ''}</td>
-            <td style="font-family:monospace">${fmt(row.gold)}</td>
-            <td class="gt-muted">${row.rank === 1 ? '第1名：灯塔抽奖机会×3（可累计） + 炉岩碳×20' : row.rank <= 3 ? '前3名：奥术宝箱×1 + 炉岩碳×10' : row.gold >= 3_000_000 ? '满300万保底：遗物×300 + 碎片×50' : row.gold >= 1_000_000 ? '已获抢钓资格' : `差 ${fmt(1_000_000 - row.gold)} 获抢钓资格`}</td>
+            <td>${escapeHtml(row.nickname)} <span class="gt-muted">#${row.publicId}</span>${row.isMe ? ' <span class="gt-tag gt-tag-ok">我</span>' : ''}${spotBadge}</td>
+            <td style="font-family:var(--data)">${fmt(row.gold)}</td>
+            <td class="gt-muted">${escapeHtml(row.previewSummary || (row.gold >= 1_000_000 ? '已获抢钓资格' : `差 ${fmt(1_000_000 - row.gold)} 获抢钓资格`))}</td>
           </tr>
-        `).join('')
+        `;
+        }).join('')
       : '<tr><td colspan="4" class="gt-muted" style="text-align:center;padding:16px">该地图尚未有人撒金打窝，成为第一位引潮人吧！</td></tr>';
 
     const chargingLogs = curCharging?.contributionLogs || [];
@@ -302,7 +369,7 @@
           const hContribCount = (h.contributionLogs?.length || 0) || (h.contributors?.length || 0);
           return `
             <tr>
-              <td><b>${escapeHtml(h.biomeName)}</b></td>
+              <td><b>${escapeHtml(h.biomeName)}</b>${h.tierLevel ? ` <span class="gt-tag gt-tag-brass" style="margin-left:4px">T${h.tierLevel}</span>` : ''}</td>
               <td>${h.topContributor ? `${escapeHtml(h.topContributor.nickname)} (#${h.topContributor.publicId})` : '—'}</td>
               <td style="font-family:monospace">${fmt(h.totalGold)}</td>
               <td style="font-family:monospace">${h.claimedCount} / ${h.totalPoolCount}</td>
@@ -328,90 +395,244 @@
         }).join('')
       : '<tr><td colspan="6" class="gt-muted" style="text-align:center;padding:16px">暂无历史引潮记录</td></tr>';
 
+    const tierStripHtml = poolTiers.map((t) => {
+      const reached = curProgress >= t.minGold;
+      const isCurrent = curUnlockedTier?.level === t.level;
+      const total = (t.pool.arcaneFish || 0) + (t.pool.exoticFish || 0) + (t.pool.arcaneGuidance || 0) + (t.pool.arcaneChest || 0) + (t.pool.giftBox || 0) + (t.pool.mythicFish || 0) + (t.pool.furnaceCarbon || 0) + (t.pool.relicPack || 0);
+      return `
+        <div class="gt-tier-cell ${isCurrent ? 'is-current' : reached ? 'is-reached' : ''}">
+          <strong>T${t.level} ${escapeHtml(t.name)}</strong>
+          <small>${fmtGoldShort(t.minGold)} · 限量 ${total} 份</small>
+          <small>奥秘${t.pool.arcaneFish} / 指引${t.pool.arcaneGuidance} / ${t.durationMinutes}分</small>
+        </div>
+      `;
+    }).join('');
+
+    const tierGuideHtml = showTierGuide ? `
+      <div class="gt-detail-box" style="margin-top:10px">
+        <div class="gt-detail-title" style="margin-top:0">一、总贡献分段鱼潮奖池（含稀有奖励 + 普通奖励，单场上限 10 亿）</div>
+        <div style="overflow-x:auto">
+          <table class="gt-table">
+            <thead><tr><th>档位</th><th>门槛</th><th>奥秘鱼</th><th>奇异鱼</th><th>奥秘指引</th><th>奥术宝箱</th><th>碎片礼盒</th><th>神话鱼</th><th>炉岩碳×5</th><th>遗物×100</th><th>时长</th></tr></thead>
+            <tbody>
+              ${poolTiers.map((t) => `
+                <tr>
+                  <td><b>T${t.level} ${escapeHtml(t.name)}</b></td>
+                  <td style="font-family:var(--data)">${fmtGoldShort(t.minGold)}</td>
+                  <td>${t.pool.arcaneFish || 0}</td>
+                  <td>${t.pool.exoticFish || 0}</td>
+                  <td>${t.pool.arcaneGuidance || 0}</td>
+                  <td>${t.pool.arcaneChest || 0}</td>
+                  <td>${t.pool.giftBox || 0}</td>
+                  <td>${t.pool.mythicFish || 0}</td>
+                  <td>${t.pool.furnaceCarbon || 0}</td>
+                  <td>${t.pool.relicPack || 0}</td>
+                  <td>${t.durationMinutes}分</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="gt-detail-title" style="margin-top:12px">二、排名分段保底奖励（随本场达成档位升级）</div>
+        <div style="overflow-x:auto">
+          <table class="gt-table">
+            <thead><tr><th>档位</th><th>第 1 名</th><th>第 2~3 名</th><th>第 4~5 名</th></tr></thead>
+            <tbody>
+              ${rankRewardsByTier.map((row) => `
+                <tr>
+                  <td><b>T${row.tierLevel}</b></td>
+                  <td>${escapeHtml(fmtRankReward(row.rank1))}</td>
+                  <td>${escapeHtml(fmtRankReward(row.rank23))}</td>
+                  <td>${escapeHtml(fmtRankReward(row.rank45))}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="gt-detail-title" style="margin-top:12px">三、个人累计贡献分段保底（可与排名奖励叠加，取最高达成档）</div>
+        <div style="overflow-x:auto">
+          <table class="gt-table">
+            <thead><tr><th>档位</th><th>个人累计投入</th><th>保底奖励</th></tr></thead>
+            <tbody>
+              ${personalTiers.map((pt) => {
+                const parts = [`遗物×${pt.relics}`, `奥秘碎片×${pt.fragments}`];
+                if (pt.furnaceCarbon) parts.push(`炉岩碳×${pt.furnaceCarbon}`);
+                if (pt.arcaneChest) parts.push(`奥术宝箱×${pt.arcaneChest}`);
+                if (pt.lighthouseFreeDraws) parts.push(`灯塔抽奖×${pt.lighthouseFreeDraws}`);
+                if (pt.arcaneGuidance) parts.push(`奥秘指引×${pt.arcaneGuidance}`);
+                return `
+                  <tr>
+                    <td><b>${escapeHtml(pt.name)}</b></td>
+                    <td style="font-family:monospace">≥ ${fmtGoldShort(pt.minGold)}</td>
+                    <td>${escapeHtml(parts.join(' + '))}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="gt-detail-title" style="margin-top:12px">四、分段钓位与奥秘鱼 / 奥秘指引开放时段</div>
+        <div style="overflow-x:auto">
+          <table class="gt-table">
+            <thead><tr><th>钓位等级</th><th>达成条件</th><th>奥秘鱼 & 奥秘指引开放时间</th><th>其他限量奖池（奇异鱼/宝箱/礼盒）</th></tr></thead>
+            <tbody>
+              <tr><td><b>优势钓位</b></td><td>本场撒金排名前 5 名（且 ≥ 100 万）</td><td><b>开启即开放（0 分钟起）</b></td><td>开启即开放</td></tr>
+              <tr><td><b>次级钓位</b></td><td>非前 5 名，累计撒金 ≥ 300 万（满保底线）</td><td><b>开启 1 分钟后开放</b></td><td>开启即开放</td></tr>
+              <tr><td><b>普通钓位</b></td><td>累计撒金 ≥ 100 万（获得入场资格）</td><td><b>开启 2 分钟后全员开放</b></td><td>开启即开放</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ` : '';
+
+    const nextIs12 = String(schedule.nextSlotLabel || '').includes('12:00');
+    const myCurGold = curCharging?.myContributionGold || 0;
+    const myCurEligible = myCurGold >= 1_000_000;
+
     root.innerHTML = `
-      <header class="page-heading events-heading" style="margin-bottom:0">
+      <header class="gt-heading">
         <div>
           <h1>千金引潮</h1>
-          <p>全服真实玩家向心仪地图撒金打窝，蓄满 ${fmt(cfg.targetGold || 80_000_000)} 金币立刻引爆 ${cfg.durationMinutes || 15} 分钟限量稀缺鱼潮，抢钓奥秘鱼、奇异鱼与奥秘指引！</p>
+          <p>每日固定北京时间 <b>12:00</b> 与 <b>19:00</b> 准点开启引潮。蓄满 ${fmtGoldShort(curTarget)} 即可参与当期引爆（多图达标时由蓄能最高地图引爆，未达标进度保留至下期），单场最高可累积至 ${fmtGoldShort(maxTotalGold)}，按总贡献分段解锁稀缺鱼潮与排名/个人保底。</p>
         </div>
         <button type="button" class="secondary-button" id="gt-refresh-btn">刷新状态</button>
       </header>
 
+      <section class="gt-summary">
+        <div class="gt-schedule-rail">
+          <div class="gt-schedule-step" data-state="${hasAnyActiveTide ? 'active' : nextIs12 ? 'next' : 'idle'}">
+            <b>12</b>
+            <span>
+              <strong>午间引潮 · 12:00</strong>
+              <small>${hasAnyActiveTide ? '当前鱼潮进行中' : nextIs12 ? '下一场开启档期' : '每日固定准点开启'}</small>
+            </span>
+          </div>
+          <div class="gt-schedule-step" data-state="${hasAnyActiveTide ? 'active' : !nextIs12 ? 'next' : 'idle'}">
+            <b>19</b>
+            <span>
+              <strong>晚间引潮 · 19:00</strong>
+              <small>${hasAnyActiveTide ? '当前鱼潮进行中' : !nextIs12 ? '下一场开启档期' : '每日固定准点开启'}</small>
+            </span>
+          </div>
+        </div>
+        <dl>
+          <div>
+            <dt>${hasAnyActiveTide ? '本轮鱼潮剩余时间' : `下期开启（${escapeHtml(schedule.nextSlotLabel)}）`}</dt>
+            <dd data-gt-countdown="${escapeHtml(hasAnyActiveTide ? (blockingActive.endsAt || '') : (schedule.nextEruptAt || ''))}">${fmtCountdown(hasAnyActiveTide ? blockingActive.endsAt : schedule.nextEruptAt)}</dd>
+          </div>
+          <div>
+            <dt>【${escapeHtml(curBiomeName)}】当前蓄能 / 档位</dt>
+            <dd>${fmtGoldShort(curProgress)} <small>${curUnlockedTier ? `T${curUnlockedTier.level} ${escapeHtml(curUnlockedTier.name)}` : `距首档差 ${fmtGoldShort(remainingToFirstTier)}`}</small></dd>
+          </div>
+          <div>
+            <dt>我的金币 · 本场钓位</dt>
+            <dd>${fmtGoldShort(player.gold)} <small>${myCurEligible ? `${escapeHtml(curCharging?.mySpotLabel || '已入场')}（已投 ${fmtGoldShort(myCurGold)}）` : `未入场（已投 ${fmtGoldShort(myCurGold)} / 100 万）`}</small></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="gt-panel gt-panel-brass" style="padding:14px 20px">
+        <div class="gt-panel-head" style="margin-bottom:0;align-items:center">
+          <div>
+            <h3>档位奖池与分段保底</h3>
+            <span class="gt-muted">前 5 为优势钓位（0 分起抢奥秘），满 300 万为次级钓位（1 分后抢奥秘），满 100 万为普通钓位（2 分后全员开放）</span>
+          </div>
+          <button type="button" class="secondary-button gt-btn-xs" id="gt-toggle-guide">${showTierGuide ? '收起档位与保底表' : '查看档位与保底表'}</button>
+        </div>
+        ${tierGuideHtml}
+      </section>
+
       ${activeHtml}
 
-      <section class="gt-card">
-        <div class="gt-head">
-          <div>
-            <h3>撒金打窝 · 为【${escapeHtml(curBiomeName)}】蓄能</h3>
-            <span class="gt-muted">我的金币：<b style="font-family:monospace">${fmt(player.gold)}</b> · 累计撒金满 100 万即可获得本场抢钓资格</span>
-          </div>
-          <span class="gt-badge">进度 ${curPct}%</span>
+      <div class="gt-layout">
+        <div class="gt-main">
+          <section class="gt-panel">
+            <div class="gt-panel-head">
+              <div>
+                <h3>撒金打窝 · 为【${escapeHtml(curBiomeName)}】蓄能</h3>
+                <span class="gt-muted">累计撒金满 100 万获本场抢钓资格 · 单场上限 10 亿</span>
+              </div>
+              <span class="gt-tag ${curUnlockedTier ? 'gt-tag-brass' : ''}">${curUnlockedTier ? `已解锁 T${curUnlockedTier.level} ${escapeHtml(curUnlockedTier.name)}` : `进度 ${curPct}%`}</span>
+            </div>
+
+            <div class="gt-progress-bar"><div class="gt-progress-fill" style="width:${curPct}%"></div></div>
+            <div class="gt-progress-meta">
+              <span>当前蓄能 <b>${fmt(curProgress)}</b> / ${fmt(maxTotalGold)} 金币（${curPct}%）</span>
+              <span>${nextTier ? `距下一档 T${nextTier.level}（${escapeHtml(nextTier.name)}）还差 <b>${fmt(remainingToNextTier)}</b>` : '已达 10 亿最高档，静候准点引爆'}</span>
+            </div>
+
+            <div class="gt-tier-strip">${tierStripHtml}</div>
+
+            ${curIsReady && !hasAnyActiveTide ? `<div class="gt-msg gt-msg-ok">【${escapeHtml(curBiomeName)}】已达引潮门槛（当前 T${curUnlockedTier?.level || 1} ${escapeHtml(curUnlockedTier?.name || '')}），将于 <b>${escapeHtml(schedule.nextSlotLabel)}</b>（倒计时 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(schedule.nextEruptAt || '')}">${fmtCountdown(schedule.nextEruptAt)}</b>）准点引爆，继续撒金可冲击更高档位。</div>` : ''}
+            ${!curIsReady && !hasAnyActiveTide ? `<div class="gt-msg">当前尚未满最低开启档位（T1 ${fmtGoldShort(curTarget)}，还差 <b>${fmt(remainingToFirstTier)}</b> 金币）；若 <b>${escapeHtml(schedule.nextSlotLabel)}</b> 仍未达标则本场不开，已贡献金币全额保留并延期至下一场，直至达标为止。</div>` : ''}
+            ${hasAnyActiveTide ? `<div class="gt-msg gt-msg-warn">当前【${escapeHtml(blockingActive.biomeName)}】千金引潮正在进行中（剩余 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(blockingActive.endsAt || '')}">${fmtCountdown(blockingActive.endsAt)}</b>），需等待本轮结束后才可开启下一轮撒金打窝。</div>` : ''}
+
+            <div class="gt-form-row">
+              <label>选择地图
+                <select id="gt-biome-select">${biomeOptionsHtml}</select>
+              </label>
+              <label>投入金币
+                <input id="gt-amount-input" type="number" min="1" max="${remainingToCap}" step="100000" value="${escapeHtml(inputAmount)}" style="width:160px" ${isInputBlocked ? 'disabled' : ''} />
+              </label>
+              <button type="button" class="primary-button" id="gt-submit-btn" ${busy || !cfg.enabled || isSelectedActive || isInputBlocked ? 'disabled' : ''}>
+                ${!cfg.enabled ? '活动已暂停' : hasAnyActiveTide ? '等待本轮引潮结束' : remainingToCap <= 0 ? '已达 10 亿上限' : busy ? '撒金中…' : curIsReady ? '继续冲档加码' : '撒金打窝'}
+              </button>
+            </div>
+
+            <div class="gt-quick-btns">
+              <button type="button" class="secondary-button gt-btn-xs gt-quick" data-amt="1000000" ${isInputBlocked ? 'disabled' : ''}>100 万</button>
+              <button type="button" class="secondary-button gt-btn-xs gt-quick" data-amt="3000000" ${isInputBlocked ? 'disabled' : ''}>300 万</button>
+              <button type="button" class="secondary-button gt-btn-xs gt-quick" data-amt="5000000" ${isInputBlocked ? 'disabled' : ''}>500 万</button>
+              <button type="button" class="secondary-button gt-btn-xs gt-quick" data-amt="10000000" ${isInputBlocked ? 'disabled' : ''}>1,000 万</button>
+              <button type="button" class="secondary-button gt-btn-xs gt-quick" data-amt="50000000" ${isInputBlocked ? 'disabled' : ''}>5,000 万</button>
+              ${nextTier && remainingToNextTier > 0 ? `<button type="button" class="secondary-button gt-btn-xs gt-quick" data-amt="${remainingToNextTier}" ${isInputBlocked ? 'disabled' : ''}>冲至 T${nextTier.level} (${fmtGoldShort(remainingToNextTier)})</button>` : ''}
+              ${remainingToCap > 0 && (!nextTier || remainingToCap !== remainingToNextTier) ? `<button type="button" class="secondary-button gt-btn-xs gt-quick" data-amt="${remainingToCap}" ${isInputBlocked ? 'disabled' : ''}>补满 10 亿 (${fmtGoldShort(remainingToCap)})</button>` : ''}
+            </div>
+
+            ${statusMsg ? `<div class="gt-msg ${statusMsg.ok ? 'gt-msg-ok' : 'gt-msg-err'}">${escapeHtml(statusMsg.text)}</div>` : ''}
+          </section>
+
+          <section class="gt-panel">
+            <div class="gt-panel-head">
+              <h3>近期千金引潮记录</h3>
+              <span class="gt-muted">点击「查看记录」展开每轮完整获奖与撒金明细</span>
+            </div>
+            <div style="overflow-x:auto">
+              <table class="gt-table">
+                <thead><tr><th>地图</th><th>榜首玩家</th><th>累计撒金</th><th>抢钓出货</th><th>结束时间</th><th>每轮记录</th></tr></thead>
+                <tbody>${histRows}</tbody>
+              </table>
+            </div>
+          </section>
         </div>
 
-        <div class="gt-progress-bar"><div class="gt-progress-fill" style="width:${curPct}%"></div></div>
-        <div class="gt-head" style="margin-bottom:6px">
-          <span class="gt-muted">当前蓄能：<b style="font-family:monospace">${fmt(curProgress)}</b> / ${fmt(curTarget)} 金币</span>
-          <span class="gt-muted">还差 <b style="font-family:monospace">${fmt(remainingToTrigger)}</b> 金币引爆鱼潮</span>
+        <div class="gt-side">
+          <section class="gt-panel gt-panel-brass">
+            <div class="gt-panel-head" style="margin-bottom:4px">
+              <h3>【${escapeHtml(curBiomeName)}】本场榜单与记录</h3>
+            </div>
+            <div class="gt-subtabs" style="margin-top:4px">
+              <button type="button" class="gt-subtab ${chargingTab === 'leaderboard' ? 'is-active' : ''}" data-charging-tab="leaderboard">撒金榜（${curCharging?.contributorCount || 0} 人）</button>
+              <button type="button" class="gt-subtab ${chargingTab === 'logs' ? 'is-active' : ''}" data-charging-tab="logs">撒金记录（${chargingLogs.length} 笔）</button>
+            </div>
+            ${chargingTab === 'leaderboard' ? `
+              <div style="overflow-x:auto">
+                <table class="gt-table">
+                  <thead><tr><th>排名</th><th>玩家</th><th>累计撒金</th><th>预计保底/资格</th></tr></thead>
+                  <tbody>${lbRows}</tbody>
+                </table>
+              </div>
+            ` : `
+              <div style="overflow-x:auto">
+                <table class="gt-table">
+                  <thead><tr><th>玩家</th><th>投入金币</th><th>撒金时间</th></tr></thead>
+                  <tbody>${chargingLogRows}</tbody>
+                </table>
+              </div>
+            `}
+          </section>
         </div>
-
-        ${hasAnyActiveTide ? `<div class="gt-msg gt-msg-warn">当前【${escapeHtml(blockingActive.biomeName)}】千金引潮正在进行中（剩余 <b style="font-family:monospace" data-gt-countdown="${escapeHtml(blockingActive.endsAt || '')}">${fmtCountdown(blockingActive.endsAt)}</b>），需等待本轮结束后才可开启下一轮撒金打窝。</div>` : ''}
-
-        <div class="gt-form-row">
-          <label>选择地图
-            <select id="gt-biome-select">${biomeOptionsHtml}</select>
-          </label>
-          <label>投入金币
-            <input id="gt-amount-input" type="number" min="1" step="100000" value="${escapeHtml(inputAmount)}" style="width:150px" ${hasAnyActiveTide ? 'disabled' : ''} />
-          </label>
-          <button type="button" class="primary-button" id="gt-submit-btn" ${busy || !cfg.enabled || isSelectedActive || hasAnyActiveTide ? 'disabled' : ''}>
-            ${!cfg.enabled ? '活动已暂停' : hasAnyActiveTide ? '等待本轮引潮结束' : busy ? '撒金中…' : '撒金打窝'}
-          </button>
-        </div>
-
-        <div class="gt-quick-btns">
-          <button type="button" class="secondary-button gt-quick" data-amt="1000000" ${hasAnyActiveTide ? 'disabled' : ''}>100 万</button>
-          <button type="button" class="secondary-button gt-quick" data-amt="3000000" ${hasAnyActiveTide ? 'disabled' : ''}>300 万</button>
-          <button type="button" class="secondary-button gt-quick" data-amt="5000000" ${hasAnyActiveTide ? 'disabled' : ''}>500 万</button>
-          <button type="button" class="secondary-button gt-quick" data-amt="10000000" ${hasAnyActiveTide ? 'disabled' : ''}>1,000 万</button>
-          ${remainingToTrigger > 0 ? `<button type="button" class="secondary-button gt-quick" data-amt="${remainingToTrigger}" ${hasAnyActiveTide ? 'disabled' : ''}>补满触发 (${fmt(remainingToTrigger)})</button>` : ''}
-        </div>
-
-        ${statusMsg ? `<div class="gt-msg ${statusMsg.ok ? 'gt-msg-ok' : 'gt-msg-err'}">${escapeHtml(statusMsg.text)}</div>` : ''}
-
-        <p class="gt-muted" style="margin-top:10px">
-          <b>引潮爆发即发保底：</b>第 1 名必得<b>灯塔抽奖机会 ×3（可累计） + 炉岩碳 ×20</b>；第 2~3 名必得<b>奥术宝箱 ×1 + 炉岩碳 ×10</b>；累计撒金 ≥ 300 万玩家必得<b>遗物 ×300 + 奥秘碎片 ×50</b>。本场累计撒金满 100 万的玩家均可在鱼潮期间前往该地图抢钓限量稀缺池！
-        </p>
-
-        <div class="gt-subtabs">
-          <button type="button" class="gt-subtab ${chargingTab === 'leaderboard' ? 'is-active' : ''}" data-charging-tab="leaderboard">【${escapeHtml(curBiomeName)}】本场撒金榜（${curCharging?.contributorCount || 0} 人）</button>
-          <button type="button" class="gt-subtab ${chargingTab === 'logs' ? 'is-active' : ''}" data-charging-tab="logs">本场撒金记录（${chargingLogs.length} 笔）</button>
-        </div>
-        ${chargingTab === 'leaderboard' ? `
-          <div style="overflow-x:auto">
-            <table class="gt-table">
-              <thead><tr><th>排名</th><th>玩家</th><th>累计撒金</th><th>预计保底/资格</th></tr></thead>
-              <tbody>${lbRows}</tbody>
-            </table>
-          </div>
-        ` : `
-          <div style="overflow-x:auto">
-            <table class="gt-table">
-              <thead><tr><th>玩家</th><th>投入金币</th><th>撒金时间</th></tr></thead>
-              <tbody>${chargingLogRows}</tbody>
-            </table>
-          </div>
-        `}
-      </section>
-
-      <section class="gt-card">
-        <h3 style="margin:0 0 8px;font-size:16px">近期千金引潮记录</h3>
-        <div style="overflow-x:auto">
-          <table class="gt-table">
-            <thead><tr><th>地图</th><th>榜首玩家</th><th>累计撒金</th><th>抢钓出货</th><th>结束时间</th><th>每轮记录</th></tr></thead>
-            <tbody>${histRows}</tbody>
-          </table>
-        </div>
-      </section>
+      </div>
     `;
 
     root.querySelector('#gt-refresh-btn')?.addEventListener('click', () => { fetchOverview(); });
@@ -432,6 +653,10 @@
     });
     root.querySelector('#gt-submit-btn')?.addEventListener('click', () => {
       submitContribute(inputAmount);
+    });
+    root.querySelector('#gt-toggle-guide')?.addEventListener('click', () => {
+      showTierGuide = !showTierGuide;
+      renderPanel();
     });
     root.querySelectorAll('[data-charging-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -525,7 +750,7 @@
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', 'false');
       btn.setAttribute(TAB_ATTR, 'true');
-      btn.textContent = '千金引潮';
+      btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></svg>千金引潮';
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -558,7 +783,7 @@
   }, 15_000);
 
   window.setInterval(() => {
-    if (stateData?.activeTides?.length) {
+    if (stateData?.activeTides?.length || stateData?.schedule?.nextEruptAt) {
       renderFloatingPill();
       if (isActiveView) {
         const root = document.getElementById(ROOT_ID);

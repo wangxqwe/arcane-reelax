@@ -23,6 +23,7 @@ import {
 } from './arcaneSacrificeTarget.js';
 import { settleArcaneRound } from '../routes/competition.js';
 import { tickEventBuffSchedules } from './eventBuffs.js';
+import { tickGoldenTideRounds } from './goldenTide.js';
 
 // Scheduled jobs: leaderboard snapshots, tournament finalization, event rotation.
 
@@ -604,8 +605,13 @@ export function startScheduledJobs() {
   const gearExpiryTick = async () => {
     try { await settleExpiredGearOrders(); } catch (e) { console.error('[job] gear order expiry error', e); }
   };
+  const goldenTideTick = async () => {
+    try { await tickGoldenTideRounds(); } catch (e) { console.error('[job] golden tide tick error', e); }
+  };
   setInterval(gearExpiryTick, 30 * 1000);
   setTimeout(gearExpiryTick, 5000);
+  setInterval(goldenTideTick, 10 * 1000);
+  setTimeout(goldenTideTick, 3000);
   setInterval(run, 10 * 60 * 1000);
   setInterval(tournamentTick, 60 * 1000);
   setTimeout(run, 12000);

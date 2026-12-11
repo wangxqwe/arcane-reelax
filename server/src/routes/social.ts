@@ -2058,19 +2058,44 @@ export async function registerSocialRoutes(app: FastifyInstance) {
 
   app.post('/api/party-boats/upkeep', async (req, reply) => {
     const player = await requireAuth(req, reply);
+    const body = (req.body as any) ?? {};
     const member = (await db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.playerId, player.id)))[0];
-    if (!member || member.role !== 'captain') throw new AppError('NOT_CAPTAIN', '只有船长可以支付保养。');
-    const boat = (await db.select().from(schema.partyBoats).where(eq(schema.partyBoats.id, member.boatId)))[0];
+    const requestedBoatId = typeof body.boatId === 'string' && body.boatId.trim() ? body.boatId.trim() : null;
+    const targetBoatId = requestedBoatId ?? member?.boatId ?? null;
+    if (!targetBoatId) throw new AppError('NOT_IN_PARTY', '未找到可保养的船只。');
+    const boat = (await db.select().from(schema.partyBoats).where(eq(schema.partyBoats.id, targetBoatId)))[0];
+    if (!boat) throw new AppError('BOAT_NOT_FOUND', '船只不存在。');
+    const isCaptainOrOwner = boat.captainId === player.id || (member && member.boatId === boat.id && member.role === 'captain');
+    if (!isCaptainOrOwner) throw new AppError('NOT_CAPTAIN', '只有船长可以支付保养。');
     const def = (await db.select().from(schema.boatDefinitions).where(eq(schema.boatDefinitions.id, boat.boatDefinitionId)))[0];
-    if (player.gold < def.maintenanceFourteenDayGold) throw new AppError('INSUFFICIENT_GOLD', '金币不足。');
+    if (!def) throw new AppError('BOAT_NOT_FOUND', '船型配置不存在。');
+    const cost = Number(def.maintenanceFourteenDayGold ?? 0);
+    if (body?.maxGoldCost !== undefined && cost > Number(body.maxGoldCost)) {
+      throw new AppError('PARTY_BOAT_PRICE_CHANGED', '船只价格已变化，请确认最新价格后重试。');
+    }
+    if (Number(boat.treasuryGold ?? 0) < cost) {
+      throw new AppError('PARTY_BOAT_TREASURY_INSUFFICIENT', '船队金库余额不足，请先存入金币。');
+    }
     await db.transaction(async (tx) => {
-      // 安全修复：事务内原子扣款，防止并发支付保养费把金币扣成负数
-      const [debited] = await tx.update(schema.players)
-        .set({ gold: sql`${schema.players.gold} - ${def.maintenanceFourteenDayGold}` })
-        .where(and(eq(schema.players.id, player.id), sql`${schema.players.gold} >= ${def.maintenanceFourteenDayGold}`))
-        .returning({ id: schema.players.id });
-      if (!debited) throw new AppError('INSUFFICIENT_GOLD', '金币不足。');
-      await tx.update(schema.partyBoats).set({ maintenanceDueAt: new Date(Date.now() + 14 * 24 * 3600 * 1000), upkeepPaidAt: new Date() }).where(eq(schema.partyBoats.id, boat.id));
+      const nextDueAt = new Date(Math.max(Date.now(), boat.maintenanceDueAt?.getTime() ?? Date.now()) + 14 * 24 * 3600 * 1000);
+      const [debitedBoat] = await tx.update(schema.partyBoats)
+        .set({
+          treasuryGold: sql`${schema.partyBoats.treasuryGold} - ${cost}`,
+          maintenanceDueAt: nextDueAt,
+          upkeepPaidAt: new Date(),
+        })
+        .where(and(eq(schema.partyBoats.id, boat.id), sql`${schema.partyBoats.treasuryGold} >= ${cost}`))
+        .returning({ treasuryGold: schema.partyBoats.treasuryGold });
+      if (!debitedBoat) throw new AppError('PARTY_BOAT_TREASURY_INSUFFICIENT', '船队金库余额不足，请先存入金币。');
+      await tx.insert(schema.partyBoatTreasuryLogs).values({
+        boatId: boat.id,
+        actorPlayerId: player.id,
+        entryType: 'upkeep',
+        currency: 'gold',
+        amount: -cost,
+        balanceAfter: Number(debitedBoat.treasuryGold ?? 0),
+        detail: { days: 14 },
+      });
     });
     return buildPartyBoatOverview(player.id);
   });
@@ -2082,17 +2107,31 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const quantity = Math.max(1, Number(body?.quantity ?? body?.hours ?? 24));
     const hours = billingUnit === 'day' ? quantity * 24 : quantity;
     const member = (await db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.playerId, player.id)))[0];
-    if (!member || member.role !== 'captain') throw new AppError('NOT_CAPTAIN', '只有船长可以续租。');
+    if (!member) throw new AppError('NOT_IN_PARTY', '你不在船队中。');
     const boat = (await db.select().from(schema.partyBoats).where(eq(schema.partyBoats.id, member.boatId)))[0];
+    if (!boat) throw new AppError('BOAT_NOT_FOUND', '船队不存在。');
     const def = (await db.select().from(schema.boatDefinitions).where(eq(schema.boatDefinitions.id, boat.boatDefinitionId)))[0];
     const cost = billingUnit === 'day' ? def.dailyRentGold * quantity : def.hourlyRentGold * quantity;
     if (body?.maxGoldCost !== undefined && cost > Number(body.maxGoldCost)) throw new AppError('PRICE_CHANGED', '续租价格已经变化，请重新确认。');
-    if (boat.treasuryGold < cost) throw new AppError('INSUFFICIENT_TREASURY', '船队金库余额不足。');
+    if (Number(boat.treasuryGold ?? 0) < cost) throw new AppError('PARTY_BOAT_TREASURY_INSUFFICIENT', '船队金库余额不足，请先存入金币。');
     await db.transaction(async (tx) => {
-      await tx.update(schema.partyBoats).set({ treasuryGold: sql`${schema.partyBoats.treasuryGold} - ${cost}` }).where(eq(schema.partyBoats.id, boat.id));
-      await tx.update(schema.partyBoats).set({
-        rentalEndsAt: new Date(Math.max(Date.now(), boat.rentalEndsAt?.getTime() ?? Date.now()) + hours * 3600 * 1000),
-      }).where(eq(schema.partyBoats.id, boat.id));
+      const [debitedBoat] = await tx.update(schema.partyBoats)
+        .set({
+          treasuryGold: sql`${schema.partyBoats.treasuryGold} - ${cost}`,
+          rentalEndsAt: new Date(Math.max(Date.now(), boat.rentalEndsAt?.getTime() ?? Date.now()) + hours * 3600 * 1000),
+        })
+        .where(and(eq(schema.partyBoats.id, boat.id), sql`${schema.partyBoats.treasuryGold} >= ${cost}`))
+        .returning({ treasuryGold: schema.partyBoats.treasuryGold });
+      if (!debitedBoat) throw new AppError('PARTY_BOAT_TREASURY_INSUFFICIENT', '船队金库余额不足，请先存入金币。');
+      await tx.insert(schema.partyBoatTreasuryLogs).values({
+        boatId: boat.id,
+        actorPlayerId: player.id,
+        entryType: 'extend_rental',
+        currency: 'gold',
+        amount: -cost,
+        balanceAfter: Number(debitedBoat.treasuryGold ?? 0),
+        detail: { billingUnit, quantity, hours },
+      });
     });
     return buildPartyBoatOverview(player.id);
   });

@@ -412,7 +412,6 @@ export async function registerProgressionRoutes(app: FastifyInstance) {
       ]);
       const rankMap = new Map<string, number>(playerTalents.map((t: any) => [String(t.talentId), Number(t.rank ?? 0)]));
       const rank: number = rankMap.get(talentId) ?? 0;
-      if (rank >= talent.maxRank) throw new AppError('TALENT_MAX', '该天赋已满级。');
       if (talent.prerequisiteTalentId) {
         const prereqRank: number = rankMap.get(talent.prerequisiteTalentId) ?? 0;
         const needed = Math.max(Number(talent.prerequisiteRank ?? 1), rank + 1);
@@ -809,7 +808,7 @@ async function buildTalentsState(playerId: string) {
       const nextEff = typeof t.effectPerRank === 'number' ? t.effectPerRank * (rank + 1) : t.effectPerRank;
       const stepCost = Math.max(1, upgradeCostFor(rank + 1) - upgradeCostFor(rank));
       const prereqOk = !t.prerequisiteTalentId || (rankMap.get(t.prerequisiteTalentId) ?? 0) >= Math.max(Number(t.prerequisiteRank ?? 1), rank + 1);
-      const isMax = rank >= t.maxRank;
+      const isMax = false;
       const hasPoints = available >= stepCost;
       const canUpgrade = !isMax && prereqOk && hasPoints;
       const blockedReason = isMax ? 'max_rank' : !prereqOk ? 'prerequisite' : !hasPoints ? 'points' : null;

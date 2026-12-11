@@ -9,8 +9,8 @@ index = index.replaceAll('https://static.reelax.cn', '');
 index = index.replace(/<link rel="canonical"[^>]*>/i, '');
 index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261209-7');
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261027-1"></script>\n</body>');
-if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261209-7" />\n</head>');
-if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261209-9"></script>\n</body>');
+if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261211-7" />\n</head>');
+if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261211-7"></script>\n</body>');
 fs.writeFileSync(path.join(dist, 'index.html'), index);
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {

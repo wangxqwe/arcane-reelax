@@ -13,6 +13,269 @@ import { addPlayerLighthouseFreeDrawsTx } from '../routes/lighthouse.js';
 export const GOLDEN_TIDE_CONFIG_KEY = 'golden-tide:config';
 export const GOLDEN_TIDE_STATE_KEY = 'golden-tide:state';
 export const GOLDEN_TIDE_ELIGIBILITY_GOLD = 1_000_000;
+export const GOLDEN_TIDE_SECONDARY_SPOT_GOLD = 3_000_000;
+export const GOLDEN_TIDE_PRIME_SPOT_RANK = 5;
+export const GOLDEN_TIDE_MAX_TOTAL_GOLD = 1_000_000_000;
+export const GOLDEN_TIDE_SCHEDULE_HOURS = [12, 19] as const;
+
+export type GoldenTideSpotTier = 'prime' | 'secondary' | 'normal' | 'none';
+
+export function resolveGoldenTideSpotTier(rank: number, gold: number): GoldenTideSpotTier {
+  if (gold < GOLDEN_TIDE_ELIGIBILITY_GOLD) return 'none';
+  if (rank >= 1 && rank <= GOLDEN_TIDE_PRIME_SPOT_RANK) return 'prime';
+  if (gold >= GOLDEN_TIDE_SECONDARY_SPOT_GOLD) return 'secondary';
+  return 'normal';
+}
+
+export function spotTierLabel(tier: GoldenTideSpotTier): string {
+  if (tier === 'prime') return '优势钓位';
+  if (tier === 'secondary') return '次级钓位';
+  if (tier === 'normal') return '普通钓位';
+  return '未入场';
+}
+
+/**
+ * Filters the remaining limited pool according to spot tier & elapsed time since eruption:
+ * - 0~1 min (< 60s): arcaneFish & arcaneGuidance open ONLY to 'prime' (Top 5)
+ * - 1~2 min (60s..120s): arcaneFish & arcaneGuidance open to 'prime' + 'secondary' (>= 3M)
+ * - >= 2 min (>= 120s): arcaneFish & arcaneGuidance open to all eligible spots ('prime' + 'secondary' + 'normal')
+ * Other pool rewards (exoticFish, arcaneChest, giftBox) are open to all eligible spots from 0s.
+ */
+export function filterPoolForSpotAtTime(
+  remaining: GoldenTidePoolCounts,
+  spotTier: GoldenTideSpotTier,
+  elapsedMs: number,
+): GoldenTidePoolCounts {
+  if (spotTier === 'none') {
+    return { arcaneFish: 0, exoticFish: 0, arcaneGuidance: 0, arcaneChest: 0, giftBox: 0, mythicFish: 0, furnaceCarbon: 0, relicPack: 0 };
+  }
+  const canClaimTop =
+    spotTier === 'prime'
+    || (spotTier === 'secondary' && elapsedMs >= 60_000)
+    || (spotTier === 'normal' && elapsedMs >= 120_000);
+  if (canClaimTop) {
+    return { ...remaining };
+  }
+  return {
+    ...remaining,
+    arcaneFish: 0,
+    arcaneGuidance: 0,
+  };
+}
+
+const CHINA_TZ_OFFSET_MS = 8 * 3600 * 1000;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function chinaParts(d: Date) {
+  const shifted = new Date(d.getTime() + CHINA_TZ_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+    second: shifted.getUTCSeconds(),
+  };
+}
+
+function makeChinaDate(year: number, month: number, day: number, hour: number, minute = 0): Date {
+  return new Date(Date.UTC(year, month - 1, day, hour, minute, 0, 0) - CHINA_TZ_OFFSET_MS);
+}
+
+/**
+ * Returns the most recent scheduled slot (12:00 or 19:00 Beijing time) that is <= `now`,
+ * plus the next upcoming scheduled slot strictly > `now`.
+ */
+export function getGoldenTideScheduleInfo(now: Date = new Date()): {
+  scheduleTimes: string[];
+  currentSlotKey: string;
+  currentSlotAt: Date;
+  nextSlotKey: string;
+  nextEruptAt: Date;
+  nextSlotLabel: string;
+} {
+  const c = chinaParts(now);
+  const todayStr = `${c.year}-${pad2(c.month)}-${pad2(c.day)}`;
+  const slot12 = makeChinaDate(c.year, c.month, c.day, 12, 0);
+  const slot19 = makeChinaDate(c.year, c.month, c.day, 19, 0);
+
+  const prevDayDate = new Date(Date.UTC(c.year, c.month - 1, c.day - 1, 19, 0, 0, 0) - CHINA_TZ_OFFSET_MS);
+  const prevC = chinaParts(prevDayDate);
+  const prevDayStr = `${prevC.year}-${pad2(prevC.month)}-${pad2(prevC.day)}`;
+
+  const nextDaySlot12 = new Date(Date.UTC(c.year, c.month - 1, c.day + 1, 12, 0, 0, 0) - CHINA_TZ_OFFSET_MS);
+  const nextC = chinaParts(nextDaySlot12);
+  const nextDayStr = `${nextC.year}-${pad2(nextC.month)}-${pad2(nextC.day)}`;
+
+  const nowMs = now.getTime();
+  let currentSlotKey: string;
+  let currentSlotAt: Date;
+  let nextSlotKey: string;
+  let nextEruptAt: Date;
+  let nextSlotLabel: string;
+
+  if (nowMs < slot12.getTime()) {
+    currentSlotKey = `${prevDayStr}#19:00`;
+    currentSlotAt = prevDayDate;
+    nextSlotKey = `${todayStr}#12:00`;
+    nextEruptAt = slot12;
+    nextSlotLabel = '今日 12:00';
+  } else if (nowMs < slot19.getTime()) {
+    currentSlotKey = `${todayStr}#12:00`;
+    currentSlotAt = slot12;
+    nextSlotKey = `${todayStr}#19:00`;
+    nextEruptAt = slot19;
+    nextSlotLabel = '今日 19:00';
+  } else {
+    currentSlotKey = `${todayStr}#19:00`;
+    currentSlotAt = slot19;
+    nextSlotKey = `${nextDayStr}#12:00`;
+    nextEruptAt = nextDaySlot12;
+    nextSlotLabel = '次日 12:00';
+  }
+
+  return {
+    scheduleTimes: ['12:00', '19:00'],
+    currentSlotKey,
+    currentSlotAt,
+    nextSlotKey,
+    nextEruptAt,
+    nextSlotLabel,
+  };
+}
+
+export interface GoldenTidePoolTier {
+  level: number;
+  name: string;
+  minGold: number;
+  durationMinutes: number;
+  pool: GoldenTidePoolCounts;
+}
+
+export interface GoldenTidePersonalTier {
+  level: number;
+  name: string;
+  minGold: number;
+  relics: number;
+  fragments: number;
+  furnaceCarbon: number;
+  arcaneChest: number;
+  lighthouseFreeDraws: number;
+  arcaneGuidance: number;
+}
+
+export interface GoldenTideRankReward {
+  lighthouseFreeDraws: number;
+  furnaceCarbon: number;
+  arcaneGuidance: number;
+  arcaneChest: number;
+  giftBox: number;
+}
+
+export const GOLDEN_TIDE_PERSONAL_TIERS: GoldenTidePersonalTier[] = [
+  { level: 1, name: '入门保底', minGold: 3_000_000, relics: 300, fragments: 50, furnaceCarbon: 0, arcaneChest: 0, lighthouseFreeDraws: 0, arcaneGuidance: 0 },
+  { level: 2, name: '进阶保底', minGold: 10_000_000, relics: 900, fragments: 150, furnaceCarbon: 10, arcaneChest: 0, lighthouseFreeDraws: 0, arcaneGuidance: 0 },
+  { level: 3, name: '豪掷保底', minGold: 30_000_000, relics: 2200, fragments: 360, furnaceCarbon: 25, arcaneChest: 1, lighthouseFreeDraws: 1, arcaneGuidance: 0 },
+  { level: 4, name: '巨鲸保底', minGold: 80_000_000, relics: 4800, fragments: 800, furnaceCarbon: 50, arcaneChest: 2, lighthouseFreeDraws: 3, arcaneGuidance: 0 },
+  { level: 5, name: '潮主保底', minGold: 200_000_000, relics: 9000, fragments: 1500, furnaceCarbon: 90, arcaneChest: 4, lighthouseFreeDraws: 6, arcaneGuidance: 1 },
+];
+
+export function getGoldenTidePoolTiers(config: GoldenTideConfig = DEFAULT_GOLDEN_TIDE_CONFIG): GoldenTidePoolTier[] {
+  const t1Min = Math.min(GOLDEN_TIDE_MAX_TOTAL_GOLD, Math.max(1_000_000, config.targetGold));
+  const t1Dur = Math.max(3, config.durationMinutes);
+  return [
+    {
+      level: 1,
+      name: '金潮初涌',
+      minGold: t1Min,
+      durationMinutes: t1Dur,
+      pool: { ...config.pool },
+    },
+    {
+      level: 2,
+      name: '千金巨浪',
+      minGold: Math.max(t1Min + 20_000_000, 150_000_000),
+      durationMinutes: Math.max(t1Dur, 15),
+      pool: { arcaneFish: 4, exoticFish: 15, arcaneGuidance: 2, arcaneChest: 5, giftBox: 8, mythicFish: 30, furnaceCarbon: 20, relicPack: 30 },
+    },
+    {
+      level: 3,
+      name: '万金狂潮',
+      minGold: 350_000_000,
+      durationMinutes: Math.max(t1Dur, 20),
+      pool: { arcaneFish: 6, exoticFish: 24, arcaneGuidance: 3, arcaneChest: 9, giftBox: 14, mythicFish: 48, furnaceCarbon: 32, relicPack: 48 },
+    },
+    {
+      level: 4,
+      name: '鎏金渊涌',
+      minGold: 650_000_000,
+      durationMinutes: Math.max(t1Dur, 20),
+      pool: { arcaneFish: 9, exoticFish: 34, arcaneGuidance: 5, arcaneChest: 14, giftBox: 20, mythicFish: 70, furnaceCarbon: 48, relicPack: 70 },
+    },
+    {
+      level: 5,
+      name: '十亿圣潮',
+      minGold: GOLDEN_TIDE_MAX_TOTAL_GOLD,
+      durationMinutes: Math.max(t1Dur, 25),
+      pool: { arcaneFish: 12, exoticFish: 45, arcaneGuidance: 8, arcaneChest: 20, giftBox: 28, mythicFish: 95, furnaceCarbon: 65, relicPack: 95 },
+    },
+  ];
+}
+
+export function resolveGoldenTidePoolTier(totalGold: number, config: GoldenTideConfig = DEFAULT_GOLDEN_TIDE_CONFIG): GoldenTidePoolTier {
+  const tiers = getGoldenTidePoolTiers(config);
+  let matched = tiers[0]!;
+  for (const tier of tiers) {
+    if (totalGold >= tier.minGold) matched = tier;
+  }
+  return matched;
+}
+
+export function getRankTierReward(rank: number, tierLevel: number): GoldenTideRankReward {
+  const lvl = Math.max(1, Math.min(5, Math.floor(tierLevel || 1)));
+  if (rank === 1) {
+    const table: GoldenTideRankReward[] = [
+      { lighthouseFreeDraws: 3, furnaceCarbon: 20, arcaneGuidance: 0, arcaneChest: 0, giftBox: 0 },
+      { lighthouseFreeDraws: 5, furnaceCarbon: 35, arcaneGuidance: 1, arcaneChest: 0, giftBox: 0 },
+      { lighthouseFreeDraws: 8, furnaceCarbon: 50, arcaneGuidance: 1, arcaneChest: 2, giftBox: 0 },
+      { lighthouseFreeDraws: 12, furnaceCarbon: 75, arcaneGuidance: 2, arcaneChest: 3, giftBox: 0 },
+      { lighthouseFreeDraws: 18, furnaceCarbon: 100, arcaneGuidance: 3, arcaneChest: 5, giftBox: 0 },
+    ];
+    return table[lvl - 1]!;
+  }
+  if (rank === 2 || rank === 3) {
+    const table: GoldenTideRankReward[] = [
+      { lighthouseFreeDraws: 0, furnaceCarbon: 15, arcaneGuidance: 0, arcaneChest: 1, giftBox: 0 },
+      { lighthouseFreeDraws: 2, furnaceCarbon: 20, arcaneGuidance: 0, arcaneChest: 2, giftBox: 0 },
+      { lighthouseFreeDraws: 4, furnaceCarbon: 30, arcaneGuidance: 0, arcaneChest: 3, giftBox: 0 },
+      { lighthouseFreeDraws: 6, furnaceCarbon: 45, arcaneGuidance: 1, arcaneChest: 5, giftBox: 0 },
+      { lighthouseFreeDraws: 10, furnaceCarbon: 65, arcaneGuidance: 1, arcaneChest: 7, giftBox: 0 },
+    ];
+    return table[lvl - 1]!;
+  }
+  if (rank === 4 || rank === 5) {
+    const table: GoldenTideRankReward[] = [
+      { lighthouseFreeDraws: 1, furnaceCarbon: 5, arcaneGuidance: 0, arcaneChest: 0, giftBox: 0 },
+      { lighthouseFreeDraws: 1, furnaceCarbon: 12, arcaneGuidance: 0, arcaneChest: 1, giftBox: 0 },
+      { lighthouseFreeDraws: 2, furnaceCarbon: 18, arcaneGuidance: 0, arcaneChest: 2, giftBox: 0 },
+      { lighthouseFreeDraws: 3, furnaceCarbon: 25, arcaneGuidance: 0, arcaneChest: 3, giftBox: 0 },
+      { lighthouseFreeDraws: 5, furnaceCarbon: 40, arcaneGuidance: 0, arcaneChest: 4, giftBox: 0 },
+    ];
+    return table[lvl - 1]!;
+  }
+  return { lighthouseFreeDraws: 0, furnaceCarbon: 0, arcaneGuidance: 0, arcaneChest: 0, giftBox: 0 };
+}
+
+export function resolvePersonalTier(gold: number): GoldenTidePersonalTier | null {
+  let matched: GoldenTidePersonalTier | null = null;
+  for (const tier of GOLDEN_TIDE_PERSONAL_TIERS) {
+    if (gold >= tier.minGold) matched = tier;
+  }
+  return matched;
+}
 
 export interface GoldenTidePoolCounts {
   arcaneFish: number;
@@ -20,6 +283,12 @@ export interface GoldenTidePoolCounts {
   arcaneGuidance: number;
   arcaneChest: number;
   giftBox: number;
+  /** 普通奖励：当前地图神话鱼 ×1 */
+  mythicFish: number;
+  /** 普通奖励：炉岩碳 ×5 */
+  furnaceCarbon: number;
+  /** 普通奖励：遗物补给 ×100 */
+  relicPack: number;
 }
 
 export interface GoldenTideConfig {
@@ -34,16 +303,19 @@ export interface GoldenTideConfig {
 
 export const DEFAULT_GOLDEN_TIDE_CONFIG: GoldenTideConfig = {
   enabled: true,
-  targetGold: 80_000_000,
+  targetGold: 50_000_000,
   durationMinutes: 15,
   minContributionGold: 1,
   triggerChancePerCast: 0.08,
   pool: {
     arcaneFish: 2,
-    exoticFish: 10,
+    exoticFish: 8,
     arcaneGuidance: 1,
-    arcaneChest: 3,
-    giftBox: 5,
+    arcaneChest: 2,
+    giftBox: 4,
+    mythicFish: 15,
+    furnaceCarbon: 10,
+    relicPack: 15,
   },
 };
 
@@ -88,10 +360,14 @@ export interface GoldenTideRound {
   id: string;
   biomeId: string;
   biomeName: string;
-  status: 'charging' | 'active';
+  status: 'charging' | 'overcharging' | 'active';
   targetGold: number;
+  maxTotalGold?: number;
   progressGold: number;
+  tierLevel?: number;
+  tierName?: string;
   createdAt: string;
+  overchargeEndsAt?: string | null;
   startedAt: string | null;
   endsAt: string | null;
   initialPool: GoldenTidePoolCounts;
@@ -108,6 +384,8 @@ export interface GoldenTideHistoryEntry {
   biomeName: string;
   targetGold: number;
   totalGold: number;
+  tierLevel?: number;
+  tierName?: string;
   startedAt: string;
   endedAt: string;
   endReason: 'depleted' | 'expired' | 'admin_reset';
@@ -124,6 +402,7 @@ export interface GoldenTideHistoryEntry {
 export interface GoldenTideState {
   roundsByBiome: Record<string, GoldenTideRound>;
   history: GoldenTideHistoryEntry[];
+  lastScheduledSlotKey?: string | null;
 }
 
 export function sumPool(pool: GoldenTidePoolCounts): number {
@@ -131,7 +410,10 @@ export function sumPool(pool: GoldenTidePoolCounts): number {
     + Math.max(0, Number(pool.exoticFish || 0))
     + Math.max(0, Number(pool.arcaneGuidance || 0))
     + Math.max(0, Number(pool.arcaneChest || 0))
-    + Math.max(0, Number(pool.giftBox || 0));
+    + Math.max(0, Number(pool.giftBox || 0))
+    + Math.max(0, Number(pool.mythicFish || 0))
+    + Math.max(0, Number(pool.furnaceCarbon || 0))
+    + Math.max(0, Number(pool.relicPack || 0));
 }
 
 export function normalizeGoldenTideConfig(raw: any): GoldenTideConfig {
@@ -159,6 +441,9 @@ export function normalizeGoldenTideConfig(raw: any): GoldenTideConfig {
       arcaneGuidance: clampInt(p.arcaneGuidance, 0, 20, DEFAULT_GOLDEN_TIDE_CONFIG.pool.arcaneGuidance),
       arcaneChest: clampInt(p.arcaneChest, 0, 50, DEFAULT_GOLDEN_TIDE_CONFIG.pool.arcaneChest),
       giftBox: clampInt(p.giftBox, 0, 100, DEFAULT_GOLDEN_TIDE_CONFIG.pool.giftBox),
+      mythicFish: clampInt(p.mythicFish, 0, 300, DEFAULT_GOLDEN_TIDE_CONFIG.pool.mythicFish),
+      furnaceCarbon: clampInt(p.furnaceCarbon, 0, 300, DEFAULT_GOLDEN_TIDE_CONFIG.pool.furnaceCarbon),
+      relicPack: clampInt(p.relicPack, 0, 300, DEFAULT_GOLDEN_TIDE_CONFIG.pool.relicPack),
     },
   };
 }
@@ -171,11 +456,14 @@ export function pickWeightedPoolSlot(
   rng: () => number = Math.random,
 ): keyof GoldenTidePoolCounts | null {
   const entries: Array<[keyof GoldenTidePoolCounts, number]> = [
-    ['arcaneFish', Math.max(0, Math.floor(remaining.arcaneFish))],
-    ['exoticFish', Math.max(0, Math.floor(remaining.exoticFish))],
-    ['arcaneGuidance', Math.max(0, Math.floor(remaining.arcaneGuidance))],
-    ['arcaneChest', Math.max(0, Math.floor(remaining.arcaneChest))],
-    ['giftBox', Math.max(0, Math.floor(remaining.giftBox))],
+    ['arcaneFish', Math.max(0, Math.floor(remaining.arcaneFish || 0))],
+    ['exoticFish', Math.max(0, Math.floor(remaining.exoticFish || 0))],
+    ['arcaneGuidance', Math.max(0, Math.floor(remaining.arcaneGuidance || 0))],
+    ['arcaneChest', Math.max(0, Math.floor(remaining.arcaneChest || 0))],
+    ['giftBox', Math.max(0, Math.floor(remaining.giftBox || 0))],
+    ['mythicFish', Math.max(0, Math.floor(remaining.mythicFish || 0))],
+    ['furnaceCarbon', Math.max(0, Math.floor(remaining.furnaceCarbon || 0))],
+    ['relicPack', Math.max(0, Math.floor(remaining.relicPack || 0))],
   ];
   const total = entries.reduce((sum, [, c]) => sum + c, 0);
   if (total <= 0) return null;
@@ -188,14 +476,34 @@ export function pickWeightedPoolSlot(
   return entries.filter(([, c]) => c > 0).at(-1)?.[0] ?? null;
 }
 
+function formatRewardSummaryParts(r: {
+  lighthouseFreeDraws?: number;
+  arcaneGuidance?: number;
+  arcaneChest?: number;
+  giftBox?: number;
+  furnaceCarbon?: number;
+  relics?: number;
+  fragments?: number;
+}): string[] {
+  const list: string[] = [];
+  if (r.lighthouseFreeDraws) list.push(`灯塔抽奖×${r.lighthouseFreeDraws}`);
+  if (r.arcaneGuidance) list.push(`奥秘指引×${r.arcaneGuidance}`);
+  if (r.arcaneChest) list.push(`奥术宝箱×${r.arcaneChest}`);
+  if (r.giftBox) list.push(`碎片礼盒×${r.giftBox}`);
+  if (r.furnaceCarbon) list.push(`炉岩碳×${r.furnaceCarbon}`);
+  if (r.relics) list.push(`遗物×${r.relics}`);
+  if (r.fragments) list.push(`奥秘碎片×${r.fragments}`);
+  return list;
+}
+
 /**
- * Pure helper computing guaranteed contributor rewards when a Golden Tide erupts:
- * - Rank #1: 3 stackable Lighthouse free draw chances
- * - Rank #2-#3: arcane_gear_chest x1 + furnace_carbon x10
- * - Every contributor with gold >= 3,000,000: relics +300 + fragments +50
+ * Pure helper computing tiered guaranteed contributor rewards when a Golden Tide erupts:
+ * - Rank #1 / #2-#3 / #4-#5 scale with the unlocked pool tier (T1..T5)
+ * - Personal contribution milestones (300万基础入门保底不变 + 1500万 / 5000万 / 1.5亿 / 3亿) stack with rank rewards
  */
 export function computeGuaranteedContributorRewards(
   contributors: GoldenTideContributor[],
+  tierLevel: number = 1,
 ): Array<{
   playerId: string;
   publicId: number;
@@ -206,6 +514,7 @@ export function computeGuaranteedContributorRewards(
   arcaneGuidance: number;
   furnaceCarbon: number;
   arcaneChest: number;
+  giftBox: number;
   relics: number;
   fragments: number;
   summary: string;
@@ -213,27 +522,28 @@ export function computeGuaranteedContributorRewards(
   const sorted = [...contributors].sort((a, b) => b.gold - a.gold || a.lastAt.localeCompare(b.lastAt));
   return sorted.map((c, idx) => {
     const rank = idx + 1;
-    let lighthouseFreeDraws = 0;
-    let arcaneGuidance = 0;
-    let furnaceCarbon = 0;
-    let arcaneChest = 0;
-    let relics = 0;
-    let fragments = 0;
-    const parts: string[] = [];
+    const rankReward = getRankTierReward(rank, tierLevel);
+    const personalTier = resolvePersonalTier(c.gold);
 
-    if (rank === 1) {
-      lighthouseFreeDraws += 3;
-      furnaceCarbon += 20;
-      parts.push('第1名：灯塔免费抽奖机会×3（可累计）、炉岩碳×20');
-    } else if (rank === 2 || rank === 3) {
-      arcaneChest += 1;
-      furnaceCarbon += 10;
-      parts.push(`第${rank}名：奥术宝箱×1、炉岩碳×10`);
+    const lighthouseFreeDraws = rankReward.lighthouseFreeDraws + (personalTier?.lighthouseFreeDraws ?? 0);
+    const arcaneGuidance = rankReward.arcaneGuidance + (personalTier?.arcaneGuidance ?? 0);
+    const furnaceCarbon = rankReward.furnaceCarbon + (personalTier?.furnaceCarbon ?? 0);
+    const arcaneChest = rankReward.arcaneChest + (personalTier?.arcaneChest ?? 0);
+    const giftBox = rankReward.giftBox;
+    const relics = personalTier?.relics ?? 0;
+    const fragments = personalTier?.fragments ?? 0;
+
+    const parts: string[] = [];
+    const rankParts = formatRewardSummaryParts(rankReward);
+    if (rankParts.length > 0) {
+      parts.push(`第${rank}名(T${Math.max(1, Math.min(5, tierLevel))})：${rankParts.join('、')}`);
     }
-    if (c.gold >= 3_000_000) {
-      relics += 300;
-      fragments += 50;
-      parts.push('满300万保底：遗物×300、奥秘碎片×50');
+    if (personalTier) {
+      const pParts = formatRewardSummaryParts(personalTier);
+      const label = personalTier.minGold >= 100_000_000
+        ? `满${personalTier.minGold / 100_000_000}亿`
+        : `满${Math.round(personalTier.minGold / 10_000)}万`;
+      parts.push(`${label}${personalTier.name}：${pParts.join('、')}`);
     }
     return {
       playerId: c.playerId,
@@ -245,6 +555,7 @@ export function computeGuaranteedContributorRewards(
       arcaneGuidance,
       furnaceCarbon,
       arcaneChest,
+      giftBox,
       relics,
       fragments,
       summary: parts.join('；') || (c.gold >= GOLDEN_TIDE_ELIGIBILITY_GOLD ? '已获本场鱼潮限量池抢钓资格' : '累计撒金满100万可获抢钓资格'),
@@ -287,12 +598,19 @@ export async function saveGoldenTideConfig(input: any, conn: any = db): Promise<
 }
 
 function emptyState(): GoldenTideState {
-  return { roundsByBiome: {}, history: [] };
+  return { roundsByBiome: {}, history: [], lastScheduledSlotKey: null };
 }
 
 export function findActiveGoldenTideRound(state: GoldenTideState): GoldenTideRound | null {
   for (const round of Object.values(state.roundsByBiome)) {
     if (round.status === 'active') return round;
+  }
+  return null;
+}
+
+export function findOverchargingGoldenTideRound(state: GoldenTideState): GoldenTideRound | null {
+  for (const round of Object.values(state.roundsByBiome)) {
+    if (round.status === 'overcharging') return round;
   }
   return null;
 }
@@ -312,6 +630,8 @@ export function buildHistoryEntry(
     biomeName: round.biomeName,
     targetGold: round.targetGold,
     totalGold: round.progressGold,
+    tierLevel: round.tierLevel ?? 1,
+    tierName: round.tierName ?? '金潮初涌',
     startedAt: round.startedAt ?? round.createdAt,
     endedAt: now.toISOString(),
     endReason,
@@ -366,6 +686,7 @@ async function loadStateRaw(conn: any = db): Promise<GoldenTideState> {
   return {
     roundsByBiome: raw.roundsByBiome && typeof raw.roundsByBiome === 'object' ? { ...raw.roundsByBiome } : {},
     history: Array.isArray(raw.history) ? [...raw.history] : [],
+    lastScheduledSlotKey: typeof raw.lastScheduledSlotKey === 'string' ? raw.lastScheduledSlotKey : null,
   };
 }
 
@@ -381,45 +702,213 @@ async function saveStateRaw(state: GoldenTideState, conn: any = db): Promise<voi
   invalidateGoldenTideCache();
 }
 
-export async function getGoldenTideOverview(playerId?: string | null) {
+async function eruptRoundTx(tx: any, round: GoldenTideRound, config: GoldenTideConfig, now: Date) {
+  const tier = resolveGoldenTidePoolTier(round.progressGold, config);
+  round.status = 'active';
+  round.tierLevel = tier.level;
+  round.tierName = tier.name;
+  round.overchargeEndsAt = null;
+  round.startedAt = now.toISOString();
+  round.endsAt = new Date(now.getTime() + tier.durationMinutes * 60_000).toISOString();
+  round.initialPool = { ...tier.pool };
+  round.remainingPool = { ...tier.pool };
+
+  const payouts = computeGuaranteedContributorRewards(Object.values(round.contributors), tier.level);
+  round.guaranteedPayouts = payouts.map((p) => ({
+    playerId: p.playerId,
+    publicId: p.publicId,
+    nickname: p.nickname,
+    rank: p.rank,
+    gold: p.gold,
+    summary: p.summary,
+  }));
+  for (const p of payouts) {
+    if (p.relics > 0 || p.fragments > 0) {
+      await tx.update(schema.players).set({
+        relics: sql`${schema.players.relics} + ${p.relics}`,
+        fragments: sql`${schema.players.fragments} + ${p.fragments}`,
+      }).where(eq(schema.players.id, p.playerId));
+    }
+    if (p.lighthouseFreeDraws > 0) {
+      await addPlayerLighthouseFreeDrawsTx(tx, p.playerId, p.lighthouseFreeDraws);
+    }
+    if (p.arcaneGuidance > 0) {
+      await addPlayerItemTx(tx, p.playerId, ARCANE_GUIDANCE_ITEM_ID, p.arcaneGuidance);
+    }
+    if (p.furnaceCarbon > 0) {
+      await addPlayerItemTx(tx, p.playerId, 'furnace_carbon', p.furnaceCarbon);
+    }
+    if (p.giftBox > 0) {
+      await addPlayerItemTx(tx, p.playerId, 'relic_fragment_gift_box', p.giftBox);
+    }
+    if (p.arcaneChest > 0) {
+      await tx.insert(schema.playerChests)
+        .values({ playerId: p.playerId, chestId: 'arcane_gear_chest', quantity: p.arcaneChest })
+        .onConflictDoUpdate({
+          target: [schema.playerChests.playerId, schema.playerChests.chestId],
+          set: { quantity: sql`${schema.playerChests.quantity} + ${p.arcaneChest}` },
+        });
+    }
+  }
+}
+
+/**
+ * Pure decision helper for scheduled 12:00 / 19:00 slot evaluation:
+ * - If not in trigger window or slot already processed -> 'noop'
+ * - If at least one charging round meets T1 minimum (config.targetGold) -> 'erupt' with highest-progress round
+ * - If no round meets T1 minimum -> 'postpone' (mark slot skipped, keep all contributed gold intact for next slot)
+ */
+export function evaluateScheduledGoldenTideSlot(
+  state: GoldenTideState,
+  config: GoldenTideConfig,
+  now: Date,
+): { action: 'noop' } | { action: 'postpone'; slotKey: string } | { action: 'erupt'; slotKey: string; winner: GoldenTideRound } {
+  if (!config.enabled) return { action: 'noop' };
+  if (findActiveGoldenTideRound(state)) return { action: 'noop' };
+
+  const sched = getGoldenTideScheduleInfo(now);
+  const elapsedSinceSlotMs = now.getTime() - sched.currentSlotAt.getTime();
+  if (elapsedSinceSlotMs < 0 || elapsedSinceSlotMs > 5 * 60_000) return { action: 'noop' };
+  if (state.lastScheduledSlotKey === sched.currentSlotKey) return { action: 'noop' };
+
+  const t1Min = getGoldenTidePoolTiers(config)[0]!.minGold;
+  const eligible = Object.values(state.roundsByBiome)
+    .filter((r) => (r.status === 'charging' || r.status === 'overcharging') && r.progressGold >= t1Min)
+    .sort((a, b) => b.progressGold - a.progressGold || a.createdAt.localeCompare(b.createdAt));
+
+  if (eligible.length === 0) {
+    return { action: 'postpone', slotKey: sched.currentSlotKey };
+  }
+  return { action: 'erupt', slotKey: sched.currentSlotKey, winner: eligible[0]! };
+}
+
+/**
+ * At fixed daily 12:00 and 19:00 (Beijing time):
+ * - If a round meets T1 minimum, erupts the highest-progress round and marks slot processed.
+ * - If no round meets T1 minimum, marks this slot as skipped/postponed and preserves all contributed gold for the next slot.
+ */
+async function eruptScheduledRoundIfDueTx(tx: any, state: GoldenTideState, config: GoldenTideConfig, now: Date): Promise<boolean> {
+  const decision = evaluateScheduledGoldenTideSlot(state, config, now);
+  if (decision.action === 'noop') return false;
+  state.lastScheduledSlotKey = decision.slotKey;
+  if (decision.action === 'postpone') {
+    return true;
+  }
+  await eruptRoundTx(tx, decision.winner, config, now);
+  return true;
+}
+
+export async function tickGoldenTideRounds(): Promise<boolean> {
   const now = new Date();
+  const [configPreview, statePreview] = await Promise.all([loadGoldenTideConfig(), loadStateRaw()]);
+
+  const hasExpiredActive = Object.values(statePreview.roundsByBiome).some((r) => {
+    if (r.status !== 'active') return false;
+    const endsMs = r.endsAt ? Date.parse(r.endsAt) : 0;
+    return sumPool(r.remainingPool) <= 0 || (Number.isFinite(endsMs) && endsMs <= now.getTime());
+  });
+  const decision = evaluateScheduledGoldenTideSlot(statePreview, configPreview, now);
+
+  if (!hasExpiredActive && decision.action === 'noop') return false;
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${GOLDEN_TIDE_STATE_KEY})::bigint)`);
+    const [config, state] = await Promise.all([loadGoldenTideConfig(tx), loadStateRaw(tx)]);
+    const pruned = pruneExpiredRounds(state, now);
+    const processed = await eruptScheduledRoundIfDueTx(tx, state, config, now);
+    if (pruned || processed) {
+      await saveStateRaw(state, tx);
+      return true;
+    }
+    return false;
+  });
+}
+
+export async function getGoldenTideOverview(playerId?: string | null) {
+  await tickGoldenTideRounds().catch(() => {});
+  const now = new Date();
+  const sched = getGoldenTideScheduleInfo(now);
   const [config, state, biomes] = await Promise.all([
     loadGoldenTideConfig(),
     loadStateRaw(),
     db.select({ id: schema.biomes.id, name: schema.biomes.name, requiredLevel: schema.biomes.requiredLevel, orderIndex: schema.biomes.orderIndex })
       .from(schema.biomes),
   ]);
-  const pruned = pruneExpiredRounds(state, now);
-  if (pruned) {
-    await saveStateRaw(state).catch(() => {});
-  }
+  const poolTiers = getGoldenTidePoolTiers(config);
   const sortedBiomes = [...biomes].sort((a, b) => a.orderIndex - b.orderIndex);
   const rounds = Object.values(state.roundsByBiome).map((r) => {
+    const unlockedTier = resolveGoldenTidePoolTier(r.progressGold, config);
+    const effectiveTierLevel = r.status === 'active' ? (r.tierLevel ?? unlockedTier.level) : unlockedTier.level;
+    const effectiveTierName = r.status === 'active' ? (r.tierName ?? unlockedTier.name) : unlockedTier.name;
     const sortedContribs = Object.values(r.contributors).sort((a, b) => b.gold - a.gold || a.lastAt.localeCompare(b.lastAt));
+    const previewPayouts = computeGuaranteedContributorRewards(sortedContribs, effectiveTierLevel);
+    const previewByPlayer = new Map(previewPayouts.map((p) => [p.playerId, p.summary]));
+    const myIndex = playerId ? sortedContribs.findIndex((c) => c.playerId === playerId) : -1;
+    const myRank = myIndex >= 0 ? myIndex + 1 : 0;
     const myContrib = playerId ? r.contributors[playerId] : undefined;
+    const myGold = myContrib?.gold ?? 0;
+    const mySpotTier = resolveGoldenTideSpotTier(myRank, myGold);
+    const startedMs = r.startedAt ? Date.parse(r.startedAt) : null;
+    const myTopPrizeDelayMs = mySpotTier === 'prime' ? 0 : mySpotTier === 'secondary' ? 60_000 : mySpotTier === 'normal' ? 120_000 : null;
+    const myTopPrizeUnlockAt = startedMs !== null && myTopPrizeDelayMs !== null
+      ? new Date(startedMs + myTopPrizeDelayMs).toISOString()
+      : null;
     return {
       ...r,
+      maxTotalGold: GOLDEN_TIDE_MAX_TOTAL_GOLD,
+      tierLevel: effectiveTierLevel,
+      tierName: effectiveTierName,
+      isReadyForSchedule: r.status !== 'active' && r.progressGold >= r.targetGold,
       contributionLogs: Array.isArray(r.contributionLogs) ? r.contributionLogs : [],
       claims: Array.isArray(r.claims) ? r.claims : [],
       guaranteedPayouts: Array.isArray(r.guaranteedPayouts) ? r.guaranteedPayouts : [],
       remainingTotal: sumPool(r.remainingPool),
       initialTotal: sumPool(r.initialPool),
-      leaderboard: sortedContribs.slice(0, 50).map((c, idx) => ({
-        rank: idx + 1,
-        publicId: c.publicId,
-        nickname: c.nickname,
-        gold: c.gold,
-        isMe: playerId ? c.playerId === playerId : false,
-      })),
+      leaderboard: sortedContribs.slice(0, 50).map((c, idx) => {
+        const rank = idx + 1;
+        const spotTier = resolveGoldenTideSpotTier(rank, c.gold);
+        return {
+          rank,
+          publicId: c.publicId,
+          nickname: c.nickname,
+          gold: c.gold,
+          isMe: playerId ? c.playerId === playerId : false,
+          spotTier,
+          spotLabel: spotTierLabel(spotTier),
+          previewSummary: previewByPlayer.get(c.playerId) ?? '',
+        };
+      }),
       contributorCount: sortedContribs.length,
-      myContributionGold: myContrib?.gold ?? 0,
-      isEligible: Boolean(myContrib && myContrib.gold >= GOLDEN_TIDE_ELIGIBILITY_GOLD),
+      myRank,
+      myContributionGold: myGold,
+      mySpotTier,
+      mySpotLabel: spotTierLabel(mySpotTier),
+      myTopPrizeUnlockAt,
+      isEligible: mySpotTier !== 'none',
     };
   });
   return {
     config,
+    maxTotalGold: GOLDEN_TIDE_MAX_TOTAL_GOLD,
+    schedule: {
+      times: sched.scheduleTimes,
+      nextEruptAt: sched.nextEruptAt.toISOString(),
+      nextSlotLabel: sched.nextSlotLabel,
+      nextSlotKey: sched.nextSlotKey,
+    },
+    poolTiers,
+    personalTiers: GOLDEN_TIDE_PERSONAL_TIERS,
+    rankRewardsByTier: [1, 2, 3, 4, 5].map((lvl) => ({
+      tierLevel: lvl,
+      rank1: getRankTierReward(1, lvl),
+      rank23: getRankTierReward(2, lvl),
+      rank45: getRankTierReward(4, lvl),
+    })),
     activeTides: rounds.filter((r) => r.status === 'active'),
-    chargingRounds: rounds.filter((r) => r.status === 'charging').sort((a, b) => b.progressGold - a.progressGold),
+    overchargingRounds: [],
+    chargingRounds: rounds
+      .filter((r) => r.status === 'charging' || r.status === 'overcharging')
+      .sort((a, b) => b.progressGold - a.progressGold),
     history: state.history.slice(0, 20).map((h) => ({
       ...h,
       claims: Array.isArray(h.claims) ? h.claims : [],
@@ -476,6 +965,7 @@ export async function contributeGoldenTideGold(params: {
     const now = new Date();
     const state = await loadStateRaw(tx);
     pruneExpiredRounds(state, now);
+    await eruptScheduledRoundIfDueTx(tx, state, config, now);
 
     const activeRound = findActiveGoldenTideRound(state);
     if (activeRound) {
@@ -488,6 +978,17 @@ export async function contributeGoldenTideGold(params: {
     }
 
     let round = state.roundsByBiome[biomeId];
+    const currentProgress = round?.progressGold ?? 0;
+    const remainingCap = Math.max(0, GOLDEN_TIDE_MAX_TOTAL_GOLD - currentProgress);
+    if (remainingCap <= 0) {
+      throw new AppError('ROUND_CAP_REACHED', '本场已达 10 亿金币上限。');
+    }
+    if (amount > remainingCap) {
+      throw new AppError(
+        'EXCEEDS_ROUND_CAP',
+        `单场累计上限为 10 亿金币，当前最多还可投入 ${remainingCap.toLocaleString('zh-CN')} 金币。`,
+      );
+    }
 
     const [debited] = await tx.update(schema.players)
       .set({ gold: sql`${schema.players.gold} - ${amount}` })
@@ -502,8 +1003,12 @@ export async function contributeGoldenTideGold(params: {
         biomeName: biomeRow.name,
         status: 'charging',
         targetGold: config.targetGold,
+        maxTotalGold: GOLDEN_TIDE_MAX_TOTAL_GOLD,
         progressGold: 0,
+        tierLevel: 1,
+        tierName: '金潮初涌',
         createdAt: now.toISOString(),
+        overchargeEndsAt: null,
         startedAt: null,
         endsAt: null,
         initialPool: { ...config.pool },
@@ -538,56 +1043,22 @@ export async function contributeGoldenTideGold(params: {
     }
     round.progressGold += amount;
 
-    let erupted = false;
-    if (round.progressGold >= round.targetGold) {
-      erupted = true;
-      round.status = 'active';
-      round.startedAt = now.toISOString();
-      round.endsAt = new Date(now.getTime() + config.durationMinutes * 60_000).toISOString();
-      round.initialPool = { ...config.pool };
-      round.remainingPool = { ...config.pool };
+    const unlockedTier = resolveGoldenTidePoolTier(round.progressGold, config);
+    round.status = 'charging';
+    round.overchargeEndsAt = null;
+    round.targetGold = getGoldenTidePoolTiers(config)[0]!.minGold;
+    round.tierLevel = unlockedTier.level;
+    round.tierName = unlockedTier.name;
+    round.initialPool = { ...unlockedTier.pool };
+    round.remainingPool = { ...unlockedTier.pool };
 
-      // Immediately settle guaranteed contributor rewards
-      const payouts = computeGuaranteedContributorRewards(Object.values(round.contributors));
-      round.guaranteedPayouts = payouts.map((p) => ({
-        playerId: p.playerId,
-        publicId: p.publicId,
-        nickname: p.nickname,
-        rank: p.rank,
-        gold: p.gold,
-        summary: p.summary,
-      }));
-      for (const p of payouts) {
-        if (p.relics > 0 || p.fragments > 0) {
-          await tx.update(schema.players).set({
-            relics: sql`${schema.players.relics} + ${p.relics}`,
-            fragments: sql`${schema.players.fragments} + ${p.fragments}`,
-          }).where(eq(schema.players.id, p.playerId));
-        }
-        if (p.lighthouseFreeDraws > 0) {
-          await addPlayerLighthouseFreeDrawsTx(tx, p.playerId, p.lighthouseFreeDraws);
-        }
-        if (p.arcaneGuidance > 0) {
-          await addPlayerItemTx(tx, p.playerId, ARCANE_GUIDANCE_ITEM_ID, p.arcaneGuidance);
-        }
-        if (p.furnaceCarbon > 0) {
-          await addPlayerItemTx(tx, p.playerId, 'furnace_carbon', p.furnaceCarbon);
-        }
-        if (p.arcaneChest > 0) {
-          await tx.insert(schema.playerChests)
-            .values({ playerId: p.playerId, chestId: 'arcane_gear_chest', quantity: p.arcaneChest })
-            .onConflictDoUpdate({
-              target: [schema.playerChests.playerId, schema.playerChests.chestId],
-              set: { quantity: sql`${schema.playerChests.quantity} + ${p.arcaneChest}` },
-            });
-        }
-      }
-    }
+    const sched = getGoldenTideScheduleInfo(now);
 
     await saveStateRaw(state, tx);
     return {
       success: true,
-      erupted,
+      erupted: false,
+      nextSlotLabel: sched.nextSlotLabel,
       goldAfter: Number(debited.gold ?? 0),
       round,
     };
@@ -662,13 +1133,21 @@ export async function tryClaimGoldenTideForCastBatchTx(
     if (pruned) await saveStateRaw(state, tx);
     return [];
   }
+  const sortedContribs = Object.values(round.contributors).sort((a, b) => b.gold - a.gold || a.lastAt.localeCompare(b.lastAt));
+  const playerRank = sortedContribs.findIndex((c) => c.playerId === params.playerId) + 1;
+  const spotTier = resolveGoldenTideSpotTier(playerRank, contrib.gold);
+  const startedMs = round.startedAt ? Date.parse(round.startedAt) : now.getTime();
+  const elapsedMs = Math.max(0, now.getTime() - (Number.isFinite(startedMs) ? startedMs : now.getTime()));
+
   const biomeFish = await tx.select().from(schema.fish).where(eq(schema.fish.biomeId, params.biomeId));
   const arcaneFishList = biomeFish.filter((f: any) => f.rarity === 'arcane');
   const exoticFishList = biomeFish.filter((f: any) => f.rarity === 'exotic');
+  const mythicFishList = biomeFish.filter((f: any) => f.rarity === 'mythic');
 
   const claims: GoldenTideClaim[] = [];
   for (let h = 0; h < hits; h += 1) {
-    const slot = pickWeightedPoolSlot(round.remainingPool);
+    const allowedPool = filterPoolForSpotAtTime(round.remainingPool, spotTier, elapsedMs);
+    const slot = pickWeightedPoolSlot(allowedPool);
     if (!slot) break;
     round.remainingPool[slot] = Math.max(0, round.remainingPool[slot] - 1);
 
@@ -743,7 +1222,7 @@ export async function tryClaimGoldenTideForCastBatchTx(
           target: [schema.playerChests.playerId, schema.playerChests.chestId],
           set: { quantity: sql`${schema.playerChests.quantity} + 1` },
         });
-    } else {
+    } else if (slot === 'giftBox') {
       rewardLabel = '遗物碎片礼盒 ×1';
       await addPlayerItemTx(tx, params.playerId, 'relic_fragment_gift_box', 1);
       await tx.insert(schema.globalNotifications).values({
@@ -754,6 +1233,31 @@ export async function tryClaimGoldenTideForCastBatchTx(
         startsAt: now,
         endsAt: new Date(now.getTime() + 60_000),
       });
+    } else if (slot === 'mythicFish' && mythicFishList.length > 0) {
+      const f = mythicFishList[Math.floor(Math.random() * mythicFishList.length)]!;
+      fishId = f.id;
+      rewardLabel = `神话鱼·${f.name}`;
+      await tx.insert(schema.playerInventoryFish).values({
+        playerId: params.playerId, fishId: f.id, quantity: 1, totalCaught: 1, lastCaughtAt: now,
+      }).onConflictDoUpdate({
+        target: [schema.playerInventoryFish.playerId, schema.playerInventoryFish.fishId],
+        set: {
+          quantity: sql`${schema.playerInventoryFish.quantity} + 1`,
+          totalCaught: sql`${schema.playerInventoryFish.totalCaught} + 1`,
+          lastCaughtAt: now,
+        },
+      });
+      await tx.update(schema.players).set({
+        totalFishCaught: sql`${schema.players.totalFishCaught} + 1`,
+      }).where(eq(schema.players.id, params.playerId));
+    } else if (slot === 'furnaceCarbon') {
+      rewardLabel = '炉岩碳 ×5';
+      await addPlayerItemTx(tx, params.playerId, 'furnace_carbon', 5);
+    } else {
+      rewardLabel = '遗物补给 ×100';
+      await tx.update(schema.players).set({
+        relics: sql`${schema.players.relics} + 100`,
+      }).where(eq(schema.players.id, params.playerId));
     }
 
     const claim: GoldenTideClaim = {
