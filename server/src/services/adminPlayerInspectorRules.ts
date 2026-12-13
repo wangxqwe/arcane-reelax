@@ -10,6 +10,12 @@ export const statValuesInput = z.object({
   luck: z.number().int().min(0).max(1_000_000_000),
   endurance: z.number().int().min(0).max(1_000_000_000),
 }).strict();
+export const gearBaseStatsInput = z.object({
+  strength: z.number().int().min(-1_000_000_000).max(1_000_000_000),
+  intelligence: z.number().int().min(-1_000_000_000).max(1_000_000_000),
+  luck: z.number().int().min(-1_000_000_000).max(1_000_000_000),
+  endurance: z.number().int().min(-1_000_000_000).max(1_000_000_000),
+}).strict();
 const editMeta = {
   version: z.string().regex(/^[a-f0-9]{64}$/),
   reason: z.string().trim().min(1).max(120),
@@ -24,10 +30,11 @@ export const adminGearInput = z.object({
     name: z.string().trim().min(1).max(64).optional(),
     rarity: z.enum(ADMIN_GEAR_RARITIES).optional(),
     quality: z.number().int().min(0).max(100).optional(),
-    baseStats: statValuesInput.optional(),
+    baseStats: gearBaseStatsInput.optional(),
     upgradeLevel: z.number().int().min(0).max(10).optional(),
     limitBreakPercent: z.number().int().min(0).max(20).optional(),
     isLocked: z.boolean().optional(),
+    isFrozen: z.boolean().optional(),
     isEquipped: z.boolean().optional(),
     equippedSlot: z.enum(ADMIN_GEAR_SLOTS).nullable().optional(),
   }).strict().refine((value) => Object.keys(value).length > 0, '请至少修改一项装备字段。'),

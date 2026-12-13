@@ -254,16 +254,17 @@ function computeStats(
   };
   for (const stat of ['strength', 'luck'] as const) {
     const level = guildTotems.find((totem) => totem.type === stat)?.level ?? 0;
-    guildStats[stat] = Math.floor(preGuild[stat] * level / 100);
+    guildStats[stat] = Math.floor(Math.max(0, preGuild[stat]) * level / 100);
   }
 
   const artifactPercentage = { strength: 0, intelligence: 0, luck: 0, endurance: 0 };
   const total = { strength: 0, intelligence: 0, luck: 0, endurance: 0 };
   for (const stat of ['strength', 'intelligence', 'luck', 'endurance'] as const) {
     const raw = preGuild[stat] + guildStats[stat];
-    const artPctBonus = Math.round(raw * artifactPctRate[stat]);
-    const stonePctBonus = Math.round(raw * ((magicStoneBonuses.percentStats[stat] ?? 0) / 100));
-    const reincPctBonus = Math.round(raw * reincarnationPercent[stat]);
+    const positiveBase = Math.max(0, raw);
+    const artPctBonus = Math.round(positiveBase * artifactPctRate[stat]);
+    const stonePctBonus = Math.round(positiveBase * ((magicStoneBonuses.percentStats[stat] ?? 0) / 100));
+    const reincPctBonus = Math.round(positiveBase * reincarnationPercent[stat]);
     artifactPercentage[stat] = artPctBonus;
     gearStats[stat] += stonePctBonus;
     reincarnationStats[stat] += reincPctBonus;

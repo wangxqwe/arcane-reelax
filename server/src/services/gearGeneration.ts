@@ -134,7 +134,7 @@ export function gearUpgradeMultiplier(level: number): number {
 export function gearStatsAtLevel(baseStats: Record<string, number>, level: number, limitBreakPercent = 0): Record<string, number> {
   const multiplier = gearUpgradeMultiplier(level) * (1 + Math.max(0, Math.min(20, limitBreakPercent)) / 100);
   const stats: Record<string, number> = {};
-  for (const stat of GEAR_STATS) stats[stat] = Math.floor((Number(baseStats?.[stat]) || 0) * multiplier);
+  for (const stat of GEAR_STATS) stats[stat] = Math.trunc((Number(baseStats?.[stat]) || 0) * multiplier);
   return stats;
 }
 

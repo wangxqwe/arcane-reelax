@@ -62,6 +62,11 @@ import {
   getGoldenTideOverview,
   saveGoldenTideConfig,
 } from '../services/goldenTide.js';
+import {
+  GOLDEN_TIDE_SHOP_CONFIG_KEY,
+  loadGoldenTideShopConfig,
+  saveGoldenTideShopConfig,
+} from '../services/goldenTideShop.js';
 import { settleArcaneRound } from './competition.js';
 import {
   type AdminRole,
@@ -891,6 +896,22 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const res = await adminResetGoldenTideBiome(biomeId);
     await audit(session.username, 'golden_tide.biome.reset', 'biome', biomeId, res);
     return { success: true, ...res };
+  });
+
+  app.get('/api/admin/events/golden-tide/shop', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const config = await loadGoldenTideShopConfig();
+    return { config, serverTime: new Date().toISOString() };
+  });
+
+  app.put('/api/admin/events/golden-tide/shop', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const saved = await saveGoldenTideShopConfig(req.body ?? {});
+    await audit(session.username, 'golden_tide.shop.update', 'setting', GOLDEN_TIDE_SHOP_CONFIG_KEY, {
+      rankPoints: saved.rankPoints,
+      itemCount: saved.items.length,
+    });
+    return { success: true, config: saved };
   });
 
   // ============ red packet event (活动红包) ============
@@ -2014,10 +2035,23 @@ function chinaDate(d = new Date()): string {
 }
 
 async function computeFor(category: string): Promise<Array<{ playerId: string; rank: number; value: number; secondaryValue?: number }>> {
+  if (category === 'level') {
+    const reincRoundExpr = sql<number>`coalesce(${schema.playerReincarnations.round}, 0)`;
+    const rows = await db.select({
+      playerId: schema.players.id,
+      value: schema.players.level,
+      secondaryValue: schema.players.experience,
+    })
+      .from(schema.players)
+      .leftJoin(schema.playerReincarnations, eq(schema.playerReincarnations.playerId, schema.players.id))
+      .orderBy(desc(reincRoundExpr), desc(schema.players.level), desc(schema.players.experience))
+      .limit(500);
+    return rows.map((r, i) => ({ playerId: r.playerId, rank: i + 1, value: Number(r.value), secondaryValue: Number(r.secondaryValue ?? 0) }));
+  }
   const rows = await db.select({
     playerId: schema.players.id,
-    value: category === 'level' ? schema.players.level : category === 'gold' ? schema.players.gold : category === 'totalCasts' ? schema.players.totalCasts : schema.players.totalFishCaught,
-    secondaryValue: category === 'level' ? schema.players.experience : sql<number>`0`,
-  }).from(schema.players).orderBy(desc(category === 'level' ? schema.players.level : category === 'gold' ? schema.players.gold : category === 'totalCasts' ? schema.players.totalCasts : schema.players.totalFishCaught)).limit(500);
+    value: category === 'gold' ? schema.players.gold : category === 'totalCasts' ? schema.players.totalCasts : schema.players.totalFishCaught,
+    secondaryValue: sql<number>`0`,
+  }).from(schema.players).orderBy(desc(category === 'gold' ? schema.players.gold : category === 'totalCasts' ? schema.players.totalCasts : schema.players.totalFishCaught)).limit(500);
   return rows.map((r, i) => ({ playerId: r.playerId, rank: i + 1, value: Number(r.value), secondaryValue: Number(r.secondaryValue ?? 0) }));
 }

@@ -296,7 +296,7 @@ async function currentLotteryState(playerId: string) {
       .from(schema.playerInventoryFish)
       .innerJoin(schema.fish, eq(schema.fish.id, schema.playerInventoryFish.fishId))
       .where(and(eq(schema.playerInventoryFish.playerId, playerId), eq(schema.fish.rarity, 'exotic'), eq(schema.playerInventoryFish.isLocked, false))),
-    db.select().from(schema.playerBuffs).where(sql`${schema.playerBuffs.playerId} = ${playerId} AND ${schema.playerBuffs.endsAt} > now()`),
+    db.select().from(schema.playerBuffs).where(sql`${schema.playerBuffs.playerId} = ${playerId} AND ${schema.playerBuffs.source} = 'lighthouse' AND ${schema.playerBuffs.endsAt} > now()`),
     db.select().from(schema.chests),
     loadOwnedLighthouseTitleIds(playerId),
     loadLighthouseState(),
@@ -824,10 +824,9 @@ async function reincarnationState(playerId: string, conn: typeof db = db, hydrat
   };
   const session = hydrate ? await buildSession(current) : null;
   if (session) session.player.reincarnation = {
+    ...session.player.reincarnation,
     round,
     ranks: setting.ranks,
-    equipmentRanks: {},
-    equipmentPercentageBasisPoints: { strength: 0, intelligence: 0, luck: 0, endurance: 0 },
   } as any;
   return {
     round,

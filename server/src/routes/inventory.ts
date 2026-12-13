@@ -17,6 +17,7 @@ import {
 } from '../services/redPacket.js';
 import { isDismantlableGearRarity, dismantleGearReward } from '../services/gearDismantle.js';
 import { canRecycleGear, computeGearRecycleRefund, isRecyclableGearLevel } from '../services/gearRecycle.js';
+import { assertGearNotFrozen, loadFrozenGearIdSet } from '../services/frozenGear.js';
 import { eq, and, sql, desc, asc, inArray } from 'drizzle-orm';
 import { requireAuth } from '../services/auth.js';
 import { withPlayerLock } from '../services/playerLock.js';
@@ -29,6 +30,7 @@ import { gearSellValue, gearStatsAtLevel, gearUpgradeCost, gearStatBudget, quali
 import { reincarnationTalentEffects } from '../services/reincarnationTalents.js';
 import { reconcileTitanTiers, planTitanSale, isTitanRarity } from '../services/titanFish.js';
 import {
+  extractMagicStoneBonuses,
   MAGIC_STONE_ASCEND_MIN_LB,
   MAGIC_STONE_ASCEND_RULES,
   MAGIC_STONE_MAX_AFFIXES,
@@ -262,6 +264,10 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
       const publicGear = gearPublic(gear);
       for (const key of ['strength', 'intelligence', 'luck', 'endurance'] as const) totalStats[key] += publicGear.effectiveStats[key] ?? 0;
     }
+    const stoneBonuses = extractMagicStoneBonuses(equippedRows);
+    for (const key of ['strength', 'intelligence', 'luck', 'endurance'] as const) {
+      totalStats[key] += stoneBonuses.flatStats[key] ?? 0;
+    }
     return {
       gear: rows.map(gearPublic),
       nextCursor,
@@ -314,9 +320,14 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
     let total = 0;
     const soldGearIds: string[] = [];
     await withPlayerLock(player.id, async (tx: typeof db) => {
+      const frozenIds = await loadFrozenGearIdSet(tx);
       for (const id of uniqueIds) {
         const gear = (await tx.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, id), eq(schema.gearItems.ownerId, player.id))).for('update'))[0];
         if (!gear || gear.slot === 'magic_stone' || gear.isEquipped || gear.isLocked || gear.isMarketListed) continue;
+        if (frozenIds.has(gear.id)) {
+          if (uniqueIds.length === 1) throw new AppError('GEAR_FROZEN', '该装备属性已被后台固化，无法出售。', 400);
+          continue;
+        }
         const [removed] = await tx.delete(schema.gearItems).where(and(
           eq(schema.gearItems.id, gear.id), eq(schema.gearItems.ownerId, player.id),
           eq(schema.gearItems.isMarketListed, false), eq(schema.gearItems.isEquipped, false), eq(schema.gearItems.isLocked, false),
@@ -595,10 +606,13 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
     if (!entry) throw new AppError('LOADOUT_NOT_FOUND', '该配装尚未保存。');
     const ids = entry.gearIds ?? [];
     await withPlayerLock(player.id, async (tx: typeof db) => {
-      await tx.update(schema.gearItems).set({ isEquipped: false, equippedSlot: null, updatedAt: new Date() }).where(eq(schema.gearItems.ownerId, player.id));
+      await tx.update(schema.gearItems).set({ isEquipped: false, equippedSlot: null, updatedAt: new Date() }).where(and(
+        eq(schema.gearItems.ownerId, player.id),
+        sql`${schema.gearItems.slot} <> 'magic_stone'`,
+      ));
       for (const id of ids) {
         const item = (await tx.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, id), eq(schema.gearItems.ownerId, player.id))))[0];
-        if (!item || item.isMarketListed || item.isLocked) continue;
+        if (!item || item.slot === 'magic_stone' || item.isMarketListed || item.isLocked) continue;
         const targetSlot = entry.equippedSlots?.[id] ?? (item.slot === 'ring' ? 'ring_1' : item.slot);
         await tx.update(schema.gearItems).set({ isEquipped: true, equippedSlot: targetSlot, updatedAt: new Date() }).where(eq(schema.gearItems.id, id));
       }
@@ -612,6 +626,7 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
     const gearId = String((req.params as any).gearId);
     const gear = (await db.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, gearId), eq(schema.gearItems.ownerId, player.id))))[0];
     if (!gear) throw new AppError('GEAR_NOT_FOUND', '装备不存在。');
+    if (gear.slot === 'magic_stone') throw new AppError('MAGIC_STONE_BOUND', '魔法石永久绑定，不能卸下、出售、分解或转移。');
     await db.update(schema.gearItems).set({ isEquipped: false, equippedSlot: null, updatedAt: new Date() }).where(and(eq(schema.gearItems.id, gear.id), eq(schema.gearItems.ownerId, player.id)));
     return { gear: gearPublic({ ...gear, isEquipped: false, equippedSlot: null }), player: await fullPlayer(player.id), serverTime: new Date().toISOString() };
   });
@@ -636,6 +651,7 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
       if (!currentPlayer) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
     const gear = (await tx.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, gearId), eq(schema.gearItems.ownerId, player.id))).for('update'))[0];
     if (!gear) throw new AppError('GEAR_NOT_FOUND', '装备不存在。');
+    await assertGearNotFrozen(gear.id, tx);
     if (gear.isMarketListed) throw new AppError('GEAR_MARKET_LISTED', '上架中的装备无法重铸。');
     if (body.kind === 'slot' && (gear.slot === 'magic_stone' || rerollSlotCost(gear) === null)) throw new AppError('SLOT_REROLL_UNAVAILABLE', '该装备不支持重随部位。');
 
@@ -683,6 +699,7 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
       if (!currentPlayer) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
     const gear = (await tx.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, gearId), eq(schema.gearItems.ownerId, player.id))).for('update'))[0];
     if (!gear) throw new AppError('GEAR_NOT_FOUND', '装备不存在。');
+    await assertGearNotFrozen(gear.id, tx);
     if (gear.isMarketListed) throw new AppError('GEAR_MARKET_LISTED', '上架中的装备无法破限。');
     const canLimitBreak = ['exotic', 'arcane'].includes(gear.rarity) || (gear.slot === 'magic_stone' && gear.rarity === 'mythic');
     if (!canLimitBreak) throw new AppError('LIMIT_BREAK_UNAVAILABLE', '该稀有度尚不能破限。');
@@ -719,6 +736,7 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
       if (!currentPlayer) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
     const gear = (await tx.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, gearId), eq(schema.gearItems.ownerId, player.id))).for('update'))[0];
     if (!gear) throw new AppError('GEAR_NOT_FOUND', '装备不存在。');
+    await assertGearNotFrozen(gear.id, tx);
     if (gear.slot !== 'magic_stone') throw new AppError('MAGIC_STONE_CULTIVATION_UNAVAILABLE', '只有魔法石可以进行培养操作。');
     if (gear.isLocked) throw new AppError('GEAR_LOCKED', '该装备已锁定，请先解锁。');
     if (gear.isMarketListed) throw new AppError('GEAR_MARKET_LISTED', '上架中的装备无法培养。');
@@ -832,9 +850,14 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
     const dismantledGearIds: string[] = [];
     const crystalsGained = { legendary: 0, mythic: 0, exotic: 0 };
     await withPlayerLock(player.id, async (tx: typeof db) => {
+      const frozenIds = await loadFrozenGearIdSet(tx);
       for (const id of uniqueIds) {
         const gear = (await tx.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, id), eq(schema.gearItems.ownerId, player.id))).for('update'))[0];
         if (!gear || gear.slot === 'magic_stone' || gear.isEquipped || gear.isLocked || gear.isMarketListed) continue;
+        if (frozenIds.has(gear.id)) {
+          if (uniqueIds.length === 1) throw new AppError('GEAR_FROZEN', '该装备属性已被后台固化，无法分解。', 400);
+          continue;
+        }
         // 对齐官服：只有传说、神话或奇异装备可以分解，且仅产出对应结晶、不产出遗物
         if (!isDismantlableGearRarity(gear.rarity)) {
           throw new AppError('GEAR_DISMANTLE_RARITY_UNAVAILABLE', '只能分解传说、神话或奇异装备。');
@@ -897,6 +920,7 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
         if (!gear || !canRecycleGear(gear)) {
           throw new AppError('GEAR_RECYCLE_UNAVAILABLE', '仅可回收未穿戴、未锁定、未上架且已强化或破限的普通装备。');
         }
+        await assertGearNotFrozen(gear.id, tx);
         const [removed] = await tx.delete(schema.gearItems).where(and(
           eq(schema.gearItems.id, gear.id),
           eq(schema.gearItems.ownerId, player.id),
@@ -1129,6 +1153,7 @@ async function upgradeOwnedGear(playerId: string, gearId: string) {
   return withPlayerLock(playerId, async (tx: typeof db) => {
     const gear = (await tx.select().from(schema.gearItems).where(and(eq(schema.gearItems.id, gearId), eq(schema.gearItems.ownerId, playerId))).for('update'))[0];
     if (!gear) throw new AppError('GEAR_NOT_FOUND', '装备不存在。');
+    await assertGearNotFrozen(gear.id, tx);
     if (gear.isMarketListed) throw new AppError('GEAR_MARKET_LISTED', '上架中的装备无法强化。');
     if (gear.upgradeLevel >= 10) throw new AppError('GEAR_MAX_UPGRADE', '该装备已达到最高强化等级。');
     const cost = upgradeCost(gear);
@@ -1235,10 +1260,19 @@ async function purchaseChestAlias(player: any, chestId: string, req: any) {
   if (!option) throw new AppError('INVALID_CURRENCY', '该宝箱不支持此货币。');
   const cost = Number(option.unitPrice) * quantity;
   const today = chinaDate();
-  const pc = (await tx.select().from(schema.playerChests).where(and(eq(schema.playerChests.playerId, player.id), eq(schema.playerChests.chestId, chestId))))[0];
+  const dailyLimitKey = `chest-daily-purchases:${player.id}`;
+  const dailyLimitRow = (await tx.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, dailyLimitKey)))[0];
+  const dailyLimitVal = dailyLimitRow?.value as { date?: string; counts?: Record<string, Record<string, number>> } | undefined;
+  const isSameLimitDay = dailyLimitVal?.date === today;
+  const countsByChest: Record<string, Record<string, number>> = isSameLimitDay && dailyLimitVal?.counts && typeof dailyLimitVal.counts === 'object'
+    ? { ...dailyLimitVal.counts }
+    : {};
+  const chestCounts: Record<string, number> = countsByChest[chestId] && typeof countsByChest[chestId] === 'object'
+    ? { ...countsByChest[chestId] }
+    : {};
+  const usedForCurrency = Number(chestCounts[currency] ?? 0);
   if (option.dailyLimit) {
-    const todayCount = pc?.lastPurchaseDate === today ? pc.purchasedToday ?? 0 : 0;
-    if (todayCount + quantity > option.dailyLimit) throw new AppError('DAILY_LIMIT', '今日购买次数已达上限。');
+    if (usedForCurrency + quantity > option.dailyLimit) throw new AppError('DAILY_LIMIT', '今日该货币购买次数已达上限。');
   }
 
     const current = (await tx.select().from(schema.players).where(eq(schema.players.id, player.id)))[0];
@@ -1268,6 +1302,16 @@ async function purchaseChestAlias(player: any, chestId: string, req: any) {
           : schema.playerChests.purchasedToday,
       },
     });
+    if (option.dailyLimit) {
+      chestCounts[currency] = usedForCurrency + quantity;
+      countsByChest[chestId] = chestCounts;
+      await tx.insert(schema.globalSettings)
+        .values({ key: dailyLimitKey, value: { date: today, counts: countsByChest } })
+        .onConflictDoUpdate({
+          target: schema.globalSettings.key,
+          set: { value: { date: today, counts: countsByChest }, updatedAt: new Date() },
+        });
+    }
   });
 
   const chest = await chestById(player.id, chestId);
@@ -1416,17 +1460,22 @@ async function fishInventory(playerId: string) {
 }
 
 async function chestList(playerId: string) {
-  const [chestDefs, playerChests] = await Promise.all([
+  const [chestDefs, playerChests, dailyLimitRows] = await Promise.all([
     db.select().from(schema.chests).orderBy(schema.chests.orderIndex),
     db.select().from(schema.playerChests).where(eq(schema.playerChests.playerId, playerId)),
+    db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `chest-daily-purchases:${playerId}`)),
   ]);
   const ownedMap = new Map(playerChests.map((chest) => [chest.chestId, chest]));
   const today = chinaDate();
+  const dailyVal = dailyLimitRows[0]?.value as { date?: string; counts?: Record<string, Record<string, number>> } | undefined;
+  const todayCountsByChest = dailyVal?.date === today && dailyVal?.counts && typeof dailyVal.counts === 'object'
+    ? dailyVal.counts
+    : {};
   return {
     chests: chestDefs.map((def) => {
       const owned = ownedMap.get(def.id);
       const hasDailyLimit = def.paymentOptions?.some((option: any) => option.dailyLimit);
-      const purchasedToday = owned?.lastPurchaseDate === today ? owned.purchasedToday ?? 0 : 0;
+      const perCurrency = todayCountsByChest[def.id] ?? {};
       return {
         chestId: def.id,
         name: def.name,
@@ -1439,13 +1488,16 @@ async function chestList(playerId: string) {
               remainingOpens: Math.max(0, ARCANE_CHEST_HARD_PITY - (owned?.arcaneChestsSinceArcaneGear ?? 0)),
             }
           : null,
-        paymentOptions: def.paymentOptions.map((option: any) => ({
-          ...option,
-          purchasedToday: hasDailyLimit ? purchasedToday : 0,
-          remainingToday: option.dailyLimit === null || option.dailyLimit === undefined
-            ? null
-            : Math.max(0, option.dailyLimit - purchasedToday),
-        })),
+        paymentOptions: def.paymentOptions.map((option: any) => {
+          const usedForCurrency = option.dailyLimit ? Number(perCurrency[option.currency] ?? 0) : 0;
+          return {
+            ...option,
+            purchasedToday: usedForCurrency,
+            remainingToday: option.dailyLimit === null || option.dailyLimit === undefined
+              ? null
+              : Math.max(0, option.dailyLimit - usedForCurrency),
+          };
+        }),
         purchaseLimitResetAt: hasDailyLimit ? nextChinaMidnightIso() : null,
         rarityChances: def.rarityChances,
       };

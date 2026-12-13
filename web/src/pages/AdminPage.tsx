@@ -833,6 +833,9 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
   const [gtGuidance, setGtGuidance] = useState('1');
   const [gtChest, setGtChest] = useState('3');
   const [gtGiftBox, setGtGiftBox] = useState('5');
+  // 千金引潮积分与兑换商店
+  const [gtRankPts, setGtRankPts] = useState({ rank1: 100, rank2: 70, rank3: 50, rank4: 35, rank5: 25, top10: 15, participation: 10 });
+  const [gtShopItems, setGtShopItems] = useState<any[]>([]);
   const [weatherId, setWeatherId] = useState('arcane_surge');
   const [buffType, setBuffType] = useState('experience');
   const [buffPercent, setBuffPercent] = useState('30');
@@ -858,12 +861,13 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
   const [schedDays, setSchedDays] = useState<number[]>([]);
 
   const loadBuffs = async () => {
-    const [r, eb, si, gt, rp] = await Promise.all([
+    const [r, eb, si, gt, rp, gtShop] = await Promise.all([
       apiGet<any>('/api/admin/global-buffs').catch(() => null),
       apiGet<any>('/api/admin/event-buffs').catch(() => null),
       apiGet<any>('/api/admin/events/sacrifice/info').catch(() => null),
       apiGet<any>('/api/admin/events/golden-tide').catch(() => null),
       apiGet<any>('/api/admin/events/red-packet').catch(() => null),
+      apiGet<any>('/api/admin/events/golden-tide/shop').catch(() => null),
     ]);
     setActiveBuffs(r?.items ?? []);
     setActiveEventBuffs(eb?.active ?? []);
@@ -871,6 +875,10 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
     setSacrificeInfo(si);
     setGoldenTide(gt);
     setRedPacketStatus(rp);
+    if (gtShop?.config) {
+      if (gtShop.config.rankPoints) setGtRankPts({ ...gtShop.config.rankPoints });
+      if (Array.isArray(gtShop.config.items)) setGtShopItems(gtShop.config.items);
+    }
     if (rp?.config) {
       setRpEnabled(Boolean(rp.config.enabled));
       setRpRatePct(String(Math.round((Number(rp.config.dropRatePerCast ?? 0.01) * 100) * 1000) / 1000));
@@ -1163,6 +1171,110 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
             </table>
           </div>
         )}
+      </section>
+
+      <section className="admin-panel">
+        <h3>千金引潮 · 积分与兑换商店配置</h3>
+        <p className="admin-muted" style={{ marginBottom: 8 }}>
+          每场千金引潮开启时，按本场撒金排名（满 100 万入场）自动发放千金积分；下方可自定义排名积分与商店可兑换物品。
+        </p>
+        <div className="admin-toolbar" style={{ marginBottom: 10 }}>
+          <label>第1名<input type="number" min="0" style={{ width: 64 }} value={gtRankPts.rank1} onChange={(e) => setGtRankPts({ ...gtRankPts, rank1: Number(e.target.value) || 0 })} /></label>
+          <label>第2名<input type="number" min="0" style={{ width: 64 }} value={gtRankPts.rank2} onChange={(e) => setGtRankPts({ ...gtRankPts, rank2: Number(e.target.value) || 0 })} /></label>
+          <label>第3名<input type="number" min="0" style={{ width: 64 }} value={gtRankPts.rank3} onChange={(e) => setGtRankPts({ ...gtRankPts, rank3: Number(e.target.value) || 0 })} /></label>
+          <label>第4名<input type="number" min="0" style={{ width: 64 }} value={gtRankPts.rank4} onChange={(e) => setGtRankPts({ ...gtRankPts, rank4: Number(e.target.value) || 0 })} /></label>
+          <label>第5名<input type="number" min="0" style={{ width: 64 }} value={gtRankPts.rank5} onChange={(e) => setGtRankPts({ ...gtRankPts, rank5: Number(e.target.value) || 0 })} /></label>
+          <label>6–10名<input type="number" min="0" style={{ width: 64 }} value={gtRankPts.top10} onChange={(e) => setGtRankPts({ ...gtRankPts, top10: Number(e.target.value) || 0 })} /></label>
+          <label>入场参与<input type="number" min="0" style={{ width: 64 }} value={gtRankPts.participation} onChange={(e) => setGtRankPts({ ...gtRankPts, participation: Number(e.target.value) || 0 })} /></label>
+        </div>
+        <div className="admin-table-wrap" style={{ marginBottom: 10 }}>
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>说明</th>
+                <th>奖励类型</th>
+                <th>道具 / 宝箱</th>
+                <th>数量</th>
+                <th>积分价</th>
+                <th>日限购</th>
+                <th>总限购</th>
+                <th>上架</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {gtShopItems.map((it, idx) => (
+                <tr key={it.id || idx}>
+                  <td><input type="text" style={{ width: 120 }} value={it.name ?? ''} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, name: e.target.value }; setGtShopItems(next); }} /></td>
+                  <td><input type="text" style={{ width: 140 }} value={it.description ?? ''} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, description: e.target.value }; setGtShopItems(next); }} /></td>
+                  <td>
+                    <select value={it.rewardType ?? 'item'} onChange={(e) => {
+                      const rt = e.target.value;
+                      const next = [...gtShopItems];
+                      next[idx] = { ...it, rewardType: rt, rewardId: rt === 'item' ? 'furnace_carbon' : rt === 'chest' ? 'arcane_gear_chest' : null };
+                      setGtShopItems(next);
+                    }}>
+                      <option value="item">道具</option>
+                      <option value="chest">宝箱</option>
+                      <option value="gold">金币</option>
+                      <option value="relics">遗物</option>
+                      <option value="fragments">奥秘碎片</option>
+                      <option value="lighthouse_draws">灯塔抽奖</option>
+                    </select>
+                  </td>
+                  <td>
+                    {it.rewardType === 'item' ? (
+                      <select value={it.rewardId ?? 'furnace_carbon'} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, rewardId: e.target.value }; setGtShopItems(next); }}>
+                        {ITEM_OPTIONS.filter((o) => o.id).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                      </select>
+                    ) : it.rewardType === 'chest' ? (
+                      <select value={it.rewardId ?? 'arcane_gear_chest'} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, rewardId: e.target.value }; setGtShopItems(next); }}>
+                        {CHEST_OPTIONS.filter((o) => o.id).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                      </select>
+                    ) : <span className="muted">—</span>}
+                  </td>
+                  <td><input type="number" min="1" style={{ width: 72 }} value={it.quantity ?? 1} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, quantity: Number(e.target.value) || 1 }; setGtShopItems(next); }} /></td>
+                  <td><input type="number" min="1" style={{ width: 68 }} value={it.costPoints ?? 50} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, costPoints: Number(e.target.value) || 1 }; setGtShopItems(next); }} /></td>
+                  <td><input type="number" min="0" style={{ width: 60 }} placeholder="不限" value={it.dailyLimit ?? ''} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, dailyLimit: e.target.value === '' ? null : (Number(e.target.value) || null) }; setGtShopItems(next); }} /></td>
+                  <td><input type="number" min="0" style={{ width: 60 }} placeholder="不限" value={it.totalLimit ?? ''} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, totalLimit: e.target.value === '' ? null : (Number(e.target.value) || null) }; setGtShopItems(next); }} /></td>
+                  <td><input type="checkbox" checked={it.enabled !== false} onChange={(e) => { const next = [...gtShopItems]; next[idx] = { ...it, enabled: e.target.checked }; setGtShopItems(next); }} /></td>
+                  <td>
+                    <button className="danger-button" type="button" onClick={() => setGtShopItems(gtShopItems.filter((_, i) => i !== idx))}>删除</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="admin-toolbar">
+          <button className="secondary-button" type="button" onClick={() => {
+            setGtShopItems([
+              ...gtShopItems,
+              {
+                id: `gt-shop-${Date.now().toString(36)}`,
+                name: '新兑换物品',
+                description: '',
+                enabled: true,
+                costPoints: 50,
+                rewardType: 'item',
+                rewardId: 'furnace_carbon',
+                quantity: 10,
+                dailyLimit: null,
+                totalLimit: null,
+                sortOrder: (gtShopItems.length + 1) * 10,
+              },
+            ]);
+          }}>+ 新增兑换项</button>
+          <button className="primary-button" type="button" onClick={async () => {
+            await apiPut('/api/admin/events/golden-tide/shop', {
+              rankPoints: gtRankPts,
+              items: gtShopItems.map((it, idx) => ({ ...it, sortOrder: (idx + 1) * 10 })),
+            });
+            toast('千金引潮积分与商店配置已保存');
+            loadBuffs();
+          }}>保存积分与商店配置</button>
+        </div>
       </section>
 
       <section className="admin-panel">

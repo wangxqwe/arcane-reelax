@@ -90,17 +90,22 @@ export async function registerLeaderboardsRoutes(app: FastifyInstance) {
     const excludedIds = await loadLeaderboardExcluded();
     if (excludedIds.size > 0) entries = entries.filter((e) => !excludedIds.has(e.playerId));
 
-    const [players, avatars, titles, guildMembers, guilds] = await Promise.all([
+    const [players, avatars, titles, guildMembers, guilds, reincarnations] = await Promise.all([
       db.select().from(schema.players),
       db.select().from(schema.avatars),
       db.select().from(schema.titles),
       db.select().from(schema.guildMembers),
       db.select().from(schema.guilds),
+      db.select({
+        playerId: schema.playerReincarnations.playerId,
+        round: schema.playerReincarnations.round,
+      }).from(schema.playerReincarnations),
     ]);
     const pMap = new Map(players.map((p) => [p.id, p]));
     const avatarMap = new Map(avatars.map((a) => [a.id, a]));
     const titleMap = new Map(titles.map((t) => [t.id, t]));
     const guildMap = new Map(guilds.map((g) => [g.id, g]));
+    const reincMap = new Map(reincarnations.map((r) => [r.playerId, Math.max(0, Number(r.round ?? 0))]));
     const guildTagByPlayer = new Map<string, string | null>();
     for (const gm of guildMembers) {
       const g = guildMap.get(gm.guildId);
@@ -117,6 +122,7 @@ export async function registerLeaderboardsRoutes(app: FastifyInstance) {
         nickname: p.nickname,
         guildTag: guildTagByPlayer.get(pid) ?? null,
         level: p.level,
+        reincarnationRound: reincMap.get(pid) ?? 0,
         avatar: avatar ? { id: avatar.id, name: avatar.name, imagePath: avatar.imagePath, isActive: true } : { id: p.avatarId || 'moonfall-scout', name: p.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${p.avatarId || 'moonfall-scout'}/image`, isActive: true },
         equippedTitle: title ? {
           id: title.id,
@@ -241,11 +247,18 @@ export async function computeLeaderboard(category: string, limit: number): Promi
   await validateLeaderboardCategory(category);
 
   if (category === 'level') {
+    const reincRoundExpr = sql<number>`coalesce(${schema.playerReincarnations.round}, 0)`;
     const rows = await db.select({
       playerId: schema.players.id,
       value: schema.players.level,
       secondaryValue: schema.players.experience,
-    }).from(schema.players).where(nonSystemPlayerCond).orderBy(desc(schema.players.level), desc(schema.players.experience)).limit(limit);
+      reincarnationRound: reincRoundExpr,
+    })
+      .from(schema.players)
+      .leftJoin(schema.playerReincarnations, eq(schema.playerReincarnations.playerId, schema.players.id))
+      .where(nonSystemPlayerCond)
+      .orderBy(desc(reincRoundExpr), desc(schema.players.level), desc(schema.players.experience))
+      .limit(limit);
     return rows.map((r) => ({ playerId: r.playerId, value: Number(r.value), secondaryValue: Number(r.secondaryValue ?? 0) }));
   }
   if (category === 'gold_balance') {

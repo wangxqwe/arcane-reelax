@@ -30,6 +30,7 @@ export const ADMIN_VISIBLE_SETTING_KEYS = new Set<string>([
   'security.registration',
   'security.qqWhitelist',
   'security.sameIpTrade',
+  'game.levelProgression',
   'mail.smtp',
   'weeklyTournamentActive',
 ]);

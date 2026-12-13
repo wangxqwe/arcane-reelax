@@ -10,6 +10,7 @@ import {
   GOLDEN_TIDE_MAX_TOTAL_GOLD,
   normalizeGoldenTideConfig,
   pickWeightedPoolSlot,
+  resolveArcanePriorityWeightMultiplier,
   resolveGoldenTidePoolTier,
   resolveGoldenTideSpotTier,
   resolvePersonalTier,
@@ -44,6 +45,13 @@ describe('goldenTide', () => {
     expect(pickWeightedPoolSlot({ ...zero, arcaneFish: 2, giftBox: 2 }, () => 0.25)).toBe('arcaneFish');
     expect(pickWeightedPoolSlot({ ...zero, arcaneFish: 2, giftBox: 2 }, () => 0.75)).toBe('giftBox');
     expect(pickWeightedPoolSlot({ ...zero, mythicFish: 5 }, () => 0.5)).toBe('mythicFish');
+    // Priority weight boost during 0-5m (5x for prime) and 5-10m (2x for prime/secondary)
+    expect(resolveArcanePriorityWeightMultiplier('prime', 60_000)).toBe(5);
+    expect(resolveArcanePriorityWeightMultiplier('secondary', 60_000)).toBe(1);
+    expect(resolveArcanePriorityWeightMultiplier('secondary', 6 * 60_000)).toBe(2);
+    expect(resolveArcanePriorityWeightMultiplier('normal', 11 * 60_000)).toBe(1);
+    // With 5x multiplier, 1 arcaneFish (weight 5) vs 5 giftBox (weight 5) -> 0.49 picks arcaneFish
+    expect(pickWeightedPoolSlot({ ...zero, arcaneFish: 1, giftBox: 5 }, () => 0.49, 5)).toBe('arcaneFish');
   });
 
   it('computes tiered guaranteed contributor rewards for rank 1-5 and personal milestones (3M base preserved)', () => {
@@ -162,11 +170,20 @@ describe('goldenTide', () => {
     expect(d2).toEqual({ action: 'noop' });
 
     // At next slot 19:00:10+08:00 (11:00:10Z), >= 50M -> erupt!
+    // Also add a second eligible biome to verify multi-biome simultaneous eruption
+    state.roundsByBiome.b_015 = {
+      ...chargingRound,
+      id: 'r-sub-2',
+      biomeId: 'b_015',
+      biomeName: '星渊圣海',
+      progressGold: 80_000_000,
+    };
     const d3 = evaluateScheduledGoldenTideSlot(state, DEFAULT_GOLDEN_TIDE_CONFIG, new Date('2026-12-11T11:00:10Z'));
     expect(d3.action).toBe('erupt');
     if (d3.action === 'erupt') {
       expect(d3.slotKey).toBe('2026-12-11#19:00');
-      expect(d3.winner.id).toBe('r-sub');
+      expect(d3.winner.id).toBe('r-sub-2');
+      expect(d3.winners.map((w) => w.id)).toEqual(['r-sub-2', 'r-sub']);
     }
   });
 

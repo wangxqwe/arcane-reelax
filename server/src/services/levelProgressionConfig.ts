@@ -19,7 +19,7 @@ export function invalidateLevelProgressionConfigCache() {
 export function normalizeLevelProgressionConfig(raw: any): LevelProgressionConfig {
   const rawPts = raw && typeof raw === 'object' ? Number(raw.statPointsPerLevel) : Number(raw);
   const statPointsPerLevel = Number.isFinite(rawPts)
-    ? Math.max(1, Math.min(1000, Math.floor(rawPts)))
+    ? Math.max(0, Math.min(1000, Math.floor(rawPts)))
     : DEFAULT_STAT_POINTS_PER_LEVEL;
   return { statPointsPerLevel };
 }

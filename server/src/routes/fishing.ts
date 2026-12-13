@@ -317,6 +317,7 @@ function computeTalentAndArtifactBonuses(
   const gildedMinRank = Math.max(0, Number(talents.gilded_instinct_ii ?? 0));
 
   let artifactXpBp = 0;
+  let artifactCompBp = 0;
   let artifactGoldMin = 0;
   let artifactGoldMax = 0;
   for (const item of artifacts) {
@@ -324,6 +325,8 @@ function computeTalentAndArtifactBonuses(
     const statType = item.definition?.statType;
     if (statType === 'experience' || item.artifactId === 'experience_gift') {
       artifactXpBp += lv * 20;
+    } else if (statType === 'competition' || item.artifactId === 'competition_banner') {
+      artifactCompBp += lv * Number(item.definition?.baseBonus ?? 5);
     } else if (statType === 'direct_gold_min' || item.artifactId === 'fortune_gift') {
       artifactGoldMin += lv * Number(item.definition?.baseBonus ?? 3);
     } else if (statType === 'direct_gold_max' || item.artifactId === 'sea_king_gift') {
@@ -332,7 +335,9 @@ function computeTalentAndArtifactBonuses(
   }
 
   return {
-    globalXpBonusBasisPoints: seasonedRank * 500 + artifactXpBp,
+    globalXpBonusBasisPoints: seasonedRank * 500,
+    artifactExperienceBonusBasisPoints: artifactXpBp,
+    artifactCompetitionScoreBonusBasisPoints: artifactCompBp,
     directGoldMinBonus: steadyMinRank * 50 + artifactGoldMin,
     directGoldMaxBonus: steadyMaxRank * 100 + artifactGoldMax,
     gildedGoldMinBonus: gildedMinRank * 100,
@@ -373,6 +378,8 @@ function buildSnapshot(
       mapDirectGoldBonusBasisPoints: pb?.directGoldBonusBasisPoints ?? 0,
       talentRanks: ctx.talents,
       globalXpBonusBasisPoints: bonus.globalXpBonusBasisPoints,
+      artifactExperienceBonusBasisPoints: bonus.artifactExperienceBonusBasisPoints,
+      artifactCompetitionScoreBonusBasisPoints: bonus.artifactCompetitionScoreBonusBasisPoints,
       globalDirectGoldBonusBasisPoints: 0,
       directGoldMinBonus: bonus.directGoldMinBonus,
       directGoldMaxBonus: bonus.directGoldMaxBonus,
@@ -499,6 +506,24 @@ async function settleOnlineDueTx(
     luck: num(liveCtx.stats.total.luck),
     endurance: num(liveCtx.stats.total.endurance),
   };
+  const liveOfflinePb = liveCtx.playerBiomes.find((row) => row.biomeId === biomeId);
+  const liveOfflineBonus = computeTalentAndArtifactBonuses(liveCtx.talents, liveCtx.artifacts);
+  snapshot.effects = {
+    ...(snapshot.effects ?? {}),
+    ...(liveOfflinePb ? {
+      mapMasteryLevel: Number(liveOfflinePb.masteryLevel ?? 0),
+      mapXpBonusBasisPoints: Number(liveOfflinePb.xpBonusBasisPoints ?? 0),
+      mapDirectGoldBonusBasisPoints: Number(liveOfflinePb.directGoldBonusBasisPoints ?? 0),
+    } : {}),
+    talentRanks: liveCtx.talents,
+    globalXpBonusBasisPoints: liveOfflineBonus.globalXpBonusBasisPoints,
+    artifactExperienceBonusBasisPoints: liveOfflineBonus.artifactExperienceBonusBasisPoints,
+    artifactCompetitionScoreBonusBasisPoints: liveOfflineBonus.artifactCompetitionScoreBonusBasisPoints,
+    directGoldMinBonus: liveOfflineBonus.directGoldMinBonus,
+    directGoldMaxBonus: liveOfflineBonus.directGoldMaxBonus,
+    gildedGoldMinBonus: liveOfflineBonus.gildedGoldMinBonus,
+    gildedGoldMaxBonus: liveOfflineBonus.gildedGoldMaxBonus,
+  };
   const liveTalentMap: Record<string, number> = {};
   for (const row of liveTalentRows) liveTalentMap[row.talentId] = Number(row.rank ?? 0);
   const liveBonus = computeTalentAndArtifactBonuses(liveTalentMap, liveArtifactRows);
@@ -511,6 +536,8 @@ async function settleOnlineDueTx(
     } : {}),
     talentRanks: liveTalentMap,
     globalXpBonusBasisPoints: liveBonus.globalXpBonusBasisPoints,
+    artifactExperienceBonusBasisPoints: liveBonus.artifactExperienceBonusBasisPoints,
+    artifactCompetitionScoreBonusBasisPoints: liveBonus.artifactCompetitionScoreBonusBasisPoints,
     directGoldMinBonus: liveBonus.directGoldMinBonus,
     directGoldMaxBonus: liveBonus.directGoldMaxBonus,
     gildedGoldMinBonus: liveBonus.gildedGoldMinBonus,
@@ -621,6 +648,24 @@ async function settleDueCastsTx(
     intelligence: num(liveCtx.stats.total.intelligence),
     luck: num(liveCtx.stats.total.luck),
     endurance: num(liveCtx.stats.total.endurance),
+  };
+  const liveOfflinePb = liveCtx.playerBiomes.find((row) => row.biomeId === biomeId);
+  const liveOfflineBonus = computeTalentAndArtifactBonuses(liveCtx.talents, liveCtx.artifacts);
+  snapshot.effects = {
+    ...(snapshot.effects ?? {}),
+    ...(liveOfflinePb ? {
+      mapMasteryLevel: Number(liveOfflinePb.masteryLevel ?? 0),
+      mapXpBonusBasisPoints: Number(liveOfflinePb.xpBonusBasisPoints ?? 0),
+      mapDirectGoldBonusBasisPoints: Number(liveOfflinePb.directGoldBonusBasisPoints ?? 0),
+    } : {}),
+    talentRanks: liveCtx.talents,
+    globalXpBonusBasisPoints: liveOfflineBonus.globalXpBonusBasisPoints,
+    artifactExperienceBonusBasisPoints: liveOfflineBonus.artifactExperienceBonusBasisPoints,
+    artifactCompetitionScoreBonusBasisPoints: liveOfflineBonus.artifactCompetitionScoreBonusBasisPoints,
+    directGoldMinBonus: liveOfflineBonus.directGoldMinBonus,
+    directGoldMaxBonus: liveOfflineBonus.directGoldMaxBonus,
+    gildedGoldMinBonus: liveOfflineBonus.gildedGoldMinBonus,
+    gildedGoldMaxBonus: liveOfflineBonus.gildedGoldMaxBonus,
   };
 
   const rollCtx = await loadBatchRollContextTx(tx, playerId, run, snapshot, cache);
@@ -1341,7 +1386,7 @@ function rollCastInMemory(
   }
 
   const intelXpEffectBonus = 1 + Math.max(0, Number(reincEffects.intelligence_xp_effect ?? 0)) / 100;
-  const intelMult = 1 + Math.min(10, Number(stats.intelligence ?? 0) / 100) * intelXpEffectBonus;
+  const intelMult = 1 + Math.min(10, effectiveIntelligence / 100) * intelXpEffectBonus;
   let effectiveWeatherXpMult = Number(w?.xpMultiplier ?? 1);
   if (effectiveWeatherXpMult < 1) {
     const penalty = 1 - effectiveWeatherXpMult;
@@ -1364,6 +1409,7 @@ function rollCastInMemory(
     Number(effects.mapXpBonusBasisPoints ?? 0) +
     Number(effects.globalXpBonusBasisPoints ?? 0)
   ) / 10_000;
+  const artifactXpMult = 1 + Number(effects.artifactExperienceBonusBasisPoints ?? 0) / 10_000;
   const guildXpMult = 1 + (guildTotemXpBp + guildBiomeXpBp) / 10_000;
   const shopXpMult = 1 + personalExpBuffBp / 10_000;
   const eventXpMult = 1 + eventExpBuffBp / 10_000;
@@ -1378,6 +1424,7 @@ function rollCastInMemory(
     levelMultiplier(playerLevel) *
     rarityMult(xpRarity) *
     masteryXpMult *
+    artifactXpMult *
     guildXpMult *
     shopXpMult *
     eventXpMult *
@@ -2384,19 +2431,29 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
   const out: any[] = [];
   for (const b of collapsePlayerBuffs(playerBuffs)) {
     const isPersonalShop = b.source === 'personal_shop' || b.source === 'player_shop';
+    const isLighthouse = b.source === 'lighthouse';
     const matched = isPersonalShop
       ? shopCatalog.find((item) => !item.isGlobal && item.buffCategory === b.buffType && item.bonusBasisPoints === b.bonusBasisPoints)
       : null;
     const shop = isPersonalShop ? (matched?.shop ?? 'relic') : undefined;
+    const lighthouseName = b.buffType === 'experience'
+      ? '经验祝福'
+      : b.buffType === 'gold'
+        ? '金币祝福'
+        : b.buffType === 'competition'
+          ? '竞潮祝福'
+          : displayTag(b.buffType, b.bonusBasisPoints);
     out.push({
       id: b.id,
       source: isPersonalShop ? 'personal_shop' : b.source,
       ...(shop ? { shop } : {}),
       buffType: b.buffType,
-      displayTag: matched?.name ?? displayTag(b.buffType, b.bonusBasisPoints),
-      displayDescription: isPersonalShop
-        ? (shop === 'relic' ? '遗物商店个人增益' : '奥秘碎片商店个人增益')
-        : `个人${displayTag(b.buffType, b.bonusBasisPoints)}`,
+      displayTag: isLighthouse ? lighthouseName : (matched?.name ?? displayTag(b.buffType, b.bonusBasisPoints)),
+      displayDescription: isLighthouse
+        ? '灯塔祈愿个人增益'
+        : isPersonalShop
+          ? (shop === 'relic' ? '遗物商店个人增益' : '奥秘碎片商店个人增益')
+          : `个人${displayTag(b.buffType, b.bonusBasisPoints)}`,
       bonusBasisPoints: b.bonusBasisPoints,
       startsAt: b.startsAt.toISOString(),
       endsAt: b.endsAt.toISOString(),
@@ -2719,6 +2776,8 @@ export async function buildFishingState(playerId: string, run: any, settlementOv
       } : {}),
       talentRanks: talentMap,
       globalXpBonusBasisPoints: liveBonus.globalXpBonusBasisPoints,
+      artifactExperienceBonusBasisPoints: liveBonus.artifactExperienceBonusBasisPoints,
+      artifactCompetitionScoreBonusBasisPoints: liveBonus.artifactCompetitionScoreBonusBasisPoints,
       directGoldMinBonus: liveBonus.directGoldMinBonus,
       directGoldMaxBonus: liveBonus.directGoldMaxBonus,
       gildedGoldMinBonus: liveBonus.gildedGoldMinBonus,
@@ -2898,6 +2957,8 @@ function normalizeRunEffects(e: any) {
     mapXpBonusBasisPoints: num(src.mapXpBonusBasisPoints),
     mapDirectGoldBonusBasisPoints: num(src.mapDirectGoldBonusBasisPoints),
     globalXpBonusBasisPoints: num(src.globalXpBonusBasisPoints),
+    artifactExperienceBonusBasisPoints: num(src.artifactExperienceBonusBasisPoints),
+    artifactCompetitionScoreBonusBasisPoints: num(src.artifactCompetitionScoreBonusBasisPoints),
     globalDirectGoldBonusBasisPoints: num(src.globalDirectGoldBonusBasisPoints),
     directGoldMinBonus: num(src.directGoldMinBonus),
     directGoldMaxBonus: num(src.directGoldMaxBonus),

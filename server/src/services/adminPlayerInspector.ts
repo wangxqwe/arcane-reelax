@@ -5,6 +5,7 @@ import { AppError } from '../util/errors.js';
 import { gearStatsAtLevel, qualityStarsFor } from './gearGeneration.js';
 import { loadPlayerContext } from './playerState.js';
 import { lockPlayerTx } from './playerLock.js';
+import { loadFrozenGearIdSet, setGearFrozenTx } from './frozenGear.js';
 import {
   ADMIN_GEAR_RARITIES, ADMIN_GEAR_SLOTS, adminAttributesInput, adminGearInput,
   assertInspectorVersion, attributeValues, equippedSlots, inspectorVersion, normalizeGearChanges,
@@ -21,6 +22,7 @@ export async function getAdminPlayerInspector(playerId: string) {
     const listed = items.length ? await tx.select({ gearId: schema.marketOrders.gearId }).from(schema.marketOrders)
       .where(and(inArray(schema.marketOrders.gearId, items.map((item) => item.id)), eq(schema.marketOrders.status, 'active'))) : [];
     const listedIds = new Set(listed.map((order) => order.gearId));
+    const frozenIds = await loadFrozenGearIdSet(tx);
     const slots = equippedSlots(items);
     const context = await loadPlayerContext(playerId, tx);
     const values = attributeValues(player);
@@ -33,6 +35,7 @@ export async function getAdminPlayerInspector(playerId: string) {
           const { rowVersion: _rowVersion, ...publicItem } = item;
           return {
             ...publicItem, equippedSlot: slots.get(item.id) ?? null,
+            isFrozen: frozenIds.has(item.id),
             version: inspectorVersion(item), effectiveStats: gearStatsAtLevel(item.baseStats, item.upgradeLevel, item.limitBreakPercent),
             blockedReason: item.isMarketListed || listedIds.has(item.id) ? '装备已上架交易，请先下架后修改。' : null,
           };
@@ -85,23 +88,32 @@ export async function updateAdminPlayerGear(playerId: string, gearId: string, in
       .where(and(eq(schema.marketOrders.gearId, gearId), eq(schema.marketOrders.status, 'active'))).limit(1))[0];
     if (gear.isMarketListed || listed) throw new AppError('GEAR_UNAVAILABLE', '装备已上架交易，请先下架后修改。', 409);
     const slotMap = equippedSlots(items);
-    const changes = normalizeGearChanges({ ...gear, equippedSlot: slotMap.get(gearId) ?? gear.equippedSlot }, body.changes);
-    const isEquipped = changes.isEquipped ?? gear.isEquipped;
-    const targetSlot = changes.equippedSlot ?? equippedSlots(items).get(gearId) ?? null;
-    if ((body.changes.isEquipped === true || body.changes.equippedSlot != null) && isEquipped && targetSlot
-      && items.some((item) => item.id !== gearId && slotMap.get(item.id) === targetSlot)) {
-      throw new AppError('GEAR_SLOT_OCCUPIED', '该槽位已有装备，请先卸下原装备。', 409);
+    const { isFrozen: nextFrozen, ...columnInput } = body.changes;
+    const prevFrozen = (await loadFrozenGearIdSet(tx)).has(gearId);
+    let after: any = gear;
+    if (Object.keys(columnInput).length > 0) {
+      const changes = normalizeGearChanges({ ...gear, equippedSlot: slotMap.get(gearId) ?? gear.equippedSlot }, columnInput);
+      const isEquipped = changes.isEquipped ?? gear.isEquipped;
+      const targetSlot = changes.equippedSlot ?? equippedSlots(items).get(gearId) ?? null;
+      if ((columnInput.isEquipped === true || columnInput.equippedSlot != null) && isEquipped && targetSlot
+        && items.some((item) => item.id !== gearId && slotMap.get(item.id) === targetSlot)) {
+        throw new AppError('GEAR_SLOT_OCCUPIED', '该槽位已有装备，请先卸下原装备。', 409);
+      }
+      const update = { ...changes, ...(changes.quality !== undefined ? { qualityStars: qualityStarsFor(changes.quality) } : {}), updatedAt: new Date() };
+      const [updatedRow] = await tx.update(schema.gearItems).set(update).where(and(
+        eq(schema.gearItems.id, gearId), eq(schema.gearItems.ownerId, playerId), eq(schema.gearItems.isMarketListed, false),
+        sql`${schema.gearItems}.xmin::text = ${gear.rowVersion}`,
+      )).returning();
+      if (!updatedRow) throw new AppError('ADMIN_EDIT_CONFLICT', '装备已变化，请刷新后重试。', 409);
+      after = updatedRow;
     }
-    const update = { ...changes, ...(changes.quality !== undefined ? { qualityStars: qualityStarsFor(changes.quality) } : {}), updatedAt: new Date() };
-    const [after] = await tx.update(schema.gearItems).set(update).where(and(
-      eq(schema.gearItems.id, gearId), eq(schema.gearItems.ownerId, playerId), eq(schema.gearItems.isMarketListed, false),
-      sql`${schema.gearItems}.xmin::text = ${gear.rowVersion}`,
-    )).returning();
-    if (!after) throw new AppError('ADMIN_EDIT_CONFLICT', '装备已变化，请刷新后重试。', 409);
+    if (nextFrozen !== undefined) {
+      await setGearFrozenTx(tx, gearId, nextFrozen);
+    }
     const { rowVersion: _rowVersion, ...before } = gear;
     await tx.insert(schema.adminAuditLogs).values({
       actor, action: 'player.update_gear', targetType: 'gear', targetId: gearId,
-      details: { playerId, reason: body.reason, before, after },
+      details: { playerId, reason: body.reason, before: { ...before, isFrozen: prevFrozen }, after: { ...after, isFrozen: nextFrozen ?? prevFrozen } },
     });
     return { success: true };
   });

@@ -400,7 +400,8 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   const [registration, setRegistration] = useState<any>(SETTINGS_DEFAULTS['security.registration']);
   const [sameIpTrade, setSameIpTrade] = useState<any>(SETTINGS_DEFAULTS['security.sameIpTrade']);
   const [sameIpWhitelistText, setSameIpWhitelistText] = useState('');
-  const [levelProgression, setLevelProgression] = useState<any>(SETTINGS_DEFAULTS['game.levelProgression']);
+  const [levelStatPtsInput, setLevelStatPtsInput] = useState<string>('3');
+  const [appVersionInput, setAppVersionInput] = useState<string>('0.26.1');
   const [qqEnabled, setQqEnabled] = useState(true);
   const [qqText, setQqText] = useState('');
   const [qqCount, setQqCount] = useState(0);
@@ -415,7 +416,12 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
       setQqUpdatedAt(r.updatedAt ?? null);
     } catch { /* ignore */ }
   };
-  useEffect(() => { loadQq(); }, []);
+  useEffect(() => {
+    loadQq();
+    apiGet<any>('/api/admin/release-notice')
+      .then((rn) => { if (rn?.config?.version) setAppVersionInput(String(rn.config.version)); })
+      .catch(() => {});
+  }, []);
   const saveQq = async (mode: 'replace' | 'append' | 'remove', overrideText?: string, overrideEnabled?: boolean) => {
     setQqSaving(true);
     try {
@@ -451,7 +457,8 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
     const mergedSameIp = { ...SETTINGS_DEFAULTS['security.sameIpTrade'], ...(map.get('security.sameIpTrade') as object || {}) };
     setSameIpTrade(mergedSameIp);
     setSameIpWhitelistText(Array.isArray(mergedSameIp.whitelistIps) ? mergedSameIp.whitelistIps.join('\n') : '');
-    setLevelProgression({ ...SETTINGS_DEFAULTS['game.levelProgression'], ...(map.get('game.levelProgression') as object || {}) });
+    const mergedLp = { ...SETTINGS_DEFAULTS['game.levelProgression'], ...(map.get('game.levelProgression') as object || {}) };
+    setLevelStatPtsInput(String(mergedLp.statPointsPerLevel ?? 3));
   }, [data]);
   const save = async (key: string, value?: unknown) => {
     try {
@@ -474,38 +481,53 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
       <section className="admin-panel">
         <h3>升级属性点配置</h3>
         <p className="admin-muted" style={{ marginBottom: 8 }}>
-          控制玩家每次升级（及后台调整等级）时每级获得的自由属性点（默认 3 点，范围 1–1000）。修改后对后续升级立即生效，不影响已升级玩家的历史点数。
+          控制玩家每次升级（及后台调整等级）时每级获得的自由属性点（默认 3 点，范围 0–1000）。修改后对后续升级立即生效，不影响已升级玩家的历史点数。
         </p>
         <div className="admin-toolbar">
           <label>每级获得属性点
             <input
               type="number"
-              min={1}
+              min={0}
               max={1000}
+              step={1}
               style={{ width: 96 }}
-              value={levelProgression.statPointsPerLevel ?? 3}
-              onChange={(e) => setLevelProgression({
-                ...levelProgression,
-                statPointsPerLevel: Math.max(1, Math.min(1000, Math.floor(Number(e.target.value) || 1))),
-              })}
+              value={levelStatPtsInput}
+              onChange={(e) => setLevelStatPtsInput(e.target.value)}
             />
           </label>
           <button
             className="primary-button"
             type="button"
-            onClick={() => saveStructured('game.levelProgression', {
-              statPointsPerLevel: Math.max(1, Math.min(1000, Math.floor(Number(levelProgression.statPointsPerLevel) || 3))),
-            })}
+            onClick={() => {
+              const parsed = Number(levelStatPtsInput.trim());
+              if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1000) {
+                toast('请输入 0–1000 之间的整数');
+                return;
+              }
+              const val = Math.floor(parsed);
+              setLevelStatPtsInput(String(val));
+              saveStructured('game.levelProgression', { statPointsPerLevel: val });
+            }}
           >保存属性点配置</button>
         </div>
       </section>
       <section className="admin-panel">
         <h3>站点配置</h3>
-        <p className="muted">设置站点基础名称。</p>
+        <p className="muted">设置站点基础名称与当前展示版本号（版本号与「公告 → 版本更新弹窗」同步，保存后侧边栏版本号将自动更新）。</p>
         <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(240px, 1fr))', gap: 12 }}>
           <label>游戏名称<input value={branding.appName ?? ''} onChange={(e) => setBranding({ ...branding, appName: e.target.value })} /></label>
+          <label>当前版本号<input value={appVersionInput} maxLength={32} placeholder="如 0.26.2" onChange={(e) => setAppVersionInput(e.target.value)} /></label>
         </div>
-        <div className="admin-toolbar"><button className="primary-button" type="button" onClick={() => saveStructured('site.branding', { appName: branding.appName ?? '' })}>保存站点配置</button></div>
+        <div className="admin-toolbar">
+          <button className="primary-button" type="button" onClick={async () => {
+            await saveStructured('site.branding', { appName: branding.appName ?? '' });
+            const ver = appVersionInput.trim();
+            if (ver) {
+              await apiPut('/api/admin/release-notice', { version: ver });
+              toast(`站点配置与版本号（${ver}）已保存`);
+            }
+          }}>保存站点配置</button>
+        </div>
       </section>
 
       <section className="admin-panel">

@@ -4,6 +4,10 @@
   const PILL_ID = 'golden-tide-floating-pill';
 
   let stateData = null;
+  let shopData = null;
+  let shopMsg = null;
+  let shopBusyId = null;
+  let showPointsLogs = false;
   let selectedBiomeId = '';
   let inputAmount = '500000';
   let statusMsg = null; // { ok: boolean, text: string }
@@ -226,6 +230,109 @@
     `;
   }
 
+  async function fetchShop() {
+    try {
+      const res = await fetch('/api/events/golden-tide/shop', { credentials: 'include' });
+      if (!res.ok) return;
+      shopData = await res.json();
+      if (isActiveView) renderPanel();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function redeemShopItem(itemId) {
+    if (shopBusyId) return;
+    shopBusyId = itemId;
+    shopMsg = null;
+    renderPanel();
+    try {
+      const res = await fetch(`/api/events/golden-tide/shop/${encodeURIComponent(itemId)}/redeem`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quantity: 1 }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        shopMsg = { ok: false, text: json?.error?.message || json?.message || '兑换失败' };
+      } else {
+        shopMsg = { ok: true, text: `兑换成功：获得 ${json.redeemedName}（消耗 ${json.costPoints} 积分，剩余 ${json.points?.balance ?? 0} 积分）` };
+        await fetchShop();
+      }
+    } catch {
+      shopMsg = { ok: false, text: '网络异常，请稍后重试' };
+    } finally {
+      shopBusyId = null;
+      renderPanel();
+    }
+  }
+
+  function renderShopSectionHtml() {
+    const pts = shopData?.points ?? { balance: 0, totalEarned: 0, totalSpent: 0, logs: [] };
+    const rp = shopData?.rankPoints ?? { rank1: 100, rank2: 70, rank3: 50, rank4: 35, rank5: 25, top10: 15, participation: 10 };
+    const items = Array.isArray(shopData?.items) ? shopData.items : [];
+    const cardsHtml = items.length
+      ? items.map((it) => {
+          const soldOutDaily = it.remainingToday !== null && it.remainingToday <= 0;
+          const soldOutTotal = it.remainingTotal !== null && it.remainingTotal <= 0;
+          const cantAfford = pts.balance < it.costPoints;
+          const disabled = Boolean(shopBusyId) || soldOutDaily || soldOutTotal || cantAfford;
+          const limitParts = [];
+          if (it.dailyLimit !== null) limitParts.push(`今日剩余 ${it.remainingToday}/${it.dailyLimit}`);
+          if (it.totalLimit !== null) limitParts.push(`总剩余 ${it.remainingTotal}/${it.totalLimit}`);
+          const limitText = limitParts.length ? limitParts.join(' · ') : '不限次数';
+          const btnText = shopBusyId === it.id ? '兑换中…' : soldOutDaily ? '今日已兑完' : soldOutTotal ? '已达上限' : cantAfford ? '积分不足' : '兑换';
+          return `
+            <article class="gt-shop-card">
+              <div>
+                <div class="gt-shop-card-head">
+                  <span class="gt-shop-card-title">${escapeHtml(it.name)}</span>
+                  <span class="gt-shop-card-price">${Number(it.costPoints).toLocaleString('zh-CN')} 积分</span>
+                </div>
+                ${it.description ? `<p class="gt-shop-card-desc" style="margin-top:6px">${escapeHtml(it.description)}</p>` : ''}
+              </div>
+              <div class="gt-shop-card-foot">
+                <span class="gt-shop-card-limit">${escapeHtml(limitText)}</span>
+                <button type="button" class="primary-button gt-btn-xs" data-gt-redeem="${escapeHtml(it.id)}" ${disabled ? 'disabled' : ''}>${btnText}</button>
+              </div>
+            </article>
+          `;
+        }).join('')
+      : '<p class="gt-muted">暂未上架积分兑换物品。</p>';
+
+    const logsHtml = (pts.logs || []).length
+      ? (pts.logs || []).slice(0, 15).map((l) => `
+          <div class="gt-claim-row">
+            <span>${escapeHtml(l.note)}</span>
+            <span><b style="color:${l.delta >= 0 ? 'var(--reed)' : 'var(--brass)'}">${l.delta >= 0 ? '+' : ''}${l.delta}</b> · 余额 ${l.balanceAfter} · ${fmtDateTime(l.at)}</span>
+          </div>
+        `).join('')
+      : '<div class="gt-claim-row"><span class="gt-muted">暂无积分流水记录</span></div>';
+
+    return `
+      <section class="gt-panel">
+        <div class="gt-panel-head">
+          <h3>千金积分兑换商店</h3>
+          <button type="button" class="secondary-button gt-btn-xs" id="gt-toggle-pts-logs">${showPointsLogs ? '收起流水' : `积分流水（${(pts.logs || []).length}）`}</button>
+        </div>
+        <div class="gt-shop-summary">
+          <div class="gt-shop-balance">
+            <span class="gt-muted">当前可用积分</span>
+            <strong>${Number(pts.balance).toLocaleString('zh-CN')}</strong>
+            <span class="gt-muted">（累计获得 ${Number(pts.totalEarned).toLocaleString('zh-CN')} · 已兑换 ${Number(pts.totalSpent).toLocaleString('zh-CN')}）</span>
+          </div>
+          <div class="gt-shop-rules">
+            每场排名积分：第1名 ${rp.rank1} · 第2名 ${rp.rank2} · 第3名 ${rp.rank3} · 第4名 ${rp.rank4} · 第5名 ${rp.rank5} · 6–10名 ${rp.top10} · 满100万入场 ${rp.participation}
+          </div>
+        </div>
+        ${shopMsg ? `<div class="gt-msg ${shopMsg.ok ? 'gt-msg-ok' : 'gt-msg-err'}" style="margin-bottom:10px">${escapeHtml(shopMsg.text)}</div>` : ''}
+        <div class="gt-shop-grid">${cardsHtml}</div>
+        ${showPointsLogs ? `<div class="gt-claims-list" style="margin-top:10px">${logsHtml}</div>` : ''}
+      </section>
+    `;
+  }
+
   function renderPanel() {
     const root = document.getElementById(ROOT_ID);
     if (!root) return;
@@ -263,9 +370,10 @@
     const isSelectedActive = activeMap.has(selectedBiomeId);
 
     const hasAnyActiveTide = activeTides.length > 0;
-    const blockingActive = activeTides[0] || null;
+    const firstActiveTide = activeTides[0] || null;
+    const selectedActiveRound = activeMap.get(selectedBiomeId) || null;
     const curIsReady = Boolean(curCharging && curProgress >= curTarget);
-    const isInputBlocked = hasAnyActiveTide || remainingToCap <= 0;
+    const isInputBlocked = isSelectedActive || remainingToCap <= 0;
 
     const activeHtml = activeTides.map((t) => {
       const tab = activeTabByRound[t.id] || 'rewards';
@@ -495,7 +603,7 @@
       <header class="gt-heading">
         <div>
           <h1>千金引潮</h1>
-          <p>每日固定北京时间 <b>12:00</b> 与 <b>19:00</b> 准点开启引潮。蓄满 ${fmtGoldShort(curTarget)} 即可参与当期引爆（多图达标时由蓄能最高地图引爆，未达标进度保留至下期），单场最高可累积至 ${fmtGoldShort(maxTotalGold)}，按总贡献分段解锁稀缺鱼潮与排名/个人保底。</p>
+          <p>每日固定北京时间 <b>12:00</b> 与 <b>19:00</b> 准点开启引潮。蓄满 ${fmtGoldShort(curTarget)} 即可参与当期引爆（<b>支持多地图同时开启引潮</b>，未达标进度保留至下期），单场最高可累积至 ${fmtGoldShort(maxTotalGold)}，按总贡献分段解锁稀缺鱼潮与排名/个人保底。</p>
         </div>
         <button type="button" class="secondary-button" id="gt-refresh-btn">刷新状态</button>
       </header>
@@ -520,7 +628,7 @@
         <dl>
           <div>
             <dt>${hasAnyActiveTide ? '本轮鱼潮剩余时间' : `下期开启（${escapeHtml(schedule.nextSlotLabel)}）`}</dt>
-            <dd data-gt-countdown="${escapeHtml(hasAnyActiveTide ? (blockingActive.endsAt || '') : (schedule.nextEruptAt || ''))}">${fmtCountdown(hasAnyActiveTide ? blockingActive.endsAt : schedule.nextEruptAt)}</dd>
+            <dd data-gt-countdown="${escapeHtml(hasAnyActiveTide ? (firstActiveTide?.endsAt || '') : (schedule.nextEruptAt || ''))}">${fmtCountdown(hasAnyActiveTide ? firstActiveTide?.endsAt : schedule.nextEruptAt)}</dd>
           </div>
           <div>
             <dt>【${escapeHtml(curBiomeName)}】当前蓄能 / 档位</dt>
@@ -565,9 +673,9 @@
 
             <div class="gt-tier-strip">${tierStripHtml}</div>
 
-            ${curIsReady && !hasAnyActiveTide ? `<div class="gt-msg gt-msg-ok">【${escapeHtml(curBiomeName)}】已达引潮门槛（当前 T${curUnlockedTier?.level || 1} ${escapeHtml(curUnlockedTier?.name || '')}），将于 <b>${escapeHtml(schedule.nextSlotLabel)}</b>（倒计时 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(schedule.nextEruptAt || '')}">${fmtCountdown(schedule.nextEruptAt)}</b>）准点引爆，继续撒金可冲击更高档位。</div>` : ''}
-            ${!curIsReady && !hasAnyActiveTide ? `<div class="gt-msg">当前尚未满最低开启档位（T1 ${fmtGoldShort(curTarget)}，还差 <b>${fmt(remainingToFirstTier)}</b> 金币）；若 <b>${escapeHtml(schedule.nextSlotLabel)}</b> 仍未达标则本场不开，已贡献金币全额保留并延期至下一场，直至达标为止。</div>` : ''}
-            ${hasAnyActiveTide ? `<div class="gt-msg gt-msg-warn">当前【${escapeHtml(blockingActive.biomeName)}】千金引潮正在进行中（剩余 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(blockingActive.endsAt || '')}">${fmtCountdown(blockingActive.endsAt)}</b>），需等待本轮结束后才可开启下一轮撒金打窝。</div>` : ''}
+            ${curIsReady && !isSelectedActive ? `<div class="gt-msg gt-msg-ok">【${escapeHtml(curBiomeName)}】已达引潮门槛（当前 T${curUnlockedTier?.level || 1} ${escapeHtml(curUnlockedTier?.name || '')}），将于 <b>${escapeHtml(schedule.nextSlotLabel)}</b>（倒计时 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(schedule.nextEruptAt || '')}">${fmtCountdown(schedule.nextEruptAt)}</b>）准点引爆，继续撒金可冲击更高档位。</div>` : ''}
+            ${!curIsReady && !isSelectedActive ? `<div class="gt-msg">当前尚未满最低开启档位（T1 ${fmtGoldShort(curTarget)}，还差 <b>${fmt(remainingToFirstTier)}</b> 金币）；若 <b>${escapeHtml(schedule.nextSlotLabel)}</b> 仍未达标则本场不开，已贡献金币全额保留并延期至下一场，直至达标为止。</div>` : ''}
+            ${isSelectedActive && selectedActiveRound ? `<div class="gt-msg gt-msg-warn">当前【${escapeHtml(selectedActiveRound.biomeName)}】千金引潮正在进行中（剩余 <b style="font-family:var(--data)" data-gt-countdown="${escapeHtml(selectedActiveRound.endsAt || '')}">${fmtCountdown(selectedActiveRound.endsAt)}</b>），请直接前往抢钓；你也可以切换其他地图继续撒金打窝。</div>` : ''}
 
             <div class="gt-form-row">
               <label>选择地图
@@ -577,7 +685,7 @@
                 <input id="gt-amount-input" type="number" min="1" max="${remainingToCap}" step="100000" value="${escapeHtml(inputAmount)}" style="width:160px" ${isInputBlocked ? 'disabled' : ''} />
               </label>
               <button type="button" class="primary-button" id="gt-submit-btn" ${busy || !cfg.enabled || isSelectedActive || isInputBlocked ? 'disabled' : ''}>
-                ${!cfg.enabled ? '活动已暂停' : hasAnyActiveTide ? '等待本轮引潮结束' : remainingToCap <= 0 ? '已达 10 亿上限' : busy ? '撒金中…' : curIsReady ? '继续冲档加码' : '撒金打窝'}
+                ${!cfg.enabled ? '活动已暂停' : isSelectedActive ? '该地图引潮进行中' : remainingToCap <= 0 ? '已达 10 亿上限' : busy ? '撒金中…' : curIsReady ? '继续冲档加码' : '撒金打窝'}
               </button>
             </div>
 
@@ -593,6 +701,8 @@
 
             ${statusMsg ? `<div class="gt-msg ${statusMsg.ok ? 'gt-msg-ok' : 'gt-msg-err'}">${escapeHtml(statusMsg.text)}</div>` : ''}
           </section>
+
+          ${renderShopSectionHtml()}
 
           <section class="gt-panel">
             <div class="gt-panel-head">
@@ -637,7 +747,17 @@
       </div>
     `;
 
-    root.querySelector('#gt-refresh-btn')?.addEventListener('click', () => { fetchOverview(); });
+    root.querySelector('#gt-refresh-btn')?.addEventListener('click', () => { fetchOverview(); fetchShop(); });
+    root.querySelector('#gt-toggle-pts-logs')?.addEventListener('click', () => {
+      showPointsLogs = !showPointsLogs;
+      renderPanel();
+    });
+    root.querySelectorAll('[data-gt-redeem]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-gt-redeem');
+        if (id) redeemShopItem(id);
+      });
+    });
     root.querySelector('#gt-biome-select')?.addEventListener('change', (e) => {
       selectedBiomeId = e.target.value;
       statusMsg = null;
@@ -728,6 +848,7 @@
     renderFloatingPill();
     renderPanel();
     fetchOverview();
+    fetchShop();
   }
 
   function closeGoldenTideTab() {
@@ -790,6 +911,9 @@
       }
       if (rpState?.active && !rpDismissed && !document.getElementById(RP_PILL_ID)) {
         renderRedPacketPill();
+      }
+      if (currentReleaseData?.version) {
+        syncDisplayedAppVersion(currentReleaseData.version);
       }
       if (currentReleaseData?.popupEnabled && !document.getElementById(RN_MODAL_ID) && !/^\/(login|register|forgot-password|reset-password)/i.test(window.location.pathname)) {
         let seen = '';
@@ -1050,6 +1174,21 @@
     });
   }
 
+  function syncDisplayedAppVersion(version) {
+    if (!version) return;
+    const label = version.startsWith('v') ? version : `v${version}`;
+    const infoNav = document.querySelector('a.nav-item[href="/information"]');
+    if (infoNav) {
+      const small = infoNav.querySelector('small');
+      if (small && small.textContent !== label) small.textContent = label;
+      const expectedTitle = `信息，当前版本 ${label}`;
+      if (infoNav.getAttribute('title') !== expectedTitle) {
+        infoNav.setAttribute('title', expectedTitle);
+        infoNav.setAttribute('aria-label', expectedTitle);
+      }
+    }
+  }
+
   async function fetchReleaseNotice(isInitial) {
     try {
       const res = await fetch('/api/meta/frontend-release', { cache: 'no-store', credentials: 'include' });
@@ -1057,6 +1196,7 @@
       const data = await res.json();
       if (!data || typeof data.version !== 'string') return;
       currentReleaseData = data;
+      syncDisplayedAppVersion(data.version);
 
       if (initialReleaseVersion === null) {
         initialReleaseVersion = data.version;

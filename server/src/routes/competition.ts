@@ -8,6 +8,10 @@ import {
   getGoldenTideOverview,
 } from '../services/goldenTide.js';
 import {
+  getPlayerGoldenTideShopOverview,
+  redeemGoldenTideShopItem,
+} from '../services/goldenTideShop.js';
+import {
   isRedPacketEventActive,
   loadEventRedPacketConfig,
 } from '../services/redPacket.js';
@@ -1810,6 +1814,20 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       overview,
       serverTime: new Date().toISOString(),
     };
+  });
+
+  app.get('/api/events/golden-tide/shop', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    return getPlayerGoldenTideShopOverview(player.id);
+  });
+
+  app.post('/api/events/golden-tide/shop/:itemId/redeem', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const itemId = String((req.params as any).itemId);
+    const body = z.object({
+      quantity: z.coerce.number().int().min(1).max(100).optional().default(1),
+    }).parse((req.body ?? {}) as any);
+    return redeemGoldenTideShopItem(player.id, itemId, body.quantity);
   });
 
   // ============ GLOBAL NOTIFICATIONS ============

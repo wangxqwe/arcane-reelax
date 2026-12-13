@@ -9,6 +9,11 @@ import {
   ARCANE_GUIDANCE_NOTIFICATION_KIND,
 } from './arcaneGuidance.js';
 import { addPlayerLighthouseFreeDrawsTx } from '../routes/lighthouse.js';
+import {
+  grantGoldenTidePointsTx,
+  loadGoldenTideShopConfig,
+  pointsForGoldenTideRank,
+} from './goldenTideShop.js';
 
 export const GOLDEN_TIDE_CONFIG_KEY = 'golden-tide:config';
 export const GOLDEN_TIDE_STATE_KEY = 'golden-tide:state';
@@ -36,6 +41,28 @@ export function spotTierLabel(tier: GoldenTideSpotTier): string {
 
 export const GOLDEN_TIDE_SECONDARY_UNLOCK_MS = 5 * 60_000;
 export const GOLDEN_TIDE_NORMAL_UNLOCK_MS = 10 * 60_000;
+export const GOLDEN_TIDE_PRIME_ARCANE_WEIGHT_MULT = 5;
+export const GOLDEN_TIDE_SECONDARY_ARCANE_WEIGHT_MULT = 2;
+export const GOLDEN_TIDE_PLAYER_CLAIM_COOLDOWN_MS = 10_000;
+
+/**
+ * Priority weight multiplier for arcaneFish & arcaneGuidance during staggered windows:
+ * - 0~5 min (prime exclusive): 5x weight (strong Top 5 edge without clearing the entire pool)
+ * - 5~10 min (prime + secondary exclusive): 2x weight
+ * - >= 10 min (open to all): 1x natural remaining-count weight
+ */
+export function resolveArcanePriorityWeightMultiplier(
+  spotTier: GoldenTideSpotTier,
+  elapsedMs: number,
+): number {
+  if (elapsedMs < GOLDEN_TIDE_SECONDARY_UNLOCK_MS) {
+    return spotTier === 'prime' ? GOLDEN_TIDE_PRIME_ARCANE_WEIGHT_MULT : 1;
+  }
+  if (elapsedMs < GOLDEN_TIDE_NORMAL_UNLOCK_MS) {
+    return spotTier === 'prime' || spotTier === 'secondary' ? GOLDEN_TIDE_SECONDARY_ARCANE_WEIGHT_MULT : 1;
+  }
+  return 1;
+}
 
 /**
  * Filters the remaining limited pool according to spot tier & elapsed time since eruption:
@@ -457,11 +484,13 @@ export function normalizeGoldenTideConfig(raw: any): GoldenTideConfig {
 export function pickWeightedPoolSlot(
   remaining: GoldenTidePoolCounts,
   rng: () => number = Math.random,
+  arcaneWeightMultiplier = 1,
 ): keyof GoldenTidePoolCounts | null {
+  const mult = Number.isFinite(arcaneWeightMultiplier) && arcaneWeightMultiplier > 1 ? arcaneWeightMultiplier : 1;
   const entries: Array<[keyof GoldenTidePoolCounts, number]> = [
-    ['arcaneFish', Math.max(0, Math.floor(remaining.arcaneFish || 0))],
+    ['arcaneFish', Math.max(0, Math.floor(remaining.arcaneFish || 0)) * mult],
     ['exoticFish', Math.max(0, Math.floor(remaining.exoticFish || 0))],
-    ['arcaneGuidance', Math.max(0, Math.floor(remaining.arcaneGuidance || 0))],
+    ['arcaneGuidance', Math.max(0, Math.floor(remaining.arcaneGuidance || 0)) * mult],
     ['arcaneChest', Math.max(0, Math.floor(remaining.arcaneChest || 0))],
     ['giftBox', Math.max(0, Math.floor(remaining.giftBox || 0))],
     ['mythicFish', Math.max(0, Math.floor(remaining.mythicFish || 0))],
@@ -725,14 +754,40 @@ async function eruptRoundTx(tx: any, round: GoldenTideRound, config: GoldenTideC
   round.remainingPool = { ...tier.pool };
 
   const payouts = computeGuaranteedContributorRewards(Object.values(round.contributors), tier.level);
-  round.guaranteedPayouts = payouts.map((p) => ({
-    playerId: p.playerId,
-    publicId: p.publicId,
-    nickname: p.nickname,
-    rank: p.rank,
-    gold: p.gold,
-    summary: p.summary,
-  }));
+  const shopConfig = await loadGoldenTideShopConfig(tx);
+  const sortedContribs = Object.values(round.contributors)
+    .sort((a, b) => b.gold - a.gold || a.lastAt.localeCompare(b.lastAt));
+  const pointsByPlayerId = new Map<string, number>();
+  for (let idx = 0; idx < sortedContribs.length; idx += 1) {
+    const c = sortedContribs[idx]!;
+    if (c.gold < GOLDEN_TIDE_ELIGIBILITY_GOLD) continue;
+    const rank = idx + 1;
+    const pts = pointsForGoldenTideRank(rank, shopConfig.rankPoints);
+    if (pts > 0) {
+      await grantGoldenTidePointsTx(tx, c.playerId, pts, `${round.biomeName} 第 ${rank} 名排名积分`, now);
+      pointsByPlayerId.set(c.playerId, pts);
+    }
+  }
+  const payoutMap = new Map(payouts.map((p) => [p.playerId, p]));
+  round.guaranteedPayouts = sortedContribs
+    .map((c, idx) => {
+      const rank = idx + 1;
+      const p = payoutMap.get(c.playerId);
+      const pts = pointsByPlayerId.get(c.playerId) ?? 0;
+      if (!p && pts <= 0) return null;
+      const parts: string[] = [];
+      if (p?.summary) parts.push(p.summary);
+      if (pts > 0) parts.push(`千金积分 ×${pts}`);
+      return {
+        playerId: c.playerId,
+        publicId: c.publicId,
+        nickname: c.nickname,
+        rank,
+        gold: c.gold,
+        summary: parts.join(' + '),
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   for (const p of payouts) {
     if (p.relics > 0 || p.fragments > 0) {
       await tx.update(schema.players).set({
@@ -766,16 +821,15 @@ async function eruptRoundTx(tx: any, round: GoldenTideRound, config: GoldenTideC
 /**
  * Pure decision helper for scheduled 12:00 / 19:00 slot evaluation:
  * - If not in trigger window or slot already processed -> 'noop'
- * - If at least one charging round meets T1 minimum (config.targetGold) -> 'erupt' with highest-progress round
+ * - If one or more charging rounds meet T1 minimum (config.targetGold) -> 'erupt' ALL eligible biomes simultaneously
  * - If no round meets T1 minimum -> 'postpone' (mark slot skipped, keep all contributed gold intact for next slot)
  */
 export function evaluateScheduledGoldenTideSlot(
   state: GoldenTideState,
   config: GoldenTideConfig,
   now: Date,
-): { action: 'noop' } | { action: 'postpone'; slotKey: string } | { action: 'erupt'; slotKey: string; winner: GoldenTideRound } {
+): { action: 'noop' } | { action: 'postpone'; slotKey: string } | { action: 'erupt'; slotKey: string; winner: GoldenTideRound; winners: GoldenTideRound[] } {
   if (!config.enabled) return { action: 'noop' };
-  if (findActiveGoldenTideRound(state)) return { action: 'noop' };
 
   const sched = getGoldenTideScheduleInfo(now);
   const elapsedSinceSlotMs = now.getTime() - sched.currentSlotAt.getTime();
@@ -790,12 +844,12 @@ export function evaluateScheduledGoldenTideSlot(
   if (eligible.length === 0) {
     return { action: 'postpone', slotKey: sched.currentSlotKey };
   }
-  return { action: 'erupt', slotKey: sched.currentSlotKey, winner: eligible[0]! };
+  return { action: 'erupt', slotKey: sched.currentSlotKey, winner: eligible[0]!, winners: eligible };
 }
 
 /**
  * At fixed daily 12:00 and 19:00 (Beijing time):
- * - If a round meets T1 minimum, erupts the highest-progress round and marks slot processed.
+ * - Erupts ALL charging rounds that meet T1 minimum simultaneously and marks slot processed.
  * - If no round meets T1 minimum, marks this slot as skipped/postponed and preserves all contributed gold for the next slot.
  */
 async function eruptScheduledRoundIfDueTx(tx: any, state: GoldenTideState, config: GoldenTideConfig, now: Date): Promise<boolean> {
@@ -805,7 +859,9 @@ async function eruptScheduledRoundIfDueTx(tx: any, state: GoldenTideState, confi
   if (decision.action === 'postpone') {
     return true;
   }
-  await eruptRoundTx(tx, decision.winner, config, now);
+  for (const round of decision.winners) {
+    await eruptRoundTx(tx, round, config, now);
+  }
   return true;
 }
 
@@ -992,13 +1048,11 @@ export async function contributeGoldenTideGold(params: {
     pruneExpiredRounds(state, now);
     await eruptScheduledRoundIfDueTx(tx, state, config, now);
 
-    const activeRound = findActiveGoldenTideRound(state);
-    if (activeRound) {
+    const existingBiomeRound = state.roundsByBiome[biomeId];
+    if (existingBiomeRound?.status === 'active') {
       throw new AppError(
         'TIDE_ALREADY_ACTIVE',
-        activeRound.biomeId === biomeId
-          ? `【${activeRound.biomeName}】当前正在千金引潮中，请直接前往该地图抢钓！`
-          : `当前【${activeRound.biomeName}】的千金引潮正在进行中，需等待本轮结束后才可开启下一轮！`,
+        `【${existingBiomeRound.biomeName}】当前正在千金引潮中，请直接前往该地图抢钓（可切换其他地图继续撒金打窝）！`,
       );
     }
 
@@ -1141,13 +1195,16 @@ export async function tryClaimGoldenTideForCastBatchTx(
   const now = params.now ?? new Date();
   if (now.getTime() >= active.endsAtMs) return [];
 
-  // Roll how many hits occur across the batch (cap to 3 per batch to keep pool lively)
-  let hits = 0;
+  // At most 1 claim per cast batch per player (prevents multiple claims in the same second)
+  let hit = false;
   const rolls = Math.min(params.castCount, 50);
-  for (let i = 0; i < rolls && hits < 3; i += 1) {
-    if (Math.random() < cache.config.triggerChancePerCast) hits += 1;
+  for (let i = 0; i < rolls; i += 1) {
+    if (Math.random() < cache.config.triggerChancePerCast) {
+      hit = true;
+      break;
+    }
   }
-  if (hits === 0) return [];
+  if (!hit) return [];
 
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${GOLDEN_TIDE_STATE_KEY})::bigint)`);
   const state = await loadStateRaw(tx);
@@ -1157,6 +1214,15 @@ export async function tryClaimGoldenTideForCastBatchTx(
   if (!round || round.status !== 'active' || !contrib || contrib.gold < GOLDEN_TIDE_ELIGIBILITY_GOLD) {
     if (pruned) await saveStateRaw(state, tx);
     return [];
+  }
+  // Enforce per-player cooldown so one player can never claim multiple rewards within 10s
+  const lastOwnClaim = round.claims.find((c) => c.playerId === params.playerId);
+  if (lastOwnClaim) {
+    const lastClaimMs = Date.parse(lastOwnClaim.claimedAt);
+    if (Number.isFinite(lastClaimMs) && now.getTime() - lastClaimMs < GOLDEN_TIDE_PLAYER_CLAIM_COOLDOWN_MS) {
+      if (pruned) await saveStateRaw(state, tx);
+      return [];
+    }
   }
   const sortedContribs = Object.values(round.contributors).sort((a, b) => b.gold - a.gold || a.lastAt.localeCompare(b.lastAt));
   const playerRank = sortedContribs.findIndex((c) => c.playerId === params.playerId) + 1;
@@ -1169,10 +1235,11 @@ export async function tryClaimGoldenTideForCastBatchTx(
   const exoticFishList = biomeFish.filter((f: any) => f.rarity === 'exotic');
   const mythicFishList = biomeFish.filter((f: any) => f.rarity === 'mythic');
 
+  const arcaneMult = resolveArcanePriorityWeightMultiplier(spotTier, elapsedMs);
   const claims: GoldenTideClaim[] = [];
-  for (let h = 0; h < hits; h += 1) {
+  for (let h = 0; h < 1; h += 1) {
     const allowedPool = filterPoolForSpotAtTime(round.remainingPool, spotTier, elapsedMs);
-    const slot = pickWeightedPoolSlot(allowedPool);
+    const slot = pickWeightedPoolSlot(allowedPool, Math.random, arcaneMult);
     if (!slot) break;
     round.remainingPool[slot] = Math.max(0, round.remainingPool[slot] - 1);
 

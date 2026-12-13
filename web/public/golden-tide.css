@@ -734,6 +734,93 @@
   gap: 8px;
 }
 
+/* Golden Tide Points Shop (native style) */
+.gt-shop-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--brass);
+  margin-bottom: 12px;
+}
+.gt-shop-balance {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gt-shop-balance strong {
+  font-family: var(--data);
+  font-size: 20px;
+  color: var(--brass);
+}
+.gt-shop-rules {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--data);
+}
+.gt-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.gt-shop-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+.gt-shop-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gt-shop-card-title {
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+.gt-shop-card-price {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--brass);
+  background: var(--surface);
+  color: var(--brass);
+  font-family: var(--data);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.gt-shop-card-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.gt-shop-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+.gt-shop-card-limit {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--data);
+}
+
 @media (max-width: 960px) {
   .gt-summary {
     grid-template-columns: minmax(0, 1fr);
