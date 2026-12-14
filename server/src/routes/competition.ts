@@ -11,6 +11,7 @@ import {
   getPlayerGoldenTideShopOverview,
   redeemGoldenTideShopItem,
 } from '../services/goldenTideShop.js';
+import { getTrophyFishOverview } from '../services/trophyFish.js';
 import {
   isRedPacketEventActive,
   loadEventRedPacketConfig,
@@ -1828,6 +1829,13 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       quantity: z.coerce.number().int().min(1).max(100).optional().default(1),
     }).parse((req.body ?? {}) as any);
     return redeemGoldenTideShopItem(player.id, itemId, body.quantity);
+  });
+
+  // ============ TROPHY FISH (巨物称重 & 海域鱼王榜) ============
+  app.get('/api/events/trophy-fish', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const biomeId = typeof (req.query as any)?.biomeId === 'string' ? String((req.query as any).biomeId) : undefined;
+    return getTrophyFishOverview(player.id, biomeId);
   });
 
   // ============ GLOBAL NOTIFICATIONS ============

@@ -76,14 +76,27 @@ export default function AdminPage() {
   const [playerSort, setPlayerSort] = useState('level_desc');
   const [cdks, setCdks] = useState<any[]>([]);
   const [logs, setLogs] = useState<any>(null);
-  const [notice, setNotice] = useState('');
+  const [toasts, setToasts] = useState<Array<{ id: number; text: string; kind: 'success' | 'error' }>>([]);
+  const nextToastId = useRef(1);
 
   const [allGold, setAllGold] = useState('');
   const [allRelics, setAllRelics] = useState('');
   const [allFragments, setAllFragments] = useState('');
   const [allReason, setAllReason] = useState('维护补偿');
 
-  const toast = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(''), 4000); };
+  const dismissToast = (id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const toast = (msg: string, kind?: 'success' | 'error') => {
+    const text = String(msg ?? '').trim();
+    if (!text) return;
+    const resolvedKind: 'success' | 'error' = kind
+      ?? (/失败|错误|必须|不能|不足|无效|请填写|请输入|请检查|不存在|超限|禁止|异常|冲突|拒绝|未找到|Error/i.test(text) ? 'error' : 'success');
+    const id = nextToastId.current++;
+    setToasts((prev) => [...prev.slice(-4), { id, text, kind: resolvedKind }]);
+    window.setTimeout(() => dismissToast(id), resolvedKind === 'error' ? 5500 : 3500);
+  };
 
   useEffect(() => {
     apiGet<any>('/api/admin/me')
@@ -160,7 +173,17 @@ export default function AdminPage() {
           <button className="secondary-button" type="button" onClick={async () => { await apiPost('/api/admin/logout', {}); setLoggedIn(false); }}>退出管理</button>
         </div>
       </header>
-      {notice && <div className="operation-error" style={{ color: 'var(--reed)' }}>{notice}</div>}
+      {toasts.length > 0 && (
+        <div className="admin-toast-stack" aria-live="polite">
+          {toasts.map((item) => (
+            <div key={item.id} className={`admin-toast admin-toast--${item.kind}`} role={item.kind === 'error' ? 'alert' : 'status'}>
+              <span className="admin-toast-icon" aria-hidden="true">{item.kind === 'error' ? '✕' : '✓'}</span>
+              <span className="admin-toast-text">{item.text}</span>
+              <button className="admin-toast-close" type="button" aria-label="关闭提示" onClick={() => dismissToast(item.id)}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="segmented-control admin-tabs">
         <button type="button" aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}>总览</button>
@@ -1408,7 +1431,77 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
           }}>重新生成今日排行榜</button>
         </div>
       </section>
+
+      <AdminTrophyFishPanel toast={toast} />
     </div>
+  );
+}
+
+function AdminTrophyFishPanel({ toast }: { toast: (s: string) => void }) {
+  const [state, setState] = useState<any>(null);
+  const [selectedFishId, setSelectedFishId] = useState('');
+  const [applyMode, setApplyMode] = useState<'next' | 'current'>('next');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      const res = await apiGet<any>('/api/admin/events/trophy-fish');
+      setState(res);
+      if (!selectedFishId && res?.fishOptions?.length) {
+        setSelectedFishId(res.nextOverrideFishId || res.current?.fishId || res.fishOptions[0].id);
+      }
+    } catch (e: any) {
+      toast(`读取巨物鱼王周赛失败：${e.message}`);
+    }
+  };
+
+  useEffect(() => { void load(); }, []);
+
+  return (
+    <section className="admin-panel">
+      <h3>巨物鱼王周赛管理</h3>
+      {state?.current ? (
+        <p className="muted" style={{ marginBottom: 10 }}>
+          本周目标鱼（{state.current.weekKey}）：<strong>{state.current.fishName}</strong>（{state.current.biomeName} · {state.current.rarity}）
+          {state.nextOverrideFishId ? ` ｜ 已预约下周目标鱼：${state.fishOptions?.find((f: any) => f.id === state.nextOverrideFishId)?.name || state.nextOverrideFishId}` : ''}
+        </p>
+      ) : (
+        <p className="muted" style={{ marginBottom: 10 }}>正在加载本周巨物赛状态…</p>
+      )}
+      <div className="admin-toolbar">
+        <select value={selectedFishId} onChange={(e) => setSelectedFishId(e.target.value)} disabled={busy}>
+          {(state?.fishOptions ?? []).map((f: any) => (
+            <option key={f.id} value={f.id}>{f.biomeName} · {f.name} ({f.rarity})</option>
+          ))}
+        </select>
+        <select value={applyMode} onChange={(e) => setApplyMode(e.target.value as 'next' | 'current')} disabled={busy}>
+          <option value="next">下周生效（推荐）</option>
+          <option value="current">立即切换本周目标鱼（清空本周参赛榜）</option>
+        </select>
+        <button className="primary-button" type="button" disabled={busy || !selectedFishId} onClick={async () => {
+          if (applyMode === 'current' && !window.confirm('立即切换本周目标鱼将清空本周已记录的参赛重量，确认继续？')) return;
+          setBusy(true);
+          try {
+            const res = await apiPut<any>('/api/admin/events/trophy-fish/weekly-fish', { fishId: selectedFishId, applyMode });
+            setState(res);
+            toast(applyMode === 'current' ? '已立即切换本周巨物赛目标鱼' : '已预约下周巨物赛目标鱼');
+          } catch (e: any) {
+            toast(`设置失败：${e.message}`);
+          } finally { setBusy(false); }
+        }}>保存目标鱼</button>
+        <button className="secondary-button" type="button" disabled={busy} onClick={async () => {
+          if (!window.confirm('确认提前结算本周巨物鱼王赛并发放全部排名奖励，然后开启新一轮？')) return;
+          setBusy(true);
+          try {
+            const res = await apiPost<any>('/api/admin/events/trophy-fish/settle', {});
+            setState(res.state);
+            toast('本周巨物赛已结算并发放奖励');
+          } catch (e: any) {
+            toast(`结算失败：${e.message}`);
+          } finally { setBusy(false); }
+        }}>立即结算发奖</button>
+      </div>
+    </section>
   );
 }
 

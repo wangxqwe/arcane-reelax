@@ -7,10 +7,12 @@ const dist = path.join(root, 'dist');
 let index = fs.readFileSync(path.join(recovered, 'index.html'), 'utf8');
 index = index.replaceAll('https://static.reelax.cn', '');
 index = index.replace(/<link rel="canonical"[^>]*>/i, '');
-index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261211-12');
+index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261214-2');
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261027-1"></script>\n</body>');
-if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261213-1" />\n</head>');
-if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261213-3"></script>\n</body>');
+if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261214-5" />\n</head>');
+if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261214-1"></script>\n</body>');
+if (!index.includes('/crystal-exchange.js')) index = index.replace('</body>', '  <script src="/crystal-exchange.js?v=20261214-1"></script>\n</body>');
+if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261214-4"></script>\n</body>');
 fs.writeFileSync(path.join(dist, 'index.html'), index);
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
@@ -88,6 +90,14 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
       .replace(
         '{id:"relic-fragment-gift-box",label:"遗物碎片礼盒",quantity:(t.settlement.bonusItems??[]).filter(v=>v.itemId==="relic_fragment_gift_box").reduce((v,S)=>v+S.quantity,0)}]',
         '{id:"relic-fragment-gift-box",label:"遗物碎片礼盒",quantity:(t.settlement.bonusItems??[]).filter(v=>v.itemId==="relic_fragment_gift_box").reduce((v,S)=>v+S.quantity,0)},{id:"arcane-guidance",label:"奥秘指引",quantity:(t.settlement.bonusItems??[]).filter(v=>v.itemId==="arcane_guidance").reduce((v,S)=>v+S.quantity,0)},{id:"event-red-packet",label:"活动红包",quantity:(t.settlement.bonusItems??[]).filter(v=>v.itemId==="event_red_packet").reduce((v,S)=>v+S.quantity,0)}]',
+      )
+      .replace(
+        'e.jsxs("div",{className:"catch-reward",children:[fe?.kind==="artifact"&&fe.furnaceCarbon?e.jsxs("span",{children:["炉岩碳 +",fe.furnaceCarbon," 份"]}):null,e.jsx("span",{children:N$(fe)}),',
+        'e.jsxs("div",{className:"catch-reward",children:[fe?.kind==="artifact"&&fe.furnaceCarbon?e.jsxs("span",{children:["炉岩碳 +",fe.furnaceCarbon," 份"]}):null,e.jsx("span",{children:N$(fe)}),fe?.weightKg?e.jsxs("span",{className:`tf-catch-weight tf-catch-weight--${fe.trophyTier||"normal"}`,children:["重量 ",fe.weightKg," kg",fe.trophyTier&&fe.trophyTier!=="normal"&&fe.trophyTierLabel?`（${fe.trophyTierLabel}）`:""]}):null,',
+      )
+      .replace(
+        'const NS=[{version:"0.26.1",releasedAt:"2026-10-26",',
+        'const NS=[{version:"0.7.0",releasedAt:"2026-12-14",title:"巨物称重、海域鱼王榜与结晶兑换上线",summary:"新增「巨物称重 & 海域鱼王榜」与每周巨物锦标赛、商店「结晶兑换」、千金引潮多地图与积分商店，并修复多项体验与数值问题。",changes:[{kind:"feature",description:"世界事件新增「巨物鱼王榜」：每次抛竿均会称重并划分普通/肥硕/巨物/传奇巨物 4 档品相，刷新全服鱼种纪录可获即时奖励并全服播报。"},{kind:"feature",description:"新增「每周巨物锦标赛」：每周自动轮换目标鱼种，比拼单条最重体重，周日 23:59 自动结算发放奇异/神话/传说结晶、灯塔抽奖、碎片礼盒与炉岩碳奖励。"},{kind:"feature",description:"商店 → 兑换新增「结晶兑换」：支持 7 传说结晶 → 1 神话结晶、5 神话结晶 → 1 奇异结晶、1 奇异结晶 → 4 神话结晶，无每周额度限制。"},{kind:"feature",description:"千金引潮支持多地图同时开启，新增排名积分与积分兑换商店，并优化分段钓位概率与冷却机制。"},{kind:"fix",description:"修复千金引潮面板按钮无法点击、转生等级排行榜排序、转生魔法石词条与拆卸异常等问题。"}]},{version:"0.26.1",releasedAt:"2026-10-26",',
       );
     fs.writeFileSync(path.join(dist, 'assets', file), content);
   } else {

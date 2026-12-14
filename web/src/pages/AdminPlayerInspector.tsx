@@ -42,8 +42,14 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
   const [tab, setTab] = useState<'attributes' | 'gear'>('attributes');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [status, setStatus] = useState('');
+  const [localToasts, setLocalToasts] = useState<Array<{ id: number; text: string; kind: 'success' | 'error' }>>([]);
+  const nextLocalToastId = useRef(1);
+  const dismissLocalToast = (id: number) => setLocalToasts((prev) => prev.filter((item) => item.id !== id));
+  const pushLocalToast = (msg: string, kind: 'success' | 'error') => {
+    const id = nextLocalToastId.current++;
+    setLocalToasts((prev) => [...prev.slice(-3), { id, text: msg, kind }]);
+    window.setTimeout(() => dismissLocalToast(id), kind === 'error' ? 5500 : 3500);
+  };
   const [values, setValues] = useState<AttributeValues | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState<Gear | null>(null);
@@ -55,7 +61,7 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
   const close = () => { if (!saving && (!dirty || confirm('有尚未保存的修改，确认关闭？'))) onClose(); };
   const load = async (preferredId = selectedId) => {
     const requestId = ++generation.current;
-    setLoading(true); setError('');
+    setLoading(true);
     try {
       const next = await apiGet<Snapshot>(`/api/admin/players/${playerId}/inspector`);
       if (requestId !== generation.current) return;
@@ -63,20 +69,20 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
       const chosen = next.gear.items.find(item => item.id === preferredId) || next.gear.items[0] || null;
       setSelectedId(chosen?.id || ''); setDraft(chosen ? structuredClone(chosen) : null); setReason('');
       return true;
-    } catch (e) { if (requestId === generation.current) { setError(message(e)); setSnapshot(null); setValues(null); setDraft(null); } return false; }
+    } catch (e) { if (requestId === generation.current) { pushLocalToast(message(e), 'error'); setSnapshot(null); setValues(null); setDraft(null); } return false; }
     finally { if (requestId === generation.current) setLoading(false); }
   };
   useEffect(() => { const previous = document.activeElement as HTMLElement | null; dialog.current?.showModal(); const original = document.body.style.overflow; document.body.style.overflow = 'hidden'; void load(''); return () => { generation.current++; document.body.style.overflow = original; previous?.focus(); }; }, [playerId]);
-  const changeTab = (next: typeof tab) => { if (next === tab || saving) return; if (dirty && !confirm('切换会放弃尚未保存的修改，是否继续？')) return; if (snapshot) { setValues({ ...snapshot.attributes.values }); const original = snapshot.gear.items.find(item => item.id === selectedId); setDraft(original ? structuredClone(original) : null); } setReason(''); setError(''); setStatus(''); setTab(next); };
-  const selectGear = (item: Gear) => { if (saving || item.id === selectedId) return; if (dirty && !confirm('切换装备会放弃尚未保存的修改，是否继续？')) return; setSelectedId(item.id); setDraft(structuredClone(item)); setReason(''); setError(''); setStatus(''); };
-  const refresh = () => { if (!saving && (!dirty || confirm('重新读取会放弃尚未保存的修改，是否继续？'))) { setStatus(''); void load(); } };
+  const changeTab = (next: typeof tab) => { if (next === tab || saving) return; if (dirty && !confirm('切换会放弃尚未保存的修改，是否继续？')) return; if (snapshot) { setValues({ ...snapshot.attributes.values }); const original = snapshot.gear.items.find(item => item.id === selectedId); setDraft(original ? structuredClone(original) : null); } setReason(''); setTab(next); };
+  const selectGear = (item: Gear) => { if (saving || item.id === selectedId) return; if (dirty && !confirm('切换装备会放弃尚未保存的修改，是否继续？')) return; setSelectedId(item.id); setDraft(structuredClone(item)); setReason(''); };
+  const refresh = () => { if (!saving && (!dirty || confirm('重新读取会放弃尚未保存的修改，是否继续？'))) { void load(); } };
   const save = async () => {
     if (!snapshot || saving || loading || !dirty) return;
-    if (!reason.trim() || reason.trim().length > 120) { setError('请填写 1 至 120 字的修改原因。'); return; }
-    if (tab === 'attributes' && (!values || !Object.values(values).every(n => validNumber(n, 1_000_000_000)))) { setError('属性和剩余属性点必须为 0 至 1,000,000,000 的整数。'); return; }
-    if (tab === 'gear' && (!draft || !draft.name.trim() || draft.name.length > 64 || !validNumber(draft.quality, 100) || !validNumber(draft.upgradeLevel, 10) || !validNumber(draft.limitBreakPercent, 20) || !STATS.every(([key]) => validNumber(draft.baseStats[key], 1_000_000_000, -1_000_000_000)))) { setError('请检查装备名称及数值范围，装备基础属性支持负整数（-1,000,000,000 至 1,000,000,000）。'); return; }
+    if (!reason.trim() || reason.trim().length > 120) { pushLocalToast('请填写 1 至 120 字的修改原因。', 'error'); return; }
+    if (tab === 'attributes' && (!values || !Object.values(values).every(n => validNumber(n, 1_000_000_000)))) { pushLocalToast('属性和剩余属性点必须为 0 至 1,000,000,000 的整数。', 'error'); return; }
+    if (tab === 'gear' && (!draft || !draft.name.trim() || draft.name.length > 64 || !validNumber(draft.quality, 100) || !validNumber(draft.upgradeLevel, 10) || !validNumber(draft.limitBreakPercent, 20) || !STATS.every(([key]) => validNumber(draft.baseStats[key], 1_000_000_000, -1_000_000_000)))) { pushLocalToast('请检查装备名称及数值范围，装备基础属性支持负整数（-1,000,000,000 至 1,000,000,000）。', 'error'); return; }
     if (!confirm(`确认保存 ${snapshot.player.nickname} 的${tab === 'attributes' ? '基础属性和剩余属性点' : `装备「${draft?.name}」`}？\n修改原因：${reason.trim()}`)) return;
-    setSaving(true); setError(''); setStatus('');
+    setSaving(true);
     try {
       if (tab === 'attributes') await apiPut(`/api/admin/players/${playerId}/attributes`, { version: snapshot.attributes.version, values, reason: reason.trim() });
       else if (draft) {
@@ -87,8 +93,8 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
       }
       toast('玩家修改已保存'); onChanged();
       const refreshed = await load();
-      setStatus(refreshed ? '保存成功，已重新读取最新属性与装备。' : '保存成功，但最新详情读取失败。请重新读取后继续修改。');
-    } catch (e) { setError(`${message(e)} 如数据已发生变化，请点击「重新读取」后再修改。`); }
+      pushLocalToast(refreshed ? '保存成功，已重新读取最新属性与装备。' : '保存成功，但最新详情读取失败，请点击「重新读取」后再修改。', refreshed ? 'success' : 'error');
+    } catch (e) { pushLocalToast(`${message(e)} 如数据已发生变化，请点击「重新读取」后再修改。`, 'error'); }
     finally { setSaving(false); }
   };
   const items = (snapshot?.gear.items || []).filter(item => (!query.trim() || `${item.name} ${item.id} ${SLOTS[item.slot] || item.slot}`.toLowerCase().includes(query.trim().toLowerCase())) && (filter === 'all' || filter === 'equipped' && item.isEquipped || filter === 'bag' && !item.isEquipped || filter === 'blocked' && !!item.blockedReason));
@@ -99,7 +105,17 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
     <div className="admin-page inspector-shell">
       <header className="inspector-header"><div><p className="inspector-eyebrow">玩家详情</p><h2 id="inspector-title">{snapshot ? <>{snapshot.player.nickname} <span className="muted">#{snapshot.player.publicId}</span></> : '装备 / 属性'}</h2><p className="muted">查看属性来源与装备明细，修改后即时重新计算。</p></div><button type="button" className="secondary-button" disabled={saving} onClick={close} aria-label="关闭玩家详情">关闭</button></header>
       <div className="inspector-navigation"><div className="segmented-control" aria-label="玩家详情分类"><button type="button" aria-pressed={tab === 'attributes'} onClick={() => changeTab('attributes')}>属性</button><button type="button" aria-pressed={tab === 'gear'} onClick={() => changeTab('gear')}>装备{snapshot ? ` (${snapshot.gear.items.length})` : ''}</button></div><button className="secondary-button" type="button" onClick={refresh} disabled={loading || saving}>重新读取</button></div>
-      {error && <p className="inspector-message inspector-error" role="alert">{error}</p>}{status && <p className="inspector-message inspector-success" role="status">{status}</p>}
+      {localToasts.length > 0 && (
+        <div className="admin-toast-stack" aria-live="polite">
+          {localToasts.map((item) => (
+            <div key={item.id} className={`admin-toast admin-toast--${item.kind}`} role={item.kind === 'error' ? 'alert' : 'status'}>
+              <span className="admin-toast-icon" aria-hidden="true">{item.kind === 'error' ? '✕' : '✓'}</span>
+              <span className="admin-toast-text">{item.text}</span>
+              <button className="admin-toast-close" type="button" aria-label="关闭提示" onClick={() => dismissLocalToast(item.id)}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="inspector-content" aria-busy={loading || saving}>
         {loading ? <p className="inspector-empty" role="status">正在读取玩家详情…</p> : !snapshot ? <p className="inspector-empty">读取失败，请点击「重新读取」。</p> : tab === 'attributes' ? <>
           <section aria-labelledby="effective-heading"><h3 id="effective-heading">当前生效属性</h3><div className="inspector-stat-grid">{STATS.map(([key, label]) => <div className="admin-stat" key={key}><span>{label}</span><b>{display(snapshot.attributes.effective[key])}</b></div>)}</div><p className="muted inspector-help">最终属性包含装备、鱼竿、天赋及增益等效果；百分比加成和取整会影响合计。</p><Breakdown value={snapshot.attributes.breakdown} /></section>

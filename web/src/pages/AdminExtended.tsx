@@ -80,7 +80,7 @@ export function AdminContentTab({ toast }: { toast: Toast }) {
         toast(editing ? '地图已更新' : '地图已创建');
       }
       setEditing(null); setForm(kind === 'fish' ? emptyFish : emptyBiome); await load();
-    } catch (e: any) { setError(e.message); }
+    } catch (e: any) { toast(`保存失败：${e.message}`); }
   };
 
   const editFish = (row: any) => { setEditing(row); setForm({ ...row }); setKind('fish'); };
@@ -88,7 +88,7 @@ export function AdminContentTab({ toast }: { toast: Toast }) {
   const removeFish = async (row: any) => {
     if (!window.confirm(`删除鱼种「${row.name}」？此操作不可撤销。`)) return;
     try { await api(`/api/admin/content/fish/${row.id}`, { method: 'DELETE' }); toast('已删除'); await load(); }
-    catch (e: any) { setError(e.message); }
+    catch (e: any) { toast(`删除失败：${e.message}`); }
   };
 
   return (

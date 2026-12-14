@@ -67,6 +67,11 @@ import {
   loadGoldenTideShopConfig,
   saveGoldenTideShopConfig,
 } from '../services/goldenTideShop.js';
+import {
+  adminSetTrophyWeeklyFish,
+  getAdminTrophyFishState,
+  settleWeeklyContestIfDue,
+} from '../services/trophyFish.js';
 import { settleArcaneRound } from './competition.js';
 import {
   type AdminRole,
@@ -912,6 +917,32 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       itemCount: saved.items.length,
     });
     return { success: true, config: saved };
+  });
+
+  // ============ trophy fish weekly contest (巨物鱼王周赛) ============
+  app.get('/api/admin/events/trophy-fish', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    return getAdminTrophyFishState();
+  });
+
+  app.put('/api/admin/events/trophy-fish/weekly-fish', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const body = z.object({
+      fishId: z.string().min(1),
+      applyMode: z.enum(['current', 'next']).default('next'),
+    }).parse(req.body as any);
+    const state = await adminSetTrophyWeeklyFish(body);
+    await audit(session.username, 'trophy_fish.weekly_fish.set', 'setting', 'trophy-fish:weekly', body);
+    return { success: true, ...state };
+  });
+
+  app.post('/api/admin/events/trophy-fish/settle', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const state = await settleWeeklyContestIfDue(true);
+    await audit(session.username, 'trophy_fish.weekly.force_settle', 'setting', 'trophy-fish:weekly', {
+      settledWeek: state.history[0]?.weekKey ?? null,
+    });
+    return { success: true, state: await getAdminTrophyFishState() };
   });
 
   // ============ red packet event (活动红包) ============

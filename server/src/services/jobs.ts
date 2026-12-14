@@ -24,6 +24,7 @@ import {
 import { settleArcaneRound } from '../routes/competition.js';
 import { tickEventBuffSchedules } from './eventBuffs.js';
 import { tickGoldenTideRounds } from './goldenTide.js';
+import { tickTrophyFishWeekly } from './trophyFish.js';
 
 // Scheduled jobs: leaderboard snapshots, tournament finalization, event rotation.
 
@@ -608,10 +609,15 @@ export function startScheduledJobs() {
   const goldenTideTick = async () => {
     try { await tickGoldenTideRounds(); } catch (e) { console.error('[job] golden tide tick error', e); }
   };
+  const trophyWeeklyTick = async () => {
+    try { await tickTrophyFishWeekly(); } catch (e) { console.error('[job] trophy weekly tick error', e); }
+  };
   setInterval(gearExpiryTick, 30 * 1000);
   setTimeout(gearExpiryTick, 5000);
   setInterval(goldenTideTick, 10 * 1000);
   setTimeout(goldenTideTick, 3000);
+  setInterval(trophyWeeklyTick, 5 * 60 * 1000);
+  setTimeout(trophyWeeklyTick, 8000);
   setInterval(run, 10 * 60 * 1000);
   setInterval(tournamentTick, 60 * 1000);
   setTimeout(run, 12000);

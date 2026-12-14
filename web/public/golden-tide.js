@@ -829,6 +829,7 @@
     const tabBar = eventsPage?.querySelector('.world-event-tabs');
     if (!eventsPage || !tabBar) return;
     isActiveView = true;
+    window.dispatchEvent(new CustomEvent('reelax:world-event-tab', { detail: { active: 'golden-tide' } }));
     tabBar.querySelectorAll('button[role="tab"]').forEach((btn) => {
       const isOurs = btn.hasAttribute(TAB_ATTR);
       btn.setAttribute('aria-selected', isOurs ? 'true' : 'false');
@@ -929,6 +930,13 @@
   });
   observer.observe(rootTarget, { childList: true, subtree: true });
   window.addEventListener('popstate', scheduleEnsureEventsTab);
+  window.addEventListener('reelax:world-event-tab', (e) => {
+    if (e.detail?.active !== 'golden-tide' && isActiveView) {
+      isActiveView = false;
+      const root = document.getElementById(ROOT_ID);
+      if (root) root.style.display = 'none';
+    }
+  });
 
   let pollTicks = 0;
   window.setInterval(() => {

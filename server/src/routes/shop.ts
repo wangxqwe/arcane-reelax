@@ -360,6 +360,107 @@ export async function registerShopRoutes(app: FastifyInstance) {
     return { fragmentsSpent: body.quantity, relicsReceived, balances: await balancesOf(player.id), ...next, serverTime: new Date().toISOString() };
   });
 
+  const CRYSTAL_EXCHANGE_RECIPES = [
+    {
+      id: 'legendary_to_mythic',
+      sourceItemId: 'legendary_gear_crystal',
+      sourceName: '传说结晶',
+      sourceCostPerBatch: 7,
+      targetItemId: 'mythic_gear_crystal',
+      targetName: '神话结晶',
+      targetGainPerBatch: 1,
+    },
+    {
+      id: 'mythic_to_exotic',
+      sourceItemId: 'mythic_gear_crystal',
+      sourceName: '神话结晶',
+      sourceCostPerBatch: 5,
+      targetItemId: 'exotic_gear_crystal',
+      targetName: '奇异结晶',
+      targetGainPerBatch: 1,
+    },
+    {
+      id: 'exotic_to_mythic',
+      sourceItemId: 'exotic_gear_crystal',
+      sourceName: '奇异结晶',
+      sourceCostPerBatch: 1,
+      targetItemId: 'mythic_gear_crystal',
+      targetName: '神话结晶',
+      targetGainPerBatch: 4,
+    },
+  ] as const;
+
+  async function loadPlayerItemCountsMap(playerId: string, conn: any = db): Promise<Record<string, number>> {
+    const row = (await conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `player-items:${playerId}`)))[0];
+    return row?.value && typeof row.value === 'object' ? { ...(row.value as Record<string, number>) } : {};
+  }
+
+  function extractCrystalBalances(counts: Record<string, number>) {
+    return {
+      legendary: Math.max(0, Math.floor(Number(counts.legendary_gear_crystal ?? 0))),
+      mythic: Math.max(0, Math.floor(Number(counts.mythic_gear_crystal ?? 0))),
+      exotic: Math.max(0, Math.floor(Number(counts.exotic_gear_crystal ?? 0))),
+    };
+  }
+
+  app.get('/api/shop/crystal-exchanges', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const counts = await loadPlayerItemCountsMap(player.id);
+    return {
+      crystals: extractCrystalBalances(counts),
+      recipes: CRYSTAL_EXCHANGE_RECIPES,
+      serverTime: new Date().toISOString(),
+    };
+  });
+
+  app.post('/api/shop/crystal-exchanges', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const body = z.object({
+      recipeId: z.enum(['legendary_to_mythic', 'mythic_to_exotic', 'exotic_to_mythic']),
+      batches: z.number().int().min(1).max(100_000),
+    }).parse(req.body as any);
+    const recipe = CRYSTAL_EXCHANGE_RECIPES.find((r) => r.id === body.recipeId)!;
+    const totalCost = recipe.sourceCostPerBatch * body.batches;
+    const totalGain = recipe.targetGainPerBatch * body.batches;
+
+    const crystals = await withPlayerLock(player.id, async (tx) => {
+      const counts = await loadPlayerItemCountsMap(player.id, tx);
+      const currentSource = Math.max(0, Math.floor(Number(counts[recipe.sourceItemId] ?? 0)));
+      if (currentSource < totalCost) {
+        throw new AppError('INSUFFICIENT_CRYSTALS', `${recipe.sourceName}不足。`);
+      }
+      const currentTarget = Math.max(0, Math.floor(Number(counts[recipe.targetItemId] ?? 0)));
+      counts[recipe.sourceItemId] = currentSource - totalCost;
+      counts[recipe.targetItemId] = currentTarget + totalGain;
+      const key = `player-items:${player.id}`;
+      await tx.insert(schema.globalSettings).values({ key, value: counts }).onConflictDoUpdate({
+        target: schema.globalSettings.key,
+        set: { value: counts, updatedAt: new Date() },
+      });
+      await tx.insert(schema.exchangeLogs).values({
+        playerId: player.id,
+        kind: `crystal-${recipe.id}`,
+        amount: body.batches,
+        goldCost: 0,
+        date: chinaDate(),
+      });
+      return extractCrystalBalances(counts);
+    });
+
+    return {
+      recipeId: recipe.id,
+      batches: body.batches,
+      sourceItemId: recipe.sourceItemId,
+      sourceName: recipe.sourceName,
+      spent: totalCost,
+      targetItemId: recipe.targetItemId,
+      targetName: recipe.targetName,
+      received: totalGain,
+      crystals,
+      serverTime: new Date().toISOString(),
+    };
+  });
+
   app.get('/api/convenience', async (req, reply) => {
     const player = await requireAuth(req, reply);
     return convenienceState(player.id);

@@ -27,6 +27,7 @@ import {
   shouldDropArcaneGuidance,
 } from '../services/arcaneGuidance.js';
 import { tryClaimGoldenTideForCastBatchTx } from '../services/goldenTide.js';
+import { recordTrophyCatchesTx } from '../services/trophyFish.js';
 import { EVENT_RED_PACKET_ITEM_ID, tryDropEventRedPacketsTx } from '../services/redPacket.js';
 import { loadStatPointsPerLevel } from '../services/levelProgressionConfig.js';
 import { withPlayerLock } from '../services/playerLock.js';
@@ -1696,6 +1697,11 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
         },
       });
     }
+    await recordTrophyCatchesTx(tx, {
+      playerId,
+      playerNickname: player.nickname,
+      results,
+    });
   }
 
   if (titanAgg.size > 0) {
