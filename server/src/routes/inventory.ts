@@ -1384,7 +1384,7 @@ async function saveFishInventorySettings(playerId: string, settings: FishInvento
     .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: settings, updatedAt: new Date() } });
 }
 
-async function loadFishMasteryProtection(playerId: string, conn: typeof db = db) {
+export async function loadFishMasteryProtection(playerId: string, conn: typeof db = db) {
   const [settings, targets, progressRows, biomes, playerBiomes] = await Promise.all([
     loadFishInventorySettings(playerId, conn),
     conn.select().from(schema.masteryTargets).orderBy(asc(schema.masteryTargets.biomeId), asc(schema.masteryTargets.levelIndex)),

@@ -27,15 +27,6 @@
     arcane: '奥秘',
   };
 
-  const RECORD_REWARD_GUIDE = [
-    { label: '普通 / 优秀 / 精良', rarities: 'common', summary: '遗物 ×100' },
-    { label: '稀有 / 史诗', rarities: 'rare', summary: '遗物 ×250 + 传说结晶 ×1' },
-    { label: '传说', rarities: 'legendary', summary: '传说结晶 ×2 + 炉岩碳 ×2' },
-    { label: '神话', rarities: 'mythic', summary: '神话结晶 ×1 + 灯塔抽奖 ×1 + 炉岩碳 ×3' },
-    { label: '奇异', rarities: 'exotic', summary: '神话结晶 ×2 + 灯塔抽奖 ×2 + 炉岩碳 ×5' },
-    { label: '奥秘', rarities: 'arcane', summary: '奇异结晶 ×1 + 灯塔抽奖 ×3 + 炉岩碳 ×8' },
-  ];
-
   const TIER_META = {
     normal: { label: '普通', cls: 'tf-tier-normal' },
     plump: { label: '肥硕', cls: 'tf-tier-plump' },
@@ -323,7 +314,7 @@
         <div class="tf-panel-head">
           <div>
             <h2>海域全服鱼王纪录</h2>
-            <p>打破全服纪录（超出原纪录 ≥1% 且 ≥0.05 kg）立即发放破纪录奖励，每人每日最多领取 5 次</p>
+            <p>钓起「巨物」或「传奇巨物」且打破全服纪录（超出原纪录 ≥1% 且 ≥0.05 kg）即自动发奖，不限每日次数</p>
           </div>
         </div>
         <div class="tf-biome-bar">${biomeButtons}</div>
@@ -384,14 +375,31 @@
       return;
     }
 
-    const ps = data.playerStats || { heldRecords: 0, totalTrophies: 0, dailyRewardsUsed: 0, dailyRewardsCap: 5 };
+    const ps = data.playerStats || { heldRecords: 0, totalTrophies: 0, todayRewardCount: 0 };
+    const rewardSummary = data.worldRecordRewardSummary || '神话结晶×1 + 传说结晶×2 + 灯塔抽奖×1 + 炉岩碳×3';
+    const myTodayRewards = data.myTodayRewards || [];
     const bodyHtml = activeEventSubTab === 'biomes' ? renderBiomesPanel() : renderFeedPanel();
-    const recordGuideHtml = RECORD_REWARD_GUIDE.map((item) => `
-      <div class="tf-record-guide-item">
-        <span class="tf-rarity tf-rarity-${item.rarities}">${escapeHtml(item.label)}</span>
-        <span class="tf-record-guide-val">${escapeHtml(item.summary)}</span>
-      </div>
-    `).join('');
+
+    const myTodayRewardsHtml = myTodayRewards.length
+      ? `
+        <div class="tf-today-reward-list">
+          ${myTodayRewards.map((item) => `
+            <div class="tf-today-reward-row">
+              <div class="tf-today-reward-left">
+                ${tierBadge(item.tier)}
+                <strong>${escapeHtml(item.fishName)}</strong>
+                ${rarityBadge(item.rarity)}
+                <span class="tf-muted">（${escapeHtml(item.biomeName)} · ${escapeHtml(item.weightKg)} kg${item.prevWeightKg ? `，原纪录 ${escapeHtml(item.prevWeightKg)} kg` : ''}）</span>
+              </div>
+              <div class="tf-today-reward-right">
+                <span class="tf-feed-reward">+${escapeHtml(item.rewardSummary)}</span>
+                <span class="tf-muted">${escapeHtml(fmtDateTime(item.createdAt))}</span>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `
+      : `<div class="tf-today-reward-empty">今日暂未触发巨物破纪录领奖，钓起「巨物」或「传奇巨物」并刷新全服纪录即可领取。</div>`;
 
     root.innerHTML = `
       <div class="tf-shell">
@@ -399,7 +407,7 @@
           <div class="tf-summary-main">
             <span class="tf-overline">全服称重排行</span>
             <h2>巨物称重 & 海域鱼王榜</h2>
-            <p>每次抛竿自动称重并划分普通 / 肥硕 / 巨物 / 传奇巨物 4 档品相，刷新全服纪录赢取即时奖励</p>
+            <p>每次抛竿自动称重并划分普通 / 肥硕 / 巨物 / 传奇巨物 4 档品相，钓起巨物破纪录即得统一奖励</p>
           </div>
           <dl class="tf-summary-stats">
             <div>
@@ -411,21 +419,27 @@
               <dd>${fmt(ps.totalTrophies)} 条</dd>
             </div>
             <div>
-              <dt>今日破纪录发奖</dt>
-              <dd>${fmt(ps.dailyRewardsUsed)} / ${fmt(ps.dailyRewardsCap)} 次</dd>
+              <dt>今日破纪录领奖</dt>
+              <dd>${fmt(ps.todayRewardCount)} 次</dd>
             </div>
           </dl>
         </section>
 
-        <section class="tf-panel tf-record-guide-panel" aria-label="每日破纪录奖励说明">
+        <section class="tf-panel tf-record-guide-panel" aria-label="巨物破纪录即时奖励与今日领奖记录">
           <div class="tf-panel-head tf-panel-head-inline">
             <div>
-              <h2>每日破纪录即时奖励</h2>
-              <p>打破全服鱼种纪录（超出原纪录 ≥1% 且 ≥0.05 kg）立即自动发奖，每人每日最多领取 ${fmt(ps.dailyRewardsCap)} 次</p>
+              <h2>巨物破纪录即时奖励（不限次数）</h2>
+              <p>钓起 <strong>巨物</strong> 或 <strong>传奇巨物</strong> 且打破全服纪录（超出原纪录 ≥1% 且 ≥0.05 kg），不分鱼类品质统一发放一份奖励</p>
             </div>
-            <span class="tf-guide-quota">今日已领 ${fmt(ps.dailyRewardsUsed)} / ${fmt(ps.dailyRewardsCap)}</span>
+            <span class="tf-guide-quota">统一奖励：${escapeHtml(rewardSummary)}</span>
           </div>
-          <div class="tf-record-guide-grid">${recordGuideHtml}</div>
+          <div class="tf-today-reward-box">
+            <div class="tf-today-reward-title">
+              <strong>我今日的破纪录领奖内容</strong>
+              <span class="tf-muted">共 ${fmt(myTodayRewards.length)} 份</span>
+            </div>
+            ${myTodayRewardsHtml}
+          </div>
         </section>
 
         <div class="tf-toolbar">

@@ -28,6 +28,12 @@ import {
 } from '../services/arcaneGuidance.js';
 import { tryClaimGoldenTideForCastBatchTx } from '../services/goldenTide.js';
 import { recordTrophyCatchesTx } from '../services/trophyFish.js';
+import {
+  loadPlayerSpecialBaitState,
+  savePlayerSpecialBaitState,
+  type PlayerSpecialBaitState,
+  type SpecialBaitId,
+} from '../services/specialBait.js';
 import { EVENT_RED_PACKET_ITEM_ID, tryDropEventRedPacketsTx } from '../services/redPacket.js';
 import { loadStatPointsPerLevel } from '../services/levelProgressionConfig.js';
 import { withPlayerLock } from '../services/playerLock.js';
@@ -856,6 +862,8 @@ interface BatchRollContext {
   arcaneGuidanceCharges: number;
   arcaneGuidanceChargesInitial: number;
   furnaceCarbonDelta: number;
+  specialBaitState: PlayerSpecialBaitState;
+  specialBaitDirty: boolean;
   pendingGearInserts: Array<typeof schema.gearItems.$inferInsert>;
   partyBoat: {
     eligible: boolean;
@@ -996,7 +1004,10 @@ async function loadBatchRollContextTx(
     }
   }
 
-  const arcaneGuidanceChargesInitial = await loadArcaneGuidanceCharges(playerId, tx);
+  const [arcaneGuidanceChargesInitial, specialBaitState] = await Promise.all([
+    loadArcaneGuidanceCharges(playerId, tx),
+    loadPlayerSpecialBaitState(playerId, tx),
+  ]);
 
   return {
     playerId,
@@ -1038,6 +1049,8 @@ async function loadBatchRollContextTx(
     arcaneGuidanceCharges: arcaneGuidanceChargesInitial,
     arcaneGuidanceChargesInitial,
     furnaceCarbonDelta: 0,
+    specialBaitState,
+    specialBaitDirty: false,
     pendingGearInserts: [],
     partyBoat,
   };
@@ -1060,6 +1073,18 @@ function rollCastInMemory(
   let baitCost = 0;
   let baitAutoRefill: { baitId: string; remainingQuantity: number } | null = null;
   let baitFallback: { fromBaitId: string; toBaitId: string } | null = null;
+  let activeSpecialBaitId: SpecialBaitId | null = null;
+
+  const equippedSpecial = ctx.specialBaitState.equippedBaitId;
+  if (equippedSpecial && (ctx.specialBaitState.inventory[equippedSpecial] ?? 0) > 0) {
+    activeSpecialBaitId = equippedSpecial;
+    ctx.specialBaitState.inventory[equippedSpecial] -= 1;
+    if (ctx.specialBaitState.inventory[equippedSpecial] <= 0) {
+      ctx.specialBaitState.inventory[equippedSpecial] = 0;
+      ctx.specialBaitState.equippedBaitId = null;
+    }
+    ctx.specialBaitDirty = true;
+  }
 
   if (bait && !bait.isUnlimited && !ctx.baitFellBackToBasic) {
     if (ctx.baitQty > 0) {
@@ -1127,7 +1152,8 @@ function rollCastInMemory(
 
   const rodEffect = rod?.specialEffect ?? null;
   const gearRodMultiplier = rodEffect?.kind === 'gear_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1;
-  const chestRodMultiplier = (rodEffect?.kind === 'chest_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) * (1 + Math.max(0, ctx.treasureTotemLevel) / 100);
+  const fortuneBaitDropMult = activeSpecialBaitId === 'fortune_bait' ? 1.25 : 1;
+  const chestRodMultiplier = (rodEffect?.kind === 'chest_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) * (1 + Math.max(0, ctx.treasureTotemLevel) / 100) * fortuneBaitDropMult;
 
   const category = rollFishingCategory({
     allowsRelic: Boolean(bait?.allowsRelic),
@@ -1136,13 +1162,18 @@ function rollCastInMemory(
     gearRodMultiplier,
     chestRodMultiplier,
     weatherGearMultiplier: w?.gearCategoryMultiplier ?? 1,
-    weatherRelicMultiplier: w?.relicCategoryMultiplier ?? 1,
+    weatherRelicMultiplier: (w?.relicCategoryMultiplier ?? 1) * fortuneBaitDropMult,
     adminMultipliers: playerProbability.categoryMultipliers,
   });
 
   const weatherMultipliers: Record<string, number> = { ...((w?.rarityMultipliers ?? {}) as Record<string, number>) };
   if (weatherId !== 'arcane_surge' && Number(reincEffects.quiet_mystery_weight ?? 0) > 0) {
     weatherMultipliers.arcane = (weatherMultipliers.arcane ?? 1) * (1 + Number(reincEffects.quiet_mystery_weight) / 100);
+  }
+  if (activeSpecialBaitId === 'arcane_bait') {
+    for (const rKey of ['legendary', 'mythic', 'exotic', 'arcane'] as const) {
+      weatherMultipliers[rKey] = (weatherMultipliers[rKey] ?? 1) * 1.2;
+    }
   }
 
   let rarity = rollFishingRarity({
@@ -1380,7 +1411,8 @@ function rollCastInMemory(
     Number(effects.globalDirectGoldBonusBasisPoints ?? 0)
   ) / 10_000;
   const shopGoldMult = 1 + personalGoldBuffBp / 10_000;
-  directGold = Math.floor(directGold * masteryGoldMult * shopGoldMult);
+  const specialBaitGoldMult = activeSpecialBaitId === 'fortune_bait' ? 1.2 : 1;
+  directGold = Math.floor(directGold * masteryGoldMult * shopGoldMult * specialBaitGoldMult);
   if (chestGoldMultiplier > 0) {
     const chestGoldBonusPercent = Math.min(25, Math.max(0, Math.floor(Number((reincEffects as any).chest_gold ?? 0))));
     directGold = Math.floor(directGold * chestGoldMultiplier * (1 + chestGoldBonusPercent / 100));
@@ -1420,6 +1452,7 @@ function rollCastInMemory(
   const fishXpMult = fishXpPerFish > 0 && fishCountForXp > 0
     ? 1 + Math.min(fishXpCap, fishCountForXp * fishXpPerFish) / 100
     : 1;
+  const specialBaitXpMult = activeSpecialBaitId === 'insight_bait' ? 1.2 : 1;
   const baseExp = Math.floor(
     (6.5 + Math.random() * 0.5) *
     levelMultiplier(playerLevel) *
@@ -1431,7 +1464,8 @@ function rollCastInMemory(
     eventXpMult *
     effectiveWeatherXpMult *
     intelMult *
-    fishXpMult,
+    fishXpMult *
+    specialBaitXpMult,
   );
 
   const resolvedParty = resolvePartyBoatCastBonus(ctx.partyBoat, nowMs);
@@ -1490,6 +1524,7 @@ function rollCastInMemory(
     gearCount,
     baitCost,
     baitId: ctx.selectedBaitId,
+    ...(activeSpecialBaitId ? { specialBaitId: activeSpecialBaitId } : {}),
     baitAutoRefill,
     baitFallback,
     biomeId,
@@ -1534,6 +1569,10 @@ async function flushBatchRollContextTx(tx: any, ctx: BatchRollContext): Promise<
     await tx.update(schema.players)
       .set({ selectedBaitId: 'bait_basic' })
       .where(eq(schema.players.id, ctx.playerId));
+  }
+
+  if (ctx.specialBaitDirty) {
+    await savePlayerSpecialBaitState(ctx.playerId, ctx.specialBaitState, tx);
   }
 
   if (ctx.pendingGearInserts.length > 0) {
@@ -2425,14 +2464,16 @@ async function countPendingGuildApps(playerId: string, conn: any = db) {
 
 async function activeBuffsFor(playerId: string, conn: any = db) {
   const now = new Date();
-  const [playerBuffs, globalBuffs, shopCatalog]: [
+  const [playerBuffs, globalBuffs, shopCatalog, specialBait]: [
     (typeof schema.playerBuffs.$inferSelect)[],
     (typeof schema.globalBuffs.$inferSelect)[],
     (typeof schema.shopBuffs.$inferSelect)[],
+    PlayerSpecialBaitState,
   ] = await Promise.all([
     conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, now))),
     conn.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, now)),
     conn.select().from(schema.shopBuffs),
+    loadPlayerSpecialBaitState(playerId, conn),
   ]);
   const out: any[] = [];
   for (const b of collapsePlayerBuffs(playerBuffs)) {
@@ -2463,6 +2504,33 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
       bonusBasisPoints: b.bonusBasisPoints,
       startsAt: b.startsAt.toISOString(),
       endsAt: b.endsAt.toISOString(),
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  if (specialBait.equippedBaitId === 'insight_bait' && (specialBait.inventory.insight_bait ?? 0) > 0) {
+    out.push({
+      id: 'special-bait:insight_bait',
+      source: 'special_bait',
+      buffType: 'experience',
+      displayTag: '顿悟诱饵',
+      displayDescription: `特制鱼饵经验加成（剩余 ${specialBait.inventory.insight_bait} 份）`,
+      bonusBasisPoints: 2000,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  } else if (specialBait.equippedBaitId === 'fortune_bait' && (specialBait.inventory.fortune_bait ?? 0) > 0) {
+    out.push({
+      id: 'special-bait:fortune_bait',
+      source: 'special_bait',
+      buffType: 'gold',
+      displayTag: '聚宝诱饵',
+      displayDescription: `特制鱼饵金币加成（剩余 ${specialBait.inventory.fortune_bait} 份）`,
+      bonusBasisPoints: 2000,
+      startsAt: now.toISOString(),
+      endsAt: null,
       status: 'active',
       purchaser: null,
     });

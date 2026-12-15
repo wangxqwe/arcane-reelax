@@ -18,6 +18,12 @@ import {
   targetContributionForSetting,
 } from '../services/routeAssistantSacrifice.js';
 import { defaultEventBuffTag, loadEventBuffMetaMap } from '../services/eventBuffs.js';
+import {
+  breakdownFishToEssence,
+  craftSpecialBait,
+  equipSpecialBait,
+  getBaitWorkshopOverview,
+} from '../services/specialBait.js';
 
 export async function registerShopRoutes(app: FastifyInstance) {
   app.get('/api/shop', async (req, reply) => {
@@ -459,6 +465,37 @@ export async function registerShopRoutes(app: FastifyInstance) {
       crystals,
       serverTime: new Date().toISOString(),
     };
+  });
+
+  // ============ SPECIAL BAIT WORKSHOP (特制鱼饵工坊) ============
+  app.get('/api/shop/bait-workshop', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    return getBaitWorkshopOverview(player.id);
+  });
+
+  app.post('/api/shop/bait-workshop/breakdown', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const body = z.object({
+      rarities: z.array(z.string()).min(1).max(10),
+    }).parse(req.body as any);
+    return breakdownFishToEssence(player.id, body.rarities);
+  });
+
+  app.post('/api/shop/bait-workshop/craft', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const body = z.object({
+      baitId: z.enum(['giant_bait', 'fortune_bait', 'insight_bait', 'arcane_bait']),
+      batches: z.number().int().min(1).max(10_000),
+    }).parse(req.body as any);
+    return craftSpecialBait(player.id, body.baitId, body.batches);
+  });
+
+  app.post('/api/shop/bait-workshop/equip', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const body = z.object({
+      baitId: z.enum(['giant_bait', 'fortune_bait', 'insight_bait', 'arcane_bait']).nullable(),
+    }).parse(req.body as any);
+    return equipSpecialBait(player.id, body.baitId);
   });
 
   app.get('/api/convenience', async (req, reply) => {

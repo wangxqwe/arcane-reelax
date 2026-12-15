@@ -46,7 +46,12 @@ export interface TrophyWeeklyState {
 }
 
 export const TROPHY_WEEKLY_STATE_KEY = 'trophy-fish:weekly';
-export const TROPHY_DAILY_RECORD_REWARD_CAP = 5;
+export const UNIFIED_WORLD_RECORD_REWARD: TrophyRewardBundle = {
+  mythicCrystal: 1,
+  legendaryCrystal: 2,
+  lighthouseFreeDraws: 1,
+  furnaceCarbon: 3,
+};
 
 const RARITY_BASE_KG: Record<string, number> = {
   common: 1.2,
@@ -111,22 +116,8 @@ export function formatRewardSummary(r: TrophyRewardBundle): string {
   return parts.join(' + ') || '—';
 }
 
-export function rewardForWorldRecordRarity(rarity: string): TrophyRewardBundle {
-  switch (rarity) {
-    case 'arcane':
-      return { exoticCrystal: 1, lighthouseFreeDraws: 3, furnaceCarbon: 8 };
-    case 'exotic':
-      return { mythicCrystal: 2, lighthouseFreeDraws: 2, furnaceCarbon: 5 };
-    case 'mythic':
-      return { mythicCrystal: 1, lighthouseFreeDraws: 1, furnaceCarbon: 3 };
-    case 'legendary':
-      return { legendaryCrystal: 2, furnaceCarbon: 2 };
-    case 'epic':
-    case 'rare':
-      return { relics: 250, legendaryCrystal: 1 };
-    default:
-      return { relics: 100 };
-  }
+export function rewardForWorldRecord(): TrophyRewardBundle {
+  return UNIFIED_WORLD_RECORD_REWARD;
 }
 
 export function rewardForWeeklyRank(rank: number): TrophyRewardBundle {
@@ -282,26 +273,31 @@ export function rollSingleFishWeight(
   rarity: string,
   biomeOrder: number,
   weightBonusMultiplier = 1,
+  trophyRateMultiplier = 1,
 ): { weightGrams: number; tier: TrophyTier } {
   const baseKg = (RARITY_BASE_KG[rarity] ?? 2.0) * (1 + Math.max(0, biomeOrder) * 0.28);
   const r = Math.random();
+  const rateMult = Math.max(0.1, Math.min(10, Number(trophyRateMultiplier || 1)));
+  const legendaryThreshold = 0.00005 * rateMult;
+  const trophyThreshold = legendaryThreshold + 0.001 * rateMult;
+  const plumpThreshold = trophyThreshold + 0.03;
   let mult: number;
   let tier: TrophyTier;
-  if (r < 0.00005) {
-    // 0.005% 传奇巨物 (1/20,000): 1.80x ~ 2.20x
+  if (r < legendaryThreshold) {
+    // 0.005% * rateMult 传奇巨物: 1.80x ~ 2.20x
     const u = Math.random();
     mult = 1.8 + 0.4 * (u * u);
     tier = 'legendary_trophy';
-  } else if (r < 0.00105) {
-    // 0.10% 巨物 (1/1,000): 1.50x ~ 1.79x
+  } else if (r < trophyThreshold) {
+    // 0.10% * rateMult 巨物: 1.50x ~ 1.79x
     mult = 1.5 + 0.29 * Math.random();
     tier = 'trophy';
-  } else if (r < 0.03105) {
+  } else if (r < plumpThreshold) {
     // 3.00% 肥硕: 1.25x ~ 1.49x
     mult = 1.25 + 0.24 * Math.random();
     tier = 'plump';
   } else {
-    // 96.895% 普通: 0.70x ~ 1.24x
+    // 普通: 0.70x ~ 1.24x
     mult = 0.7 + 0.54 * Math.random();
     tier = 'normal';
   }
@@ -489,11 +485,15 @@ export async function recordTrophyCatchesTx(
       if (r.fishId) entries.push({ fishId: String(r.fishId), qty: Math.max(1, Number(r.quantity ?? 1)), target: r });
       if (r.extraFish?.fishId) entries.push({ fishId: String(r.extraFish.fishId), qty: Math.max(1, Number(r.extraFish.quantity ?? 1)), target: r.extraFish });
 
+      const isGiantBait = r.specialBaitId === 'giant_bait';
+      const castWeightMult = (args.weightBonusMultiplier ?? 1) * (isGiantBait ? 1.12 : 1);
+      const castTrophyRateMult = isGiantBait ? 2.0 : 1;
+
       for (const e of entries) {
         const meta = catalog.byId.get(e.fishId);
         if (!meta) continue;
         // Roll once per cast (not per multi-catch fish count) so multi-fish stats do not inflate trophy rates
-        const rolled = rollSingleFishWeight(meta.rarity, meta.biomeOrder, args.weightBonusMultiplier ?? 1);
+        const rolled = rollSingleFishWeight(meta.rarity, meta.biomeOrder, castWeightMult, castTrophyRateMult);
         const castBestGrams = rolled.weightGrams;
         const castBestTier = rolled.tier;
         const castTrophyHits = (castBestTier === 'trophy' || castBestTier === 'legendary_trophy') ? 1 : 0;
@@ -519,10 +519,6 @@ export async function recordTrophyCatchesTx(
     }
 
     if (aggByFish.size === 0) return;
-
-    // Load daily world-record reward counter lazily only if a world record is broken
-    let dailyRewardState: { date: string; count: number } | null = null;
-    const dailyKey = `trophy-fish:daily-rewards:${args.playerId}`;
 
     for (const { meta, bestWeightGrams, bestTier, trophyHits } of aggByFish.values()) {
       // 1. Upsert player's personal best
@@ -570,27 +566,16 @@ export async function recordTrophyCatchesTx(
           WHERE EXCLUDED.weight_grams > trophy_fish_records.weight_grams
         `);
 
-        // Anti-cheese threshold: must beat existing record by at least max(50g, +1%) or be first record
+        // Unified reward: only when catching 巨物 or 传奇巨物 AND breaking the server record (no daily limit)
+        const isGiant = bestTier === 'trophy' || bestTier === 'legendary_trophy';
         const minDelta = prevWeightGrams > 0 ? Math.max(50, Math.round(prevWeightGrams * 0.01)) : 0;
-        const qualifiesForReward = prevWeightGrams === 0 || (bestWeightGrams - prevWeightGrams) >= minDelta;
+        const qualifiesForReward = isGiant && (prevWeightGrams === 0 || (bestWeightGrams - prevWeightGrams) >= minDelta);
         let rewardSummary = '';
 
         if (qualifiesForReward) {
-          if (!dailyRewardState) {
-            const dRow = (await tx.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, dailyKey)))[0];
-            const val = dRow?.value && typeof dRow.value === 'object' ? dRow.value as any : {};
-            dailyRewardState = val.date === dateStr ? { date: dateStr, count: Number(val.count ?? 0) } : { date: dateStr, count: 0 };
-          }
-          if (dailyRewardState.count < TROPHY_DAILY_RECORD_REWARD_CAP) {
-            const bundle = rewardForWorldRecordRarity(meta.rarity);
-            await grantTrophyRewardBundleTx(tx, args.playerId, bundle);
-            dailyRewardState.count += 1;
-            rewardSummary = formatRewardSummary(bundle);
-            await tx.insert(schema.globalSettings).values({ key: dailyKey, value: dailyRewardState }).onConflictDoUpdate({
-              target: schema.globalSettings.key,
-              set: { value: dailyRewardState, updatedAt: new Date() },
-            });
-          }
+          const bundle = rewardForWorldRecord();
+          await grantTrophyRewardBundleTx(tx, args.playerId, bundle);
+          rewardSummary = formatRewardSummary(bundle);
         }
 
         // Only broadcast world-record feed/toast for trophy/legendary_trophy or legendary+ rarity to avoid low-tier spam
@@ -748,17 +733,39 @@ export async function getTrophyFishOverview(playerId: string, selectedBiomeId?: 
   }));
 
   const { dateStr } = chinaNowParts();
-  const dRow = (await db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `trophy-fish:daily-rewards:${playerId}`)))[0];
-  const dVal = dRow?.value && typeof dRow.value === 'object' ? dRow.value as any : {};
-  const dailyRewardsUsed = dVal.date === dateStr ? Number(dVal.count ?? 0) : 0;
+  const todayStartIso = `${dateStr}T00:00:00+08:00`;
+  const myTodayRewardsRes: any = await db.execute(sql`
+    SELECT id, fish_id, fish_name, biome_id, biome_name, rarity, weight_grams, prev_weight_grams, tier, reward_summary, created_at
+    FROM trophy_fish_events
+    WHERE player_id = ${playerId}::uuid
+      AND kind = 'world_record'
+      AND reward_summary <> ''
+      AND created_at >= ${todayStartIso}::timestamptz
+    ORDER BY created_at DESC
+    LIMIT 50
+  `);
+  const myTodayRewards = (myTodayRewardsRes.rows ?? []).map((e: any) => ({
+    id: String(e.id),
+    fishId: String(e.fish_id),
+    fishName: String(e.fish_name),
+    biomeId: String(e.biome_id),
+    biomeName: String(e.biome_name),
+    rarity: String(e.rarity),
+    weightKg: formatWeightKg(Number(e.weight_grams)),
+    prevWeightKg: e.prev_weight_grams ? formatWeightKg(Number(e.prev_weight_grams)) : null,
+    tier: String(e.tier) as TrophyTier,
+    rewardSummary: String(e.reward_summary ?? ''),
+    createdAt: e.created_at ? new Date(e.created_at).toISOString() : null,
+  }));
 
   return {
     playerStats: {
       heldRecords: Number(myStatsRow.held_records ?? 0),
       totalTrophies: Number(myStatsRow.total_trophies ?? 0),
-      dailyRewardsUsed,
-      dailyRewardsCap: TROPHY_DAILY_RECORD_REWARD_CAP,
+      todayRewardCount: myTodayRewards.length,
     },
+    worldRecordRewardSummary: formatRewardSummary(UNIFIED_WORLD_RECORD_REWARD),
+    myTodayRewards,
     weekly: currentWeekly
       ? {
           ...currentWeekly,

@@ -1093,6 +1093,51 @@
   color: var(--text);
   line-height: 1.4;
 }
+.tf-today-reward-box {
+  padding: 12px 16px;
+}
+.tf-today-reward-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.tf-today-reward-empty {
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  background: var(--raised);
+}
+.tf-today-reward-list {
+  display: grid;
+  border: 1px solid var(--divider);
+  border-radius: 3px;
+  background: var(--raised);
+}
+.tf-today-reward-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 12px;
+}
+.tf-today-reward-row:last-child {
+  border-bottom: 0;
+}
+.tf-today-reward-left,
+.tf-today-reward-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 .tf-biome-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1365,5 +1410,150 @@
   }
   .tf-record-guide-item:last-child {
     border-bottom: 0;
+  }
+}
+
+/* 特制鱼饵工坊（商店-鱼饵工坊 + 钓鱼页状态条） */
+.bw-shell {
+  display: grid;
+  gap: 14px;
+}
+.bw-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bw-balance-strip {
+  margin: 0;
+}
+.bw-active-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bw-inline-stop {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.bw-inline-stop:hover {
+  color: var(--text);
+  border-color: var(--tide-border);
+}
+.bw-breakdown-body {
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+.bw-rarity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.bw-rarity-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--raised);
+  cursor: pointer;
+}
+.bw-rarity-card.is-checked {
+  border-color: var(--tide);
+  background: var(--tide-surface);
+}
+.bw-rarity-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bw-rarity-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-family: var(--data);
+}
+.bw-rarity-locked {
+  font-size: 11px;
+  color: var(--muted);
+}
+.bw-breakdown-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+.bw-breakdown-quick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bw-card-equipped {
+  border-color: var(--tide) !important;
+}
+.bw-equipped-tag {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--tide-surface);
+  color: var(--tide-deep);
+  border: 1px solid var(--tide-border);
+  margin-left: 6px;
+}
+.bw-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.loadout-row.bw-has-special,
+.loadout-row:has(.bw-loadout-slot) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto;
+}
+.bw-loadout-slot {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+}
+.bw-loadout-slot > span {
+  flex: 0 1 auto;
+}
+.bw-link-inline {
+  color: var(--tide-deep);
+  text-decoration: none;
+  font-size: 13px;
+}
+.bw-link-inline:hover {
+  text-decoration: underline;
+}
+@media (max-width: 960px) {
+  .bw-rarity-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .loadout-row.bw-has-special,
+  .loadout-row:has(.bw-loadout-slot) {
+    grid-template-columns: 1fr;
+  }
+  .bw-loadout-slot {
+    max-width: none;
+    border-left: 0;
+    border-top: 1px solid var(--divider);
   }
 }
