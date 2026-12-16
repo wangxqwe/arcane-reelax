@@ -1873,16 +1873,50 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
         set: { casts: sql`${schema.playerBiomeCasts.casts} + ${cnt}` },
       });
   }
+  // Incrementally maintain arcane dry-cast streak & historical maximum so leaderboards never scan fishing_runs.results JSONB.
+  let hasArcaneInBatch = false;
+  let prefixDry = 0;
+  let innerDry = 0;
+  let innerMaxDry = 0;
+  for (const item of results) {
+    if (item?.kind === 'fish' && item?.rarity === 'arcane') {
+      if (!hasArcaneInBatch) {
+        hasArcaneInBatch = true;
+      } else if (innerDry > innerMaxDry) {
+        innerMaxDry = innerDry;
+      }
+      innerDry = 0;
+    } else if (!hasArcaneInBatch) {
+      prefixDry += 1;
+    } else {
+      innerDry += 1;
+    }
+  }
+  const suffixDry = hasArcaneInBatch ? innerDry : results.length;
+  const innerMaxAndSuffix = Math.max(innerMaxDry, suffixDry);
+  const initialMaxDry = hasArcaneInBatch ? Math.max(prefixDry, innerMaxAndSuffix) : results.length;
+
   await tx.insert(schema.playerStats).values({
     playerId,
     onlineCasts: onlineCount,
     offlineCasts: offlineCount,
+    arcaneDryCastsCurrent: suffixDry,
+    arcaneMaxDryCasts: initialMaxDry,
   }).onConflictDoUpdate({
     target: [schema.playerStats.playerId],
-    set: {
-      onlineCasts: sql`${schema.playerStats.onlineCasts} + ${onlineCount}`,
-      offlineCasts: sql`${schema.playerStats.offlineCasts} + ${offlineCount}`,
-    },
+    set: hasArcaneInBatch
+      ? {
+          onlineCasts: sql`${schema.playerStats.onlineCasts} + ${onlineCount}`,
+          offlineCasts: sql`${schema.playerStats.offlineCasts} + ${offlineCount}`,
+          arcaneMaxDryCasts: sql`GREATEST(${schema.playerStats.arcaneMaxDryCasts}, ${schema.playerStats.arcaneDryCastsCurrent} + ${prefixDry}, ${innerMaxAndSuffix})`,
+          arcaneDryCastsCurrent: suffixDry,
+        }
+      : {
+          onlineCasts: sql`${schema.playerStats.onlineCasts} + ${onlineCount}`,
+          offlineCasts: sql`${schema.playerStats.offlineCasts} + ${offlineCount}`,
+          arcaneDryCastsCurrent: sql`${schema.playerStats.arcaneDryCastsCurrent} + ${results.length}`,
+          arcaneMaxDryCasts: sql`GREATEST(${schema.playerStats.arcaneMaxDryCasts}, ${schema.playerStats.arcaneDryCastsCurrent} + ${results.length})`,
+        },
   });
 
   // First-time rarity milestones (single aggregated update)

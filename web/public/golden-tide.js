@@ -824,11 +824,27 @@
     });
   }
 
+  function updateGtUrlParams(mutator) {
+    try {
+      const url = new URL(window.location.href);
+      mutator(url.searchParams);
+      const next = url.toString();
+      if (next !== window.location.href) {
+        window.history.replaceState({}, '', next);
+      }
+    } catch {}
+  }
+
   function openGoldenTideTab() {
     const eventsPage = document.querySelector('.events-page');
     const tabBar = eventsPage?.querySelector('.world-event-tabs');
     if (!eventsPage || !tabBar) return;
     isActiveView = true;
+    // Clear conflicting tab=trophy-fish param BEFORE dispatching event so observers never ping-pong
+    updateGtUrlParams((params) => {
+      if (params.get('tab') === 'trophy-fish') params.delete('tab');
+      params.set('event', 'golden-tide');
+    });
     window.dispatchEvent(new CustomEvent('reelax:world-event-tab', { detail: { active: 'golden-tide' } }));
     tabBar.querySelectorAll('button[role="tab"]').forEach((btn) => {
       const isOurs = btn.hasAttribute(TAB_ATTR);
@@ -843,9 +859,6 @@
       tabBar.insertAdjacentElement('afterend', root);
     }
     root.style.display = '';
-    const url = new URL(window.location.href);
-    url.searchParams.set('event', 'golden-tide');
-    window.history.replaceState({}, '', url.toString());
     renderFloatingPill();
     renderPanel();
     fetchOverview();
@@ -854,6 +867,9 @@
 
   function closeGoldenTideTab() {
     isActiveView = false;
+    updateGtUrlParams((params) => {
+      if (params.get('event') === 'golden-tide') params.delete('event');
+    });
     const eventsPage = document.querySelector('.events-page');
     if (eventsPage) setNativeChildrenHidden(eventsPage, false);
     const root = document.getElementById(ROOT_ID);
@@ -886,15 +902,17 @@
       });
       tabBar.appendChild(btn);
 
-      // Restore native tabs when user clicks 奥术献祭 or 渊潮围猎
-      tabBar.querySelectorAll(`button[role="tab"]:not([${TAB_ATTR}])`).forEach((nativeBtn) => {
+      // Restore native tabs when user clicks 奥术献祭 or 渊潮围猎 (skip trophy-fish plugin tab)
+      tabBar.querySelectorAll(`button[role="tab"]:not([${TAB_ATTR}]):not([data-trophy-fish-tab])`).forEach((nativeBtn) => {
+        if (nativeBtn.dataset.gtBound) return;
+        nativeBtn.dataset.gtBound = '1';
         nativeBtn.addEventListener('click', () => {
           closeGoldenTideTab();
         });
       });
     }
 
-    if (!isActiveView && window.location.search.includes('event=golden-tide')) {
+    if (!isActiveView && new URLSearchParams(window.location.search).get('event') === 'golden-tide') {
       openGoldenTideTab();
     }
   }
@@ -925,8 +943,22 @@
   }
 
   const rootTarget = document.getElementById('root') || document.body;
-  const observer = new MutationObserver(() => {
-    scheduleEnsureEventsTab();
+  const observer = new MutationObserver((records) => {
+    for (const r of records) {
+      const node = r.target;
+      if (
+        node instanceof Element
+        && (
+          node.closest(`#${ROOT_ID}`)
+          || node.closest('#trophy-fish-root')
+          || node.closest('#trophy-weekly-root')
+        )
+      ) {
+        continue;
+      }
+      scheduleEnsureEventsTab();
+      return;
+    }
   });
   observer.observe(rootTarget, { childList: true, subtree: true });
   window.addEventListener('popstate', scheduleEnsureEventsTab);

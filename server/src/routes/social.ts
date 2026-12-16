@@ -358,15 +358,25 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const membership = (await db.select().from(schema.guildMembers).where(eq(schema.guildMembers.playerId, player.id)))[0];
     if (!membership) return { members: [], nextCursor: null, serverTime: new Date().toISOString() };
     const rows = await db.select().from(schema.guildMembers).where(eq(schema.guildMembers.guildId, membership.guildId));
+    const memberIds = rows.map((m) => m.playerId);
     const [players, runs, reincRows] = await Promise.all([
-      db.select().from(schema.players),
-      db.select().from(schema.fishingRuns).orderBy(desc(schema.fishingRuns.lastSyncAt)),
-      db.select().from(schema.playerReincarnations),
+      memberIds.length ? db.select().from(schema.players).where(inArray(schema.players.id, memberIds)) : Promise.resolve([]),
+      memberIds.length
+        ? db.select({
+            playerId: schema.fishingRuns.playerId,
+            status: schema.fishingRuns.status,
+            mode: schema.fishingRuns.mode,
+            lastSyncAt: schema.fishingRuns.lastSyncAt,
+          }).from(schema.fishingRuns)
+            .where(inArray(schema.fishingRuns.playerId, memberIds))
+            .orderBy(desc(schema.fishingRuns.lastSyncAt))
+        : Promise.resolve([]),
+      memberIds.length ? db.select().from(schema.playerReincarnations).where(inArray(schema.playerReincarnations.playerId, memberIds)) : Promise.resolve([]),
     ]);
     const pMap = new Map(players.map((p) => [p.id, p]));
     const reincMap = new Map(reincRows.map((r) => [r.playerId, r.round]));
-    const runningRunByPlayer = new Map<string, typeof schema.fishingRuns.$inferSelect>();
-    const latestRunByPlayer = new Map<string, typeof schema.fishingRuns.$inferSelect>();
+    const runningRunByPlayer = new Map<string, (typeof runs)[number]>();
+    const latestRunByPlayer = new Map<string, (typeof runs)[number]>();
     for (const run of runs) {
       if (!latestRunByPlayer.has(run.playerId)) latestRunByPlayer.set(run.playerId, run);
       if (run.status === 'running' && !runningRunByPlayer.has(run.playerId)) runningRunByPlayer.set(run.playerId, run);
@@ -2328,11 +2338,20 @@ async function currentCrowdfunding(boatId: string) {
 }
 
 async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, defs: (typeof schema.boatDefinitions.$inferSelect)[], currentPlayerId: string) {
-  const [memberRows, allPlayers, titleRows, runningRuns] = await Promise.all([
-    db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.boatId, boat.id)),
-    db.select().from(schema.players),
+  const memberRows = await db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.boatId, boat.id));
+  const memberIds = memberRows.map((m) => m.playerId);
+  const [allPlayers, titleRows, runningRuns] = await Promise.all([
+    memberIds.length ? db.select().from(schema.players).where(inArray(schema.players.id, memberIds)) : Promise.resolve([]),
     db.select().from(schema.titles),
-    db.select().from(schema.fishingRuns).where(eq(schema.fishingRuns.status, 'running')),
+    memberIds.length
+      ? db.select({
+          playerId: schema.fishingRuns.playerId,
+          mode: schema.fishingRuns.mode,
+        }).from(schema.fishingRuns).where(and(
+          eq(schema.fishingRuns.status, 'running'),
+          inArray(schema.fishingRuns.playerId, memberIds),
+        ))
+      : Promise.resolve([]),
   ]);
   const playerMap = new Map(allPlayers.map((player) => [player.id, player]));
   const titleMap = new Map(titleRows.map((title) => [title.id, title]));

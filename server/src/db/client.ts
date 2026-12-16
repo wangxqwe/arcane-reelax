@@ -10,10 +10,12 @@ dotenv.config({ path: path.join(rootDir, '.env') });
 
 const { Pool } = pg;
 
+const poolMax = Math.max(2, Number(process.env.DB_POOL_MAX || 20));
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL || 'postgres://reelax:reelax_dev@localhost:5432/reelax',
   options: '-c timezone=UTC',
-  max: 20,
+  max: poolMax,
   keepAlive: true,
   keepAliveInitialDelayMillis: 0,
   idleTimeoutMillis: 30_000,

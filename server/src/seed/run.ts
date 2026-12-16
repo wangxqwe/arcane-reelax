@@ -164,7 +164,7 @@ async function clearAll() {
   const tables = [
     'admin_audit_logs', 'announcements', 'world_boss_damage', 'world_bosses', 'lighthouse_lottery_draws', 'player_artifacts', 'lighthouse_artifacts', 'player_reincarnations', 'player_stat_allocation_logs', 'player_login_logs', 'cdk_redemptions', 'cdk_codes',
     'player_notifications_read', 'global_notifications', 'arcane_sacrifice_contributions',
-    'arcane_sacrifice_rounds', 'player_weekly_medals', 'weekly_tournament_medals', 'weekly_tournament_catch_events',
+    'arcane_sacrifice_rounds', 'player_weekly_medals', 'weekly_tournament_medals', 'weekly_tournament_player_scores', 'weekly_tournament_catch_events',
     'weekly_tournament_groups', 'player_trophies', 'tournament_trophies', 'tournament_catch_events',
     'tournament_registrations', 'tournaments', 'party_boat_crowdfunding', 'party_boat_invitations',
     'party_boat_members', 'party_boats', 'boat_definitions', 'guild_name_style_logs', 'guild_boosts',

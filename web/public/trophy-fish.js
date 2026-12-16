@@ -10,7 +10,11 @@
   let selectedBiomeId = '';
   let isEventViewActive = false;
   let isWeeklyViewActive = false;
-  let loading = false;
+  let fetchSeq = 0;
+  let activeFetchController = null;
+  let lastEventHtml = '';
+  let lastWeeklyHtml = '';
+  let pollTicks = 0;
   const TOAST_STORAGE_KEY = 'tf_last_toasted_event_id';
   let lastSeenEventId = null;
   try { lastSeenEventId = window.sessionStorage.getItem(TOAST_STORAGE_KEY) || null; } catch {}
@@ -93,9 +97,26 @@
     }, 6500);
   }
 
-  async function fetchOverview(biomeId) {
-    if (loading) return;
-    loading = true;
+  function updateUrlParams(mutator) {
+    try {
+      const url = new URL(window.location.href);
+      mutator(url.searchParams);
+      const next = url.toString();
+      if (next !== window.location.href) {
+        window.history.replaceState({}, '', next);
+      }
+    } catch {}
+  }
+
+  async function fetchOverview(biomeId, opts) {
+    const force = Boolean(opts && opts.force);
+    if (!force && activeFetchController) return null;
+    if (activeFetchController) {
+      try { activeFetchController.abort(); } catch {}
+    }
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    activeFetchController = controller;
+    const seq = ++fetchSeq;
     try {
       const targetBiome = biomeId || selectedBiomeId;
       const qs = targetBiome ? `?biomeId=${encodeURIComponent(targetBiome)}` : '';
@@ -103,9 +124,11 @@
         credentials: 'same-origin',
         cache: 'no-store',
         headers: { Accept: 'application/json' },
+        signal: controller ? controller.signal : undefined,
       });
-      if (!res.ok) return null;
+      if (!res.ok || seq !== fetchSeq) return null;
       const json = await res.json();
+      if (seq !== fetchSeq) return null;
       data = json;
       if (!selectedBiomeId && json?.activeBiomeId) {
         selectedBiomeId = json.activeBiomeId;
@@ -128,7 +151,9 @@
     } catch {
       return null;
     } finally {
-      loading = false;
+      if (activeFetchController === controller) {
+        activeFetchController = null;
+      }
     }
   }
 
@@ -196,7 +221,7 @@
       `
       : '';
 
-    root.innerHTML = `
+    const nextHtml = `
       <div class="tf-shell">
         <section class="tf-summary-strip" aria-label="本周巨物赛概览">
           <div class="tf-summary-main">
@@ -258,16 +283,17 @@
         ${historyHtml}
       </div>
     `;
-
-    root.querySelector('#tf-weekly-refresh-btn')?.addEventListener('click', () => {
-      fetchOverview(selectedBiomeId);
-    });
+    if (nextHtml !== lastWeeklyHtml || !root.firstElementChild) {
+      lastWeeklyHtml = nextHtml;
+      root.innerHTML = nextHtml;
+    }
   }
 
   // ============ 2. 世界事件 → 巨物鱼王榜（海域鱼王榜 + 全服巨物墙） ============
   function renderBiomesPanel() {
     const biomes = data?.biomes || [];
-    const activeId = data?.activeBiomeId || selectedBiomeId;
+    const activeId = selectedBiomeId || data?.activeBiomeId || '';
+    const isBiomeSwitching = Boolean(activeId && data?.activeBiomeId && activeId !== data.activeBiomeId);
     const fishList = data?.biomeFish || [];
 
     const biomeButtons = biomes.map((b) => `
@@ -276,7 +302,9 @@
       </button>
     `).join('');
 
-    const rows = fishList.length
+    const rows = isBiomeSwitching
+      ? `<tr><td colspan="4" class="tf-empty">正在读取该海域鱼王纪录…</td></tr>`
+      : fishList.length
       ? fishList.map((f) => {
           const rec = f.record;
           const mine = f.myBest;
@@ -401,7 +429,7 @@
       `
       : `<div class="tf-today-reward-empty">今日暂未触发巨物破纪录领奖，钓起「巨物」或「传奇巨物」并刷新全服纪录即可领取。</div>`;
 
-    root.innerHTML = `
+    const nextHtml = `
       <div class="tf-shell">
         <section class="tf-summary-strip" aria-label="我的巨物统计">
           <div class="tf-summary-main">
@@ -456,24 +484,52 @@
         ${bodyHtml}
       </div>
     `;
+    if (nextHtml !== lastEventHtml || !root.firstElementChild) {
+      lastEventHtml = nextHtml;
+      root.innerHTML = nextHtml;
+    }
+  }
 
-    root.querySelector('#tf-refresh-btn')?.addEventListener('click', () => {
-      fetchOverview(selectedBiomeId);
-    });
-    root.querySelectorAll('[data-tf-subtab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        activeEventSubTab = btn.getAttribute('data-tf-subtab') || 'biomes';
-        renderEventPanel();
-      });
-    });
-    root.querySelectorAll('[data-tf-biome]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const bid = btn.getAttribute('data-tf-biome');
-        if (bid && bid !== selectedBiomeId) {
-          selectedBiomeId = bid;
-          fetchOverview(bid);
+  function bindEventRootDelegation(root) {
+    if (root.dataset.tfDelegated) return;
+    root.dataset.tfDelegated = '1';
+    root.addEventListener('click', (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      if (target.closest('#tf-refresh-btn')) {
+        fetchOverview(selectedBiomeId, { force: true });
+        return;
+      }
+      const subBtn = target.closest('[data-tf-subtab]');
+      if (subBtn) {
+        const nextSub = subBtn.getAttribute('data-tf-subtab') || 'biomes';
+        if (nextSub !== activeEventSubTab) {
+          activeEventSubTab = nextSub;
+          renderEventPanel();
         }
-      });
+        return;
+      }
+      const biomeBtn = target.closest('[data-tf-biome]');
+      if (biomeBtn) {
+        const bid = biomeBtn.getAttribute('data-tf-biome');
+        if (bid && (bid !== selectedBiomeId || data?.activeBiomeId !== bid)) {
+          selectedBiomeId = bid;
+          renderEventPanel();
+          fetchOverview(bid, { force: true });
+        }
+      }
+    });
+  }
+
+  function bindWeeklyRootDelegation(root) {
+    if (root.dataset.tfDelegated) return;
+    root.dataset.tfDelegated = '1';
+    root.addEventListener('click', (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      if (target.closest('#tf-weekly-refresh-btn')) {
+        fetchOverview(selectedBiomeId, { force: true });
+      }
     });
   }
 
@@ -490,6 +546,11 @@
     const tabBar = eventsPage?.querySelector('.world-event-tabs');
     if (!eventsPage || !tabBar) return;
     isEventViewActive = true;
+    // Clear conflicting world-event URL params BEFORE dispatching tab event so observers never ping-pong
+    updateUrlParams((params) => {
+      params.delete('event');
+      params.set('tab', 'trophy-fish');
+    });
     window.dispatchEvent(new CustomEvent('reelax:world-event-tab', { detail: { active: 'trophy-fish' } }));
     tabBar.querySelectorAll('button[role="tab"]').forEach((btn) => {
       btn.setAttribute('aria-selected', btn.hasAttribute(EVENT_TAB_ATTR) ? 'true' : 'false');
@@ -499,14 +560,13 @@
     if (!root) {
       root = document.createElement('div');
       root.id = EVENT_ROOT_ID;
+      lastEventHtml = '';
       tabBar.insertAdjacentElement('afterend', root);
     }
+    bindEventRootDelegation(root);
     root.style.display = '';
-    const url = new URL(window.location.href);
-    url.searchParams.set('tab', 'trophy-fish');
-    window.history.replaceState({}, '', url.toString());
     renderEventPanel();
-    fetchOverview(selectedBiomeId);
+    fetchOverview(selectedBiomeId, { force: true });
   }
 
   function closeEventTab(restoreNative) {
@@ -514,6 +574,10 @@
     const root = document.getElementById(EVENT_ROOT_ID);
     if (root) root.style.display = 'none';
     if (restoreNative) {
+      updateUrlParams((params) => {
+        if (params.get('tab') === 'trophy-fish') params.delete('tab');
+        if (params.get('event') === 'golden-tide') params.delete('event');
+      });
       const eventsPage = document.querySelector('.events-page');
       if (eventsPage) {
         Array.from(eventsPage.children).forEach((child) => {
@@ -525,6 +589,10 @@
   }
 
   function ensureEventsTab() {
+    if (!window.location.pathname.startsWith('/events')) {
+      isEventViewActive = false;
+      return;
+    }
     const eventsPage = document.querySelector('.events-page');
     const tabBar = eventsPage?.querySelector('.world-event-tabs');
     if (!eventsPage || !tabBar) {
@@ -585,18 +653,23 @@
     if (!root) {
       root = document.createElement('div');
       root.id = TOURN_ROOT_ID;
+      lastWeeklyHtml = '';
       switcher.insertAdjacentElement('afterend', root);
     }
+    bindWeeklyRootDelegation(root);
     root.style.display = '';
-    const url = new URL(window.location.href);
-    url.searchParams.set('type', 'trophy-weekly');
-    window.history.replaceState({}, '', url.toString());
+    updateUrlParams((params) => {
+      params.set('type', 'trophy-weekly');
+    });
     renderWeeklyPanel();
-    fetchOverview(selectedBiomeId);
+    fetchOverview(selectedBiomeId, { force: true });
   }
 
   function closeWeeklyTournamentTab() {
     isWeeklyViewActive = false;
+    updateUrlParams((params) => {
+      if (params.get('type') === 'trophy-weekly') params.delete('type');
+    });
     const root = document.getElementById(TOURN_ROOT_ID);
     if (root) root.style.display = 'none';
     const tournPage = document.querySelector('.tournament-page');
@@ -606,6 +679,10 @@
   }
 
   function ensureTournamentTab() {
+    if (!window.location.pathname.startsWith('/tournaments')) {
+      isWeeklyViewActive = false;
+      return;
+    }
     const tournPage = document.querySelector('.tournament-page');
     const switcher = tournPage?.querySelector('.tournament-type-switch');
     if (!tournPage || !switcher) {
@@ -662,7 +739,24 @@
 
   function init() {
     const target = document.getElementById('root') || document.body;
-    const observer = new MutationObserver(scheduleSync);
+    const observer = new MutationObserver((records) => {
+      for (const r of records) {
+        const node = r.target;
+        if (
+          node instanceof Element
+          && (
+            node.closest(`#${EVENT_ROOT_ID}`)
+            || node.closest(`#${TOURN_ROOT_ID}`)
+            || node.closest('#golden-tide-root')
+            || node.id === TOAST_ID
+          )
+        ) {
+          continue;
+        }
+        scheduleSync();
+        return;
+      }
+    });
     observer.observe(target, { childList: true, subtree: true });
     window.addEventListener('popstate', scheduleSync);
     scheduleSync();
@@ -674,7 +768,10 @@
     }, 1500);
     window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      fetchOverview(selectedBiomeId);
+      pollTicks += 1;
+      if (isEventViewActive || isWeeklyViewActive || pollTicks % 3 === 0) {
+        fetchOverview(selectedBiomeId);
+      }
     }, 15_000);
   }
 

@@ -188,6 +188,7 @@ type WeeklyAggRow = {
   reachedScoreAt: string;
 };
 const weeklyOverviewAggCache = new Map<string, { expiresAt: number; rows: WeeklyAggRow[] }>();
+const weeklyOverviewAggInflight = new Map<string, Promise<WeeklyAggRow[]>>();
 const settledWeeklyGroupAggCache = new Map<string, WeeklyAggRow[]>();
 
 async function queryWeeklyGroupAggRows(
@@ -197,18 +198,16 @@ async function queryWeeklyGroupAggRows(
 ): Promise<WeeklyAggRow[]> {
   const aggRes = await db.execute(sql`
     SELECT
-      e.player_id,
-      COALESCE(SUM(e.points), 0)::bigint AS score,
-      COUNT(*)::int AS fish_hit_count,
-      COUNT(*) FILTER (WHERE f.rarity = 'legendary')::int AS legendary_hit_count,
-      COUNT(*) FILTER (WHERE f.rarity = 'mythic')::int AS mythic_hit_count,
-      COUNT(*) FILTER (WHERE f.rarity = 'exotic')::int AS exotic_hit_count,
-      COUNT(*) FILTER (WHERE f.rarity = 'arcane')::int AS arcane_hit_count,
-      MAX(e.caught_at) AS reached_score_at
-    FROM weekly_tournament_catch_events e
-    LEFT JOIN fish f ON f.id = e.fish_id
-    WHERE e.cycle_sequence = ${cycleSequence} AND e.group_public_id = ${groupPublicId}
-    GROUP BY e.player_id
+      s.player_id,
+      s.score::bigint AS score,
+      s.fish_hit_count::int AS fish_hit_count,
+      s.legendary_hit_count::int AS legendary_hit_count,
+      s.mythic_hit_count::int AS mythic_hit_count,
+      s.exotic_hit_count::int AS exotic_hit_count,
+      s.arcane_hit_count::int AS arcane_hit_count,
+      s.reached_score_at
+    FROM weekly_tournament_player_scores s
+    WHERE s.cycle_sequence = ${cycleSequence} AND s.group_public_id = ${groupPublicId}
   `);
   const rawRows = ((aggRes as any).rows ?? (Array.isArray(aggRes) ? aggRes : [])) as any[];
   return rawRows.map((r) => {
@@ -748,42 +747,22 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       const nowMs = Date.now();
       const cached = weeklyOverviewAggCache.get(cacheKey);
       if (cached && cached.expiresAt > nowMs) return cached.rows;
-      const aggRes = await db.execute(sql`
-        SELECT
-          e.player_id,
-          COALESCE(SUM(e.points), 0)::bigint AS score,
-          COUNT(*)::int AS fish_hit_count,
-          COUNT(*) FILTER (WHERE f.rarity = 'legendary')::int AS legendary_hit_count,
-          COUNT(*) FILTER (WHERE f.rarity = 'mythic')::int AS mythic_hit_count,
-          COUNT(*) FILTER (WHERE f.rarity = 'exotic')::int AS exotic_hit_count,
-          COUNT(*) FILTER (WHERE f.rarity = 'arcane')::int AS arcane_hit_count,
-          MAX(e.caught_at) AS reached_score_at
-        FROM weekly_tournament_catch_events e
-        LEFT JOIN fish f ON f.id = e.fish_id
-        WHERE e.cycle_sequence = ${cycleSequence} AND e.group_public_id = ${group.groupPublicId}
-        GROUP BY e.player_id
-      `);
-      const rawRows = ((aggRes as any).rows ?? (Array.isArray(aggRes) ? aggRes : [])) as any[];
-      const parsed: WeeklyAggRow[] = rawRows.map((r) => {
-        const rawDate = r.reached_score_at;
-        const iso = rawDate instanceof Date ? rawDate.toISOString() : (rawDate ? new Date(rawDate).toISOString() : weekStart.toISOString());
-        return {
-          playerId: String(r.player_id),
-          score: Number(r.score ?? 0),
-          fishHitCount: Number(r.fish_hit_count ?? 0),
-          legendaryHitCount: Number(r.legendary_hit_count ?? 0),
-          mythicHitCount: Number(r.mythic_hit_count ?? 0),
-          exoticHitCount: Number(r.exotic_hit_count ?? 0),
-          arcaneHitCount: Number(r.arcane_hit_count ?? 0),
-          reachedScoreAt: iso,
-        };
-      });
-      if (weeklyOverviewAggCache.size >= 200) {
-        const oldestKey = weeklyOverviewAggCache.keys().next().value;
-        if (oldestKey) weeklyOverviewAggCache.delete(oldestKey);
-      }
-      weeklyOverviewAggCache.set(cacheKey, { expiresAt: nowMs + 5_000, rows: parsed });
-      return parsed;
+      const inflight = weeklyOverviewAggInflight.get(cacheKey);
+      if (inflight) return inflight;
+      const promise = queryWeeklyGroupAggRows(cycleSequence, group.groupPublicId, weekStart.toISOString())
+        .then((parsed) => {
+          if (weeklyOverviewAggCache.size >= 200) {
+            const oldestKey = weeklyOverviewAggCache.keys().next().value;
+            if (oldestKey) weeklyOverviewAggCache.delete(oldestKey);
+          }
+          weeklyOverviewAggCache.set(cacheKey, { expiresAt: Date.now() + 5_000, rows: parsed });
+          return parsed;
+        })
+        .finally(() => {
+          weeklyOverviewAggInflight.delete(cacheKey);
+        });
+      weeklyOverviewAggInflight.set(cacheKey, promise);
+      return promise;
     };
     const [aggRows, allPlayers, guildMemberRows, guildRows, titleRows] = await Promise.all([
       loadAggRows(),
@@ -2764,9 +2743,9 @@ async function weeklyShopState(playerId: string) {
   if (!player) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
   await Promise.all([ensureWeeklyAvatars(), ensureWeeklyTitles()]);
   const [earnedRows, ownedAvatars, purchaseState, ownedTitles, targets, progressRows, fishRows] = await Promise.all([
-    db.select({ earnedPoints: sql<string>`COALESCE(SUM(${schema.weeklyTournamentCatchEvents.points}), 0)::bigint` })
-      .from(schema.weeklyTournamentCatchEvents)
-      .where(eq(schema.weeklyTournamentCatchEvents.playerId, playerId)),
+    db.select({ earnedPoints: sql<string>`COALESCE(SUM(${schema.weeklyTournamentPlayerScores.score}), 0)::bigint` })
+      .from(schema.weeklyTournamentPlayerScores)
+      .where(eq(schema.weeklyTournamentPlayerScores.playerId, playerId)),
     db.select().from(schema.playerAvatars).where(eq(schema.playerAvatars.playerId, playerId)),
     loadWeeklyShopPurchaseState(playerId),
     db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `player-lighthouse-titles:${playerId}`)),

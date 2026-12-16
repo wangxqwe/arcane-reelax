@@ -172,6 +172,9 @@ export function ensureTrophyFishTables(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_trophy_fish_records_biome ON trophy_fish_records (biome_id, weight_grams DESC)
       `);
       await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS idx_trophy_fish_records_player ON trophy_fish_records (player_id)
+      `);
+      await db.execute(sql`
         CREATE TABLE IF NOT EXISTS trophy_fish_player_bests (
           player_id UUID NOT NULL,
           fish_id VARCHAR(64) NOT NULL,
@@ -203,6 +206,9 @@ export function ensureTrophyFishTables(): Promise<void> {
       `);
       await db.execute(sql`
         CREATE INDEX IF NOT EXISTS idx_trophy_fish_events_created ON trophy_fish_events (created_at DESC)
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS idx_trophy_fish_events_player_created ON trophy_fish_events (player_id, created_at DESC)
       `);
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS trophy_weekly_entries (

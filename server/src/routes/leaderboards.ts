@@ -9,6 +9,7 @@ import { loadPlayerContext } from '../services/playerState.js';
 import { SYSTEM_ACCOUNT_EMAIL_DOMAIN } from '../services/officialFishBuyback.js';
 import { chinaDate } from './auth.js';
 import { loadLeaderboardExcluded } from '../services/leaderboardExclusion.js';
+import { getCachedAvatars, getCachedTitles } from '../services/staticCache.js';
 
 const nonSystemPlayerCond = sql`NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND a.email LIKE ${'%' + SYSTEM_ACCOUNT_EMAIL_DOMAIN})`;
 
@@ -92,8 +93,8 @@ export async function registerLeaderboardsRoutes(app: FastifyInstance) {
 
     const [players, avatars, titles, guildMembers, guilds, reincarnations] = await Promise.all([
       db.select().from(schema.players),
-      db.select().from(schema.avatars),
-      db.select().from(schema.titles),
+      getCachedAvatars(),
+      getCachedTitles(),
       db.select().from(schema.guildMembers),
       db.select().from(schema.guilds),
       db.select({
@@ -176,29 +177,14 @@ export async function registerLeaderboardsRoutes(app: FastifyInstance) {
 }
 
 export async function computeArcaneMaxDryCastsByPlayer(): Promise<Map<string, number>> {
-  const runs = await db.select({
-    playerId: schema.fishingRuns.playerId,
-    results: schema.fishingRuns.results,
-  }).from(schema.fishingRuns).orderBy(asc(schema.fishingRuns.startedAt), asc(schema.fishingRuns.id));
-
-  const currentByPlayer = new Map<string, number>();
+  const rows = await db.select({
+    playerId: schema.playerStats.playerId,
+    maxDry: schema.playerStats.arcaneMaxDryCasts,
+  }).from(schema.playerStats);
   const maxByPlayer = new Map<string, number>();
-
-  for (const r of runs) {
-    const arr = Array.isArray(r.results) ? (r.results as any[]) : [];
-    if (!arr.length) continue;
-    let cur = currentByPlayer.get(r.playerId) ?? 0;
-    let max = maxByPlayer.get(r.playerId) ?? 0;
-    for (const item of arr) {
-      if (item?.kind === 'fish' && item?.rarity === 'arcane') {
-        cur = 0;
-      } else {
-        cur += 1;
-        if (cur > max) max = cur;
-      }
-    }
-    currentByPlayer.set(r.playerId, cur);
-    maxByPlayer.set(r.playerId, max);
+  for (const r of rows) {
+    const v = Number(r.maxDry ?? 0);
+    if (v > 0) maxByPlayer.set(r.playerId, v);
   }
   return maxByPlayer;
 }
@@ -334,14 +320,12 @@ export async function computeLeaderboard(category: string, limit: number): Promi
     return rows.map((r) => ({ playerId: r.playerId, value: Number(r.value) }));
   }
   if (category === 'arcane_max_dry_casts') {
-    const [players, dryMap] = await Promise.all([
-      db.select({ id: schema.players.id }).from(schema.players).where(nonSystemPlayerCond),
-      computeArcaneMaxDryCastsByPlayer(),
-    ]);
-    return players
-      .map((p) => ({ playerId: p.id, value: dryMap.get(p.id) ?? 0 }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, limit);
+    const expr = sql<number>`coalesce((select ps.arcane_max_dry_casts from player_stats ps where ps.player_id = players.id), 0)::int`;
+    const rows = await db.select({
+      playerId: schema.players.id,
+      value: expr,
+    }).from(schema.players).where(nonSystemPlayerCond).orderBy(desc(expr)).limit(limit);
+    return rows.map((r) => ({ playerId: r.playerId, value: Number(r.value) }));
   }
   if (category.startsWith('weather:')) {
     const weatherId = category.slice('weather:'.length);

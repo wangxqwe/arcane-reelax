@@ -35,8 +35,16 @@
       applying = false;
     }
   };
-  const observer = new MutationObserver(apply);
-  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  let rafId = 0;
+  const scheduleApply = () => {
+    if (!config || rafId) return;
+    rafId = window.requestAnimationFrame(() => {
+      rafId = 0;
+      apply();
+    });
+  };
+  const observer = new MutationObserver(scheduleApply);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target.closest('.global-notification-copy') : null;
     if (!target || !config?.branding?.qqGroupNumber) return;

@@ -30,6 +30,7 @@ export const PERSONAL_MEDAL_BONUS: Record<string, number> = {
 export const GUILD_MIN_SCORE = 10;
 export const GUILD_FULL_BASE_SCORE = 100;
 export const GUILD_TOP_MEMBERS_CAP = 30;
+export const GUILD_TREASURY_GOLD_MULTIPLIER = 3;
 export const GUILD_TROPHY_BONUS: Record<string, number> = {
   diamond: 20,
   platinum: 16,
@@ -207,7 +208,7 @@ export function computeGuildTournamentReward(
       memberRewards,
     };
   }
-  const baseTreasury = rank === 1
+  const baseTreasury = (rank === 1
     ? 2_000_000
     : rank === 2
       ? 1_200_000
@@ -217,7 +218,7 @@ export function computeGuildTournamentReward(
           ? 500_000
           : rank <= 10
             ? 300_000
-            : 150_000;
+            : 150_000) * GUILD_TREASURY_GOLD_MULTIPLIER;
 
   let treasuryGoldReward: number;
   if (guildScore < GUILD_FULL_BASE_SCORE) {
@@ -227,7 +228,7 @@ export function computeGuildTournamentReward(
     const tier1 = Math.min(excess, 900);
     const tier2 = Math.min(Math.max(0, excess - 900), 4_000);
     const tier3 = Math.max(0, excess - 4_900);
-    const excessGold = tier1 * 1_500 + tier2 * 1_200 + tier3 * 900;
+    const excessGold = (tier1 * 1_500 + tier2 * 1_200 + tier3 * 900) * GUILD_TREASURY_GOLD_MULTIPLIER;
     treasuryGoldReward = baseTreasury + excessGold;
   }
 
@@ -405,19 +406,53 @@ export async function recordWeeklyTournamentScoresTx(tx: any, playerId: string, 
 
   // Per reelax.cn rules: weekly tournament scores per fish cast (not multiplied by fish quantity or personal/guild competition buffs).
   // Only rarity-contribution fish (legendary+) earn extra points; everything else scores 1 point per cast.
-  const events = fishCatches.map((c) => {
-    const pts = WEEKLY_RARITY_POINTS[String(c.rarity ?? 'common')] ?? 1;
-    const caughtAt = c.caughtAt ? new Date(c.caughtAt) : now;
-    return {
-      cycleSequence,
-      groupPublicId: groupRow.groupPublicId,
-      playerId,
-      fishId: c.fishId,
-      points: pts,
-      caughtAt: Number.isFinite(caughtAt.getTime()) ? caughtAt : now,
-    };
-  });
-  for (let i = 0; i < events.length; i += 1000) {
-    await tx.insert(schema.weeklyTournamentCatchEvents).values(events.slice(i, i + 1000));
+  let totalPoints = 0;
+  let fishHitCount = 0;
+  let legendaryHitCount = 0;
+  let mythicHitCount = 0;
+  let exoticHitCount = 0;
+  let arcaneHitCount = 0;
+  let latestCaughtAt = now;
+
+  for (const c of fishCatches) {
+    const rarity = String(c.rarity ?? 'common');
+    totalPoints += WEEKLY_RARITY_POINTS[rarity] ?? 1;
+    fishHitCount += 1;
+    if (rarity === 'legendary') legendaryHitCount += 1;
+    else if (rarity === 'mythic') mythicHitCount += 1;
+    else if (rarity === 'exotic') exoticHitCount += 1;
+    else if (rarity === 'arcane') arcaneHitCount += 1;
+    if (c.caughtAt) {
+      const d = new Date(c.caughtAt);
+      if (Number.isFinite(d.getTime()) && d > latestCaughtAt) latestCaughtAt = d;
+    }
   }
+
+  await tx.insert(schema.weeklyTournamentPlayerScores).values({
+    cycleSequence,
+    groupPublicId: groupRow.groupPublicId,
+    playerId,
+    score: totalPoints,
+    fishHitCount,
+    legendaryHitCount,
+    mythicHitCount,
+    exoticHitCount,
+    arcaneHitCount,
+    reachedScoreAt: latestCaughtAt,
+  }).onConflictDoUpdate({
+    target: [
+      schema.weeklyTournamentPlayerScores.cycleSequence,
+      schema.weeklyTournamentPlayerScores.groupPublicId,
+      schema.weeklyTournamentPlayerScores.playerId,
+    ],
+    set: {
+      score: sql`${schema.weeklyTournamentPlayerScores.score} + ${totalPoints}`,
+      fishHitCount: sql`${schema.weeklyTournamentPlayerScores.fishHitCount} + ${fishHitCount}`,
+      legendaryHitCount: sql`${schema.weeklyTournamentPlayerScores.legendaryHitCount} + ${legendaryHitCount}`,
+      mythicHitCount: sql`${schema.weeklyTournamentPlayerScores.mythicHitCount} + ${mythicHitCount}`,
+      exoticHitCount: sql`${schema.weeklyTournamentPlayerScores.exoticHitCount} + ${exoticHitCount}`,
+      arcaneHitCount: sql`${schema.weeklyTournamentPlayerScores.arcaneHitCount} + ${arcaneHitCount}`,
+      reachedScoreAt: sql`GREATEST(${schema.weeklyTournamentPlayerScores.reachedScoreAt}, ${latestCaughtAt})`,
+    },
+  });
 }

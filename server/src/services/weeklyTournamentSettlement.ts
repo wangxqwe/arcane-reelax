@@ -24,11 +24,10 @@ export async function loadEndedWeeklyRewardPlan(now = new Date()): Promise<Weekl
   const cycles = pending.rows.map((row) => Number(row.cycle_sequence));
   if (!cycles.length) return [];
   const result = await db.execute(sql`
-    SELECT e.cycle_sequence, e.group_public_id, e.player_id,
-           SUM(e.points)::bigint AS score, MAX(e.caught_at) AS reached_score_at
-    FROM weekly_tournament_catch_events e
-    WHERE e.cycle_sequence IN (${sql.join(cycles.map((cycle) => sql`${cycle}`), sql`, `)})
-    GROUP BY e.cycle_sequence, e.group_public_id, e.player_id
+    SELECT s.cycle_sequence, s.group_public_id, s.player_id,
+           s.score::bigint AS score, s.reached_score_at
+    FROM weekly_tournament_player_scores s
+    WHERE s.cycle_sequence IN (${sql.join(cycles.map((cycle) => sql`${cycle}`), sql`, `)})
   `);
   return buildWeeklyRewardPlan(result.rows.map((row) => ({
     cycleSequence: Number(row.cycle_sequence),

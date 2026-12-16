@@ -8,6 +8,13 @@ import { RARITY_XP_MULTIPLIERS, LEVEL_EXP_FORMULA } from '../constants.js';
 import { gearStatsAtLevel } from './gearGeneration.js';
 import { extractMagicStoneBonuses } from './magicStone.js';
 import { PERSONAL_MEDAL_BONUS, PERSONAL_MEDAL_STAT_CAP } from './tournamentScoring.js';
+import {
+  getCachedActiveArtifacts,
+  getCachedBiomes,
+  getCachedRods,
+  getCachedTournamentTrophies,
+  getCachedWeeklyTournamentMedals,
+} from './staticCache.js';
 
 export type StatBreakdown = {
   base: Record<string, number>;
@@ -46,48 +53,90 @@ export interface FullPlayerContext {
 }
 
 export async function loadPlayerContext(playerId: string, conn: any = db): Promise<FullPlayerContext> {
-  const player = (await conn.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
-  if (!player) throw new Error('player not found');
-
-  const playerRods = await conn.select().from(schema.playerRods).where(eq(schema.playerRods.playerId, playerId));
-  const gear = await conn.select().from(schema.gearItems).where(eq(schema.gearItems.ownerId, playerId));
-  const playerBiomes = await conn.select().from(schema.playerBiomes).where(eq(schema.playerBiomes.playerId, playerId));
-  const membershipRows = await conn.select().from(schema.guildMembers).where(eq(schema.guildMembers.playerId, playerId));
   const nowForBuffs = new Date();
-  const buffs = await conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, nowForBuffs)));
-  const globalBuffs = await conn.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, nowForBuffs));
-  const partyMemberRows = await conn.select().from(schema.partyBoatMembers).innerJoin(schema.partyBoats, eq(schema.partyBoatMembers.boatId, schema.partyBoats.id)).where(eq(schema.partyBoatMembers.playerId, playerId));
-  const talentRows = await conn.select().from(schema.playerTalents).where(eq(schema.playerTalents.playerId, playerId));
-  const trophyRows = await conn.select().from(schema.playerTrophies).where(eq(schema.playerTrophies.playerId, playerId));
-  const personalMedalRows = await conn.select({
-    medalType: schema.playerTournamentMedals.medalType,
-    count: sql<number>`count(*)::int`,
-  }).from(schema.playerTournamentMedals).where(eq(schema.playerTournamentMedals.playerId, playerId)).groupBy(schema.playerTournamentMedals.medalType);
-  const medalRows = await conn.select().from(schema.playerWeeklyMedals).where(eq(schema.playerWeeklyMedals.playerId, playerId));
-  const artifactRows = await conn.select().from(schema.playerArtifacts).where(eq(schema.playerArtifacts.playerId, playerId));
-  const [artifactDefs, trophyDefs, weeklyMedalDefs] = await Promise.all([
-    conn.select().from(schema.lighthouseArtifacts).where(eq(schema.lighthouseArtifacts.isActive, true)),
-    conn.select().from(schema.tournamentTrophies),
-    conn.select().from(schema.weeklyTournamentMedals),
+  const [
+    playerRows,
+    playerRods,
+    gear,
+    playerBiomes,
+    membershipRows,
+    buffs,
+    globalBuffs,
+    partyMemberRows,
+    talentRows,
+    trophyRows,
+    personalMedalRows,
+    medalRows,
+    artifactRows,
+    reincarnationRow,
+    reincarnationSettingRows,
+    arcaneTrophySettingRows,
+    artifactDefs,
+    trophyDefs,
+    weeklyMedalDefs,
+    biomesContent,
+    rodsContent,
+  ] = await Promise.all([
+    conn.select().from(schema.players).where(eq(schema.players.id, playerId)),
+    conn.select().from(schema.playerRods).where(eq(schema.playerRods.playerId, playerId)),
+    conn.select().from(schema.gearItems).where(eq(schema.gearItems.ownerId, playerId)),
+    conn.select().from(schema.playerBiomes).where(eq(schema.playerBiomes.playerId, playerId)),
+    conn.select().from(schema.guildMembers).where(eq(schema.guildMembers.playerId, playerId)),
+    conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, nowForBuffs))),
+    conn.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, nowForBuffs)),
+    conn.select().from(schema.partyBoatMembers).innerJoin(schema.partyBoats, eq(schema.partyBoatMembers.boatId, schema.partyBoats.id)).where(eq(schema.partyBoatMembers.playerId, playerId)),
+    conn.select().from(schema.playerTalents).where(eq(schema.playerTalents.playerId, playerId)),
+    conn.select().from(schema.playerTrophies).where(eq(schema.playerTrophies.playerId, playerId)),
+    conn.select({
+      medalType: schema.playerTournamentMedals.medalType,
+      count: sql<number>`count(*)::int`,
+    }).from(schema.playerTournamentMedals).where(eq(schema.playerTournamentMedals.playerId, playerId)).groupBy(schema.playerTournamentMedals.medalType),
+    conn.select().from(schema.playerWeeklyMedals).where(eq(schema.playerWeeklyMedals.playerId, playerId)),
+    conn.select().from(schema.playerArtifacts).where(eq(schema.playerArtifacts.playerId, playerId)),
+    conn.select().from(schema.playerReincarnations).where(eq(schema.playerReincarnations.playerId, playerId)),
+    conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `reincarnation:${playerId}`)),
+    conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `arcane-trophies:${playerId}`)),
+    getCachedActiveArtifacts(),
+    getCachedTournamentTrophies(),
+    getCachedWeeklyTournamentMedals(),
+    getCachedBiomes(),
+    getCachedRods(),
   ]);
-  const reincarnationRow = await conn.select().from(schema.playerReincarnations).where(eq(schema.playerReincarnations.playerId, playerId));
-  const reincarnationSetting = (await conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `reincarnation:${playerId}`)))[0];
-  const arcaneTrophySetting = (await conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `arcane-trophies:${playerId}`)))[0];
 
-  const currentBiome = (await conn.select().from(schema.biomes).where(eq(schema.biomes.id, player.currentBiomeId)))[0] ?? null;
+  const player = playerRows[0];
+  if (!player) throw new Error('player not found');
+  const reincarnationSetting = reincarnationSettingRows[0];
+  const arcaneTrophySetting = arcaneTrophySettingRows[0];
+  const currentBiome = biomesContent.find((b) => b.id === player.currentBiomeId) ?? null;
 
   let guild = null;
   let guildTotemsRows: (typeof schema.guildTotems.$inferSelect)[] = [];
   let guildTrophyRows: (typeof schema.guildTrophies.$inferSelect)[] = [];
   const membership = membershipRows[0] ?? null;
-  if (membership) {
-    const g = (await conn.select().from(schema.guilds).where(eq(schema.guilds.id, membership.guildId)))[0];
+
+  let activeParty: (typeof schema.partyBoats.$inferSelect) & { effectiveCrewCount: number } = null as never;
+
+  const [guildBundle, partyCountRow] = await Promise.all([
+    membership
+      ? Promise.all([
+          conn.select().from(schema.guilds).where(eq(schema.guilds.id, membership.guildId)),
+          conn.select().from(schema.guildTotems).where(eq(schema.guildTotems.guildId, membership.guildId)),
+          conn.select().from(schema.guildBoosts).where(eq(schema.guildBoosts.guildId, membership.guildId)),
+          conn.select().from(schema.guildTrophies).where(eq(schema.guildTrophies.guildId, membership.guildId)),
+        ])
+      : Promise.resolve(null),
+    partyMemberRows[0]
+      ? conn
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.partyBoatMembers)
+          .where(eq(schema.partyBoatMembers.boatId, partyMemberRows[0].party_boats.id))
+      : Promise.resolve(null),
+  ]);
+
+  if (guildBundle) {
+    const [gRows, ts, gbRows, gtRows] = guildBundle;
+    const g = gRows[0];
     if (g) {
-      const [ts, gbRows, gtRows] = await Promise.all([
-        conn.select().from(schema.guildTotems).where(eq(schema.guildTotems.guildId, g.id)),
-        conn.select().from(schema.guildBoosts).where(eq(schema.guildBoosts.guildId, g.id)),
-        conn.select().from(schema.guildTrophies).where(eq(schema.guildTrophies.guildId, g.id)),
-      ]);
       guildTotemsRows = ts;
       guildTrophyRows = gtRows;
       const now = new Date();
@@ -97,18 +146,12 @@ export async function loadPlayerContext(playerId: string, conn: any = db): Promi
     }
   }
 
-  let activeParty: (typeof schema.partyBoats.$inferSelect) & { effectiveCrewCount: number } = null as never;
-  if (partyMemberRows[0]) {
+  if (partyMemberRows[0] && partyCountRow) {
     const boat = partyMemberRows[0].party_boats;
-    const countRow = await conn
-      .select({ count: sql<number>`count(*)::int` })
-      .from(schema.partyBoatMembers)
-      .where(eq(schema.partyBoatMembers.boatId, boat.id));
-    activeParty = { ...boat, effectiveCrewCount: Math.max(1, Number(countRow[0]?.count ?? 1)) };
+    activeParty = { ...boat, effectiveCrewCount: Math.max(1, Number(partyCountRow[0]?.count ?? 1)) };
   }
 
   // rod stats
-  const rodsContent = await conn.select().from(schema.rods);
   const equippedRod = playerRods.find((r: any) => r.rodId === player.equippedRodId && r.isOwned) ?? null;
   const rodDef = equippedRod ? rodsContent.find((r: any) => r.id === equippedRod.rodId) : null;
   const rodStats: Record<string, number> = { strength: 0, intelligence: 0, luck: 0, endurance: 0 };

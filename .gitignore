@@ -9,6 +9,7 @@ data/
 coverage
 web/scripts/screens
 artifacts/
+release/
 
 # Local reference and capture workspaces
 apps/

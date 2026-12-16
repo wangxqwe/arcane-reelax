@@ -38,7 +38,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerLighthouseRoutes } from './routes/lighthouse.js';
 import { registerWorldBossRoutes } from './routes/worldBoss.js';
 import { startScheduledJobs } from './services/jobs.js';
-import { db } from './db/client.js';
+import { db, pool } from './db/client.js';
 import * as schema from './db/schema.js';
 import { eq, sql } from 'drizzle-orm';
 
@@ -130,6 +130,9 @@ async function recordPlayerIp(sid: string, ip: string, userAgent: string | null)
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
+const ENABLE_HTTP = process.env.ENABLE_HTTP !== 'false';
+const ENABLE_JOBS = process.env.ENABLE_JOBS !== 'false';
+const DISABLE_NODE_GZIP = process.env.DISABLE_NODE_GZIP === 'true';
 
 export async function buildServer() {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'warn' }, trustProxy: true });
@@ -149,6 +152,7 @@ export async function buildServer() {
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
+    if (DISABLE_NODE_GZIP) return payload;
     if (req.method === 'HEAD') return payload;
     const status = reply.statusCode;
     if (status < 200 || status === 204 || status === 304) return payload;
@@ -252,7 +256,9 @@ export async function buildServer() {
   await registerLighthouseRoutes(app);
   await registerWorldBossRoutes(app);
 
-  startScheduledJobs();
+  if (ENABLE_JOBS) {
+    startScheduledJobs();
+  }
 
   app.setNotFoundHandler((req, reply) => {
     if (req.method === 'GET' && req.url.startsWith('/admin') && fs.existsSync(path.join(webDistDir, 'admin.html'))) {
@@ -269,9 +275,27 @@ export async function buildServer() {
 }
 
 if (process.env.NODE_ENV !== 'test') {
-  buildServer().then((app) => {
-    app.listen({ port: PORT, host: HOST }).then(() => {
-      console.log(`Arcane Reelax server listening on http://${HOST}:${PORT}`);
+  if (ENABLE_HTTP) {
+    buildServer().then((app) => {
+      const shutdown = async () => {
+        try { await app.close(); } catch {}
+        try { await pool.end(); } catch {}
+        process.exit(0);
+      };
+      process.once('SIGTERM', () => { void shutdown(); });
+      process.once('SIGINT', () => { void shutdown(); });
+      app.listen({ port: PORT, host: HOST }).then(() => {
+        console.log(`Arcane Reelax server listening on http://${HOST}:${PORT} (jobs=${ENABLE_JOBS}, gzip=${!DISABLE_NODE_GZIP})`);
+      });
     });
-  });
+  } else if (ENABLE_JOBS) {
+    startScheduledJobs();
+    console.log('Arcane Reelax background worker started (http=false, jobs=true)');
+    const shutdown = async () => {
+      try { await pool.end(); } catch {}
+      process.exit(0);
+    };
+    process.once('SIGTERM', () => { void shutdown(); });
+    process.once('SIGINT', () => { void shutdown(); });
+  }
 }
