@@ -34,6 +34,9 @@ let tableEnsuredPromise: Promise<void> | null = null;
 export async function ensureCustomAvatarTable(): Promise<void> {
   if (!tableEnsuredPromise) {
     tableEnsuredPromise = (async () => {
+      const check = await db.execute(sql`SELECT to_regclass('public.player_custom_avatars') AS reg`);
+      const reg = (check as any)?.rows?.[0]?.reg;
+      if (reg) return;
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS "player_custom_avatars" (
           "id" varchar(64) PRIMARY KEY NOT NULL,
