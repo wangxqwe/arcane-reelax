@@ -18,6 +18,7 @@ import { playerProbabilityKey, ensurePlayerProbabilityOverrides, FISH_RARITY_WEI
 import { adminFishGrantInput, grantFishToPlayer } from '../services/adminFishGrant.js';
 import { extendConvenienceEntitlementsForLighthouseTx } from '../services/lighthouseConvenience.js';
 import { getAdminPlayerInspector, updateAdminPlayerAttributes, updateAdminPlayerGear } from '../services/adminPlayerInspector.js';
+import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
   EVENT_BUFF_TYPES,
   activateEventBuff,
@@ -305,14 +306,21 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       })
       .from(schema.players)
       .innerJoin(schema.accounts, eq(schema.players.accountId, schema.accounts.id));
-    const filtered = rows
+    const matched = rows
       .filter((r) =>
         !r.email.endsWith('@bot.reelax.local') &&
         !r.email.endsWith('@system.reelax.local') &&
         (r.nickname.toLowerCase().includes(q) || String(r.publicId).includes(q)),
       )
-      .slice(0, limit)
-      .map((r) => ({ id: r.id, publicId: r.publicId, nickname: r.nickname, level: r.level }));
+      .slice(0, limit);
+    const reincMap = await loadReincarnationRoundMap(matched.map((r) => r.id));
+    const filtered = matched.map((r) => ({
+      id: r.id,
+      publicId: r.publicId,
+      nickname: r.nickname,
+      level: r.level,
+      reincarnationRound: reincMap.get(r.id) ?? 0,
+    }));
     return { players: filtered };
   });
 
@@ -1485,11 +1493,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       conds.push(sql`EXISTS (SELECT 1 FROM guild_members gm WHERE gm.player_id = ${schema.players.id} AND gm.guild_id = ${guildId})`);
     }
 
-    const [rows, totalRow, memberships, guilds] = await Promise.all([
+    const [rows, totalRow, memberships, guilds, reincMap] = await Promise.all([
       db.select().from(schema.players).where(and(...conds)).orderBy(desc(schema.players.level), asc(schema.players.publicId)).limit(limit).offset((page - 1) * limit),
       db.select({ count: sql<number>`count(*)::int` }).from(schema.players).where(and(...conds)),
       db.select().from(schema.guildMembers),
       db.select({ id: schema.guilds.id, name: schema.guilds.name, tag: schema.guilds.tag }).from(schema.guilds),
+      loadReincarnationRoundMap(),
     ]);
     const guildMap = new Map(guilds.map((g) => [g.id, g]));
     const memberGuildMap = new Map(memberships.map((m) => [m.playerId, guildMap.get(m.guildId) ?? null]));
@@ -1502,6 +1511,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           publicId: p.publicId,
           nickname: p.nickname,
           level: p.level,
+          reincarnationRound: reincMap.get(p.id) ?? 0,
           gold: p.gold,
           currentBiomeId: p.currentBiomeId,
           totalCasts: p.totalCasts,
@@ -1823,7 +1833,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const orderIds = [...new Set(tradeRows.flatMap((t) => [t.sellerOrderId, t.buyerOrderId]).filter((id): id is string => !!id))];
     const playerIds = [...new Set(tradeRows.flatMap((t) => [t.sellerId, t.buyerId]).filter(Boolean))];
 
-    const [orderRows, playerRows, bannedRows] = await Promise.all([
+    const [orderRows, playerRows, bannedRows, reincMap] = await Promise.all([
       orderIds.length ? db.select().from(schema.marketOrders).where(inArray(schema.marketOrders.id, orderIds)) : Promise.resolve([]),
       playerIds.length ? db.select({
         id: schema.players.id,
@@ -1835,6 +1845,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         marketAccessStatus: schema.players.marketAccessStatus,
       }).from(schema.players).where(inArray(schema.players.id, playerIds)) : Promise.resolve([]),
       playerIds.length ? db.select().from(schema.bannedPlayers).where(inArray(schema.bannedPlayers.playerId, playerIds)) : Promise.resolve([]),
+      loadReincarnationRoundMap(playerIds),
     ]);
 
     const gearIds = [...new Set(orderRows.map((o) => o.gearId).filter((id): id is string => !!id))];
@@ -1887,6 +1898,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           publicId: seller?.publicId ?? 0,
           nickname: seller?.nickname ?? t.sellerId.slice(0, 8),
           level: seller?.level ?? 0,
+          reincarnationRound: reincMap.get(t.sellerId) ?? 0,
           gold: Number(seller?.gold ?? 0),
           goldPenaltyTotal: Number(seller?.goldPenaltyTotal ?? 0),
           marketAccessStatus: seller?.marketAccessStatus ?? 'enabled',
@@ -1897,6 +1909,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           publicId: buyer?.publicId ?? 0,
           nickname: buyer?.nickname ?? t.buyerId.slice(0, 8),
           level: buyer?.level ?? 0,
+          reincarnationRound: reincMap.get(t.buyerId) ?? 0,
           gold: Number(buyer?.gold ?? 0),
           goldPenaltyTotal: Number(buyer?.goldPenaltyTotal ?? 0),
           marketAccessStatus: buyer?.marketAccessStatus ?? 'enabled',

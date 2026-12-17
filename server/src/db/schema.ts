@@ -383,6 +383,17 @@ export const playerAvatars = pgTable('player_avatars', {
   unlockedAt: timestamp('unlocked_at').notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.playerId, t.avatarId] })]);
 
+export const playerCustomAvatars = pgTable('player_custom_avatars', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  mimeType: varchar('mime_type', { length: 32 }).notNull().default('image/webp'),
+  width: integer('width').notNull().default(256),
+  height: integer('height').notNull().default(256),
+  sizeBytes: integer('size_bytes').notNull().default(0),
+  dataBase64: text('data_base64').notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (t) => [index('player_custom_avatars_player_idx').on(t.playerId)]);
+
 export const fishingRuns = pgTable('fishing_runs', {
   id: uuid('id').primaryKey().defaultRandom(),
   playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),

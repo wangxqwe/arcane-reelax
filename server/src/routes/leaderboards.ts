@@ -408,11 +408,13 @@ async function getCachedRankingsBoards() {
 }
 
 export async function computePlayerRankings(playerId: string) {
-  const [player, cached] = await Promise.all([
+  const [player, reincRow, cached] = await Promise.all([
     db.select().from(schema.players).where(eq(schema.players.id, playerId)).then((r) => r[0]),
+    db.select({ round: schema.playerReincarnations.round }).from(schema.playerReincarnations).where(eq(schema.playerReincarnations.playerId, playerId)).then((r) => r[0]),
     getCachedRankingsBoards(),
   ]);
   if (!player) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
+  const reincarnationRound = Number(reincRow?.round ?? 0);
 
   const { weatherCategories, rarityCategories, boards } = cached;
 
@@ -426,6 +428,7 @@ export async function computePlayerRankings(playerId: string) {
       return {
         category,
         value: Number(player.level),
+        reincarnationRound,
         rank: idx >= 0 ? idx + 1 : 1,
         currentExperience: Number(player.experience),
         experienceToNextLevel: LEVEL_EXP_FORMULA(player.level),

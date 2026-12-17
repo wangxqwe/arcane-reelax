@@ -7,13 +7,14 @@ const dist = path.join(root, 'dist');
 let index = fs.readFileSync(path.join(recovered, 'index.html'), 'utf8');
 index = index.replaceAll('https://static.reelax.cn', '');
 index = index.replace(/<link rel="canonical"[^>]*>/i, '');
-index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261214-4');
+index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261217-3');
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261215-1"></script>\n</body>');
-if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261214-12" />\n</head>');
+if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261217-1" />\n</head>');
 if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261215-1"></script>\n</body>');
 if (!index.includes('/crystal-exchange.js')) index = index.replace('</body>', '  <script src="/crystal-exchange.js?v=20261214-1"></script>\n</body>');
 if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261215-1"></script>\n</body>');
 if (!index.includes('/bait-workshop.js')) index = index.replace('</body>', '  <script src="/bait-workshop.js?v=20261214-6"></script>\n</body>');
+if (!index.includes('/custom-avatar.js')) index = index.replace('</body>', '  <script src="/custom-avatar.js?v=20261217-2"></script>\n</body>');
 fs.writeFileSync(path.join(dist, 'index.html'), index);
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
@@ -113,8 +114,32 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
         'e.jsx("p",{children:"当前钓鱼结算使用的九个经验分区"})',
       )
       .replace(
+        'e.jsxs("small",{children:["等级 ",p.applicantLevel," · 申请时间：",e.jsx("time",{dateTime:p.createdAt,children:da(p.createdAt)})]})',
+        'e.jsxs("small",{children:[e.jsx(Lw,{count:p.applicantReincarnationRound??p.reincarnationRound}),"等级 ",p.applicantLevel," · 申请时间：",e.jsx("time",{dateTime:p.createdAt,children:da(p.createdAt)})]})',
+      )
+      .replace(
+        'e.jsx(mt,{identity:{publicId:n.publicId,nickname:n.nickname,guildTag:n.guildTag,equippedTitle:n.equippedTitle,nameStyle:n.nameStyle},showAvatar:!1})',
+        'e.jsx(mt,{identity:{publicId:n.publicId,nickname:n.nickname,guildTag:n.guildTag,level:n.level,reincarnationRound:n.reincarnationRound,equippedTitle:n.equippedTitle,nameStyle:n.nameStyle},showAvatar:!1})',
+      )
+      .replace(
+        'e.jsxs("dd",{children:[e.jsx("strong",{children:l.value.toLocaleString("zh-CN")}),e.jsx("span",{children:l.rank===null?"-":`(#${l.rank.toLocaleString("zh-CN")})`})]})',
+        'e.jsxs("dd",{children:[e.jsxs("strong",{className:l.category==="level"?"profile-level-metric-value":void 0,children:[l.category==="level"?e.jsx(Lw,{count:l.reincarnationRound}):null,l.value.toLocaleString("zh-CN")]}),e.jsx("span",{children:l.rank===null?"-":`(#${l.rank.toLocaleString("zh-CN")})`})]})',
+      )
+      .replace(
+        'function yG({level:t,rankings:n}){const i=n.status==="generating"?void 0:n.playerStatistics.find(o=>o.category==="level"),r=t>=iS,l=r?100:i?.experienceToNextLevel?Math.min(100,(i.currentExperience??0)/i.experienceToNextLevel*100):0;return e.jsxs("div",{className:"profile-level-line",children:[e.jsxs("span",{children:[e.jsx(Cc,{"aria-hidden":"true"}),"等级 ",t.toLocaleString("zh-CN")]}),',
+        'function yG({level:t,reincarnationRound:d,rankings:n}){const i=n.status==="generating"?void 0:n.playerStatistics.find(o=>o.category==="level"),r=t>=iS,l=r?100:i?.experienceToNextLevel?Math.min(100,(i.currentExperience??0)/i.experienceToNextLevel*100):0,h=d??i?.reincarnationRound??0;return e.jsxs("div",{className:"profile-level-line",children:[e.jsxs("span",{children:[e.jsx(Cc,{"aria-hidden":"true"}),e.jsx(Lw,{count:h}),"等级 ",t.toLocaleString("zh-CN")]}),',
+      )
+      .replace(
+        'e.jsx(yG,{level:h.data.identity.level,rankings:m.data.rankings})',
+        'e.jsx(yG,{level:h.data.identity.level,reincarnationRound:h.data.identity.reincarnationRound,rankings:m.data.rankings})',
+      )
+      .replace(
+        'g=Be({mutationFn:()=>ee("/api/player-profile/avatar",{method:"PUT",body:{avatarId:i}}),onSuccess:b=>nx(n,b)});',
+        'g=Be({mutationFn:()=>ee("/api/player-profile/avatar",{method:"PUT",body:{avatarId:i}}),onSuccess:b=>nx(n,b)});x.useEffect(()=>{const f=b=>{nx(n,b);if(typeof b?.relics==="number"){n.setQueryData(Ye().queryKey,u=>u&&{...u,player:{...u.player,relics:b.relics}});n.setQueryData(Bc,u=>u&&{...u,relics:b.relics})}if(b?.identity?.avatar?.id)r(b.identity.avatar.id)};window.__REELAX_SYNC_AVATAR_IDENTITY__=f;return()=>{if(window.__REELAX_SYNC_AVATAR_IDENTITY__===f)delete window.__REELAX_SYNC_AVATAR_IDENTITY__}},[n]);',
+      )
+      .replace(
         'const NS=[{version:"0.26.1",releasedAt:"2026-10-26",',
-        'const NS=[{version:"0.7.1",releasedAt:"2026-12-14",title:"特制鱼饵工坊上线与巨物称重体系优化",summary:"商店新增「鱼饵工坊」支持分解多余鱼获提炼鱼肉精粹并合成 4 种策略特制鱼饵；同步优化巨物称重概率、统一巨物破纪录无上限奖励，并将每周巨物赛移入赛事页。",changes:[{kind:"feature",description:"商店新增「鱼饵工坊」：可将背包内普通~传说未锁定鱼获一键分解为鱼肉精粹，合成「巨物诱饵」「聚宝诱饵」「顿悟诱饵」「寻秘诱饵」，独立于常规鱼饵叠加生效并在钓鱼页一键切换。"},{kind:"feature",description:"钓鱼页「最新鱼获」卡片新增鱼重量与品相展示；「每周巨物赛」移至赛事页独立分页，世界事件「巨物鱼王榜」聚焦海域鱼王纪录与全服巨物墙。"},{kind:"improvement",description:"巨物破纪录即时奖励改为钓起巨物或传奇巨物并刷新全服纪录时统一发放（神话结晶×1 + 传说结晶×2 + 灯塔抽奖×1 + 炉岩碳×3），去除每日领奖次数限制，并展示个人当日领奖明细。"},{kind:"improvement",description:"调整称重为每杆 1 次并优化巨物/传奇巨物触发概率，避免多鱼数量异常放大爆率；全服破纪录播报降噪并下移悬浮弹窗位置。"}]},{version:"0.7.0",releasedAt:"2026-12-14",title:"巨物称重、海域鱼王榜与结晶兑换上线",summary:"新增「巨物称重 & 海域鱼王榜」与每周巨物锦标赛、商店「结晶兑换」、千金引潮多地图与积分商店，并修复多项体验与数值问题。",changes:[{kind:"feature",description:"世界事件新增「巨物鱼王榜」：每次抛竿均会称重并划分普通/肥硕/巨物/传奇巨物 4 档品相，刷新全服鱼种纪录可获即时奖励并全服播报。"},{kind:"feature",description:"新增「每周巨物锦标赛」：每周自动轮换目标鱼种，比拼单条最重体重，周日 23:59 自动结算发放奇异/神话/传说结晶、灯塔抽奖、碎片礼盒与炉岩碳奖励。"},{kind:"feature",description:"商店 → 兑换新增「结晶兑换」：支持 7 传说结晶 → 1 神话结晶、5 神话结晶 → 1 奇异结晶、1 奇异结晶 → 4 神话结晶，无每周额度限制。"},{kind:"feature",description:"千金引潮支持多地图同时开启，新增排名积分与积分兑换商店，并优化分段钓位概率与冷却机制。"},{kind:"fix",description:"修复千金引潮面板按钮无法点击、转生等级排行榜排序、转生魔法石词条与拆卸异常等问题。"}]},{version:"0.26.1",releasedAt:"2026-10-26",',
+        'const NS=[{version:"0.7.2",releasedAt:"2026-12-17",title:"自定义头像上线、全站转生显示与公会赛奖励提升",summary:"新增自定义头像上传与服务端自动压缩（首次免费，后续每次修改消耗 1,000 遗物）；全站所有等级展示统一补齐转生徽章；公会赛金库金币奖励提升至 3 倍，并修复巨物鱼王榜操作卡死与高并发卡顿问题。",changes:[{kind:"feature",description:"新增自定义头像功能：可在「个人主页 → 编辑资料 → 头像」上传 JPG / PNG / WebP / GIF（≤ 2 MB、64×64 ~ 2048×2048），服务端自动居中裁切并压缩为 256×256 WebP；首次上传免费，之后每次修改消耗 1,000 遗物，已上传与自带头像间切换免费。"},{kind:"improvement",description:"全站所有显示等级的位置统一展示转生等级：补齐个人主页等级条与统计项、个人赛/公会赛/周赛榜、公会名录与入会申请、船队名录与成员、世界 BOSS、奥秘献祭、每日签到榜及全服播报等转生徽章。"},{kind:"improvement",description:"公会赛金库金币奖励大幅提升至 3 倍，回馈积极参与公会赛事的成员。"},{kind:"fix",description:"修复巨物鱼王榜与千金引潮页面操作时偶发卡死的问题，并全面优化服务端多进程并发与数据库查询性能。"}]},{version:"0.7.1",releasedAt:"2026-12-14",title:"特制鱼饵工坊上线与巨物称重体系优化",summary:"商店新增「鱼饵工坊」支持分解多余鱼获提炼鱼肉精粹并合成 4 种策略特制鱼饵；同步优化巨物称重概率、统一巨物破纪录无上限奖励，并将每周巨物赛移入赛事页。",changes:[{kind:"feature",description:"商店新增「鱼饵工坊」：可将背包内普通~传说未锁定鱼获一键分解为鱼肉精粹，合成「巨物诱饵」「聚宝诱饵」「顿悟诱饵」「寻秘诱饵」，独立于常规鱼饵叠加生效并在钓鱼页一键切换。"},{kind:"feature",description:"钓鱼页「最新鱼获」卡片新增鱼重量与品相展示；「每周巨物赛」移至赛事页独立分页，世界事件「巨物鱼王榜」聚焦海域鱼王纪录与全服巨物墙。"},{kind:"improvement",description:"巨物破纪录即时奖励改为钓起巨物或传奇巨物并刷新全服纪录时统一发放（神话结晶×1 + 传说结晶×2 + 灯塔抽奖×1 + 炉岩碳×3），去除每日领奖次数限制，并展示个人当日领奖明细。"},{kind:"improvement",description:"调整称重为每杆 1 次并优化巨物/传奇巨物触发概率，避免多鱼数量异常放大爆率；全服破纪录播报降噪并下移悬浮弹窗位置。"}]},{version:"0.7.0",releasedAt:"2026-12-14",title:"巨物称重、海域鱼王榜与结晶兑换上线",summary:"新增「巨物称重 & 海域鱼王榜」与每周巨物锦标赛、商店「结晶兑换」、千金引潮多地图与积分商店，并修复多项体验与数值问题。",changes:[{kind:"feature",description:"世界事件新增「巨物鱼王榜」：每次抛竿均会称重并划分普通/肥硕/巨物/传奇巨物 4 档品相，刷新全服鱼种纪录可获即时奖励并全服播报。"},{kind:"feature",description:"新增「每周巨物锦标赛」：每周自动轮换目标鱼种，比拼单条最重体重，周日 23:59 自动结算发放奇异/神话/传说结晶、灯塔抽奖、碎片礼盒与炉岩碳奖励。"},{kind:"feature",description:"商店 → 兑换新增「结晶兑换」：支持 7 传说结晶 → 1 神话结晶、5 神话结晶 → 1 奇异结晶、1 奇异结晶 → 4 神话结晶，无每周额度限制。"},{kind:"feature",description:"千金引潮支持多地图同时开启，新增排名积分与积分兑换商店，并优化分段钓位概率与冷却机制。"},{kind:"fix",description:"修复千金引潮面板按钮无法点击、转生等级排行榜排序、转生魔法石词条与拆卸异常等问题。"}]},{version:"0.26.1",releasedAt:"2026-10-26",',
       );
     fs.writeFileSync(path.join(dist, 'assets', file), content);
   } else {

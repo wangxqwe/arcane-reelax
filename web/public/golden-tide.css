@@ -1557,3 +1557,19 @@
     border-top: 1px solid var(--divider);
   }
 }
+
+/* Reincarnation badge alignment in profile & guild views + full-bleed custom avatar framing */
+.profile-level-metric-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.profile-level-line .reincarnation-badge > svg {
+  width: 100%;
+  height: 100%;
+}
+.player-name-avatar img[src*="/api/avatars/custom:"] {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

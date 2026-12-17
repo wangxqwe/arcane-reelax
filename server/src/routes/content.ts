@@ -17,6 +17,7 @@ import { withPlayerLock } from '../services/playerLock.js';
 import { settleAllRunsTx, buildFishingState, summarizeSettlement, startFishingRunTx } from './fishing.js';
 import { syncAchievementProgress } from '../services/achievements.js';
 import { computeRareFishHardPity, loadPityReductionPercent, loadPlayerPityState } from '../services/rareFishPity.js';
+import { getCustomAvatarImage, isCustomAvatarId } from '../services/customAvatar.js';
 
 let bootstrapCache: { expiresAt: number; json: string; gz: Buffer; etag: string } | null = null;
 
@@ -48,6 +49,18 @@ async function getAvatarImageMaps() {
 export async function registerContentRoutes(app: FastifyInstance) {
   app.get('/api/avatars/:avatarId/image', async (req, reply) => {
     const avatarId = String((req.params as any).avatarId || 'moonfall-scout');
+    if (isCustomAvatarId(avatarId)) {
+      const custom = await getCustomAvatarImage(avatarId);
+      if (custom) {
+        return reply
+          .header('Content-Type', custom.mimeType)
+          .header('Cache-Control', 'public, max-age=31536000, immutable')
+          .header('X-Content-Type-Options', 'nosniff')
+          .send(custom.buffer);
+      }
+      const fallbackMaps = await getAvatarImageMaps();
+      return reply.redirect(fallbackMaps.avatars.get('moonfall-scout') ?? '/fish/b_001_common_01.90188ba7bdd6cf23.webp');
+    }
     if (/^(?:13000000|14000000)-/.test(avatarId)) return reply.redirect(`/avatars/${avatarId}.webp`);
     const maps = await getAvatarImageMaps();
     const mappedAvatar = maps.avatars.get(avatarId);

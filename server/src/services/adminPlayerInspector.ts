@@ -27,7 +27,13 @@ export async function getAdminPlayerInspector(playerId: string) {
     const context = await loadPlayerContext(playerId, tx);
     const values = attributeValues(player);
     return {
-      player: { id: player.id, publicId: player.publicId, nickname: player.nickname, level: player.level },
+      player: {
+        id: player.id,
+        publicId: player.publicId,
+        nickname: player.nickname,
+        level: player.level,
+        reincarnationRound: Number(context.reincarnation?.round ?? 0),
+      },
       attributes: { version: inspectorVersion(values), values, effective: context.stats.total, breakdown: context.stats },
       gear: {
         slots: ADMIN_GEAR_SLOTS, rarities: ADMIN_GEAR_RARITIES,

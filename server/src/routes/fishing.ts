@@ -28,6 +28,7 @@ import {
 } from '../services/arcaneGuidance.js';
 import { tryClaimGoldenTideForCastBatchTx } from '../services/goldenTide.js';
 import { recordTrophyCatchesTx } from '../services/trophyFish.js';
+import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
   loadPlayerSpecialBaitState,
   savePlayerSpecialBaitState,
@@ -2663,6 +2664,7 @@ async function currentGlobalNotification(conn: any = db) {
   });
   if (!n) return null;
   const player = (await conn.select().from(schema.players).where(eq(schema.players.id, n.playerId)))[0];
+  const reincMap = player ? await loadReincarnationRoundMap([player.id], conn) : new Map<string, number>();
   const fishRow = n.fishId ? fishMap.get(n.fishId) : null;
   const isGuidance = n.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
   return {
@@ -2675,6 +2677,7 @@ async function currentGlobalNotification(conn: any = db) {
       nickname: player.nickname,
       guildTag: null,
       level: player.level,
+      reincarnationRound: reincMap.get(player.id) ?? 0,
       avatar: { id: player.avatarId || 'moonfall-scout', name: player.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${player.avatarId || 'moonfall-scout'}/image`, isActive: true },
       equippedTitle: null,
       nameStyle: { mode: player.nameStyleMode ?? 'default', colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },

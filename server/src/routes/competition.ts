@@ -27,6 +27,7 @@ import { eq, and, sql, desc, asc, inArray, lt } from 'drizzle-orm';
 import { requireAuth } from '../services/auth.js';
 import { AppError } from '../util/errors.js';
 import { parseOffsetCursor, paginateSlice, finalizePage } from '../util/pagination.js';
+import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import { chinaDate } from './auth.js';
 import { withPlayerLock } from '../services/playerLock.js';
 import { ensureNextMasteryTarget, recomputePlayerBiomeMastery } from '../services/mastery.js';
@@ -268,11 +269,12 @@ async function buildWeeklyHistoryItems(
   }));
 
   const pids = [...allPlayerIds];
-  const [players, guildMemberRows, guildRows, titleRows] = await Promise.all([
+  const [players, guildMemberRows, guildRows, titleRows, reincMap] = await Promise.all([
     pids.length ? db.select().from(schema.players).where(inArray(schema.players.id, pids)) : Promise.resolve([]),
     pids.length ? db.select().from(schema.guildMembers).where(inArray(schema.guildMembers.playerId, pids)) : Promise.resolve([]),
     db.select().from(schema.guilds),
     db.select().from(schema.titles),
+    loadReincarnationRoundMap(pids),
   ]);
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const guildTagById = new Map(guildRows.map((g) => [g.id, g.tag]));
@@ -308,6 +310,8 @@ async function buildWeeklyHistoryItems(
         publicId: p?.publicId ?? 0,
         nickname: p?.nickname ?? '匿名钓手',
         guildTag: guildTagByPlayer.get(agg.playerId) ?? null,
+        level: p?.level ?? 0,
+        reincarnationRound: reincMap.get(agg.playerId) ?? 0,
         avatar: {
           id: p?.avatarId ?? 'moonfall-scout',
           name: p?.avatarId ?? 'moonfall-scout',
@@ -515,7 +519,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const requestedGroup = typeof (req.query as any)?.group === 'string' ? String((req.query as any).group) : null;
     const t = (await db.select().from(schema.tournaments).where(eq(schema.tournaments.id, tournamentId)))[0];
     if (!t) throw new AppError('TOURNAMENT_NOT_FOUND', '赛事不存在。');
-    const [regs, players, allFish, catchStats, reincRows, guildTagByPlayer] = await Promise.all([
+    const [regs, players, allFish, catchStats, reincMap, guildTagByPlayer] = await Promise.all([
       db.select().from(schema.tournamentRegistrations).where(eq(schema.tournamentRegistrations.tournamentId, tournamentId)),
       db.select().from(schema.players),
       db.select().from(schema.fish),
@@ -526,10 +530,10 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         points: sql<number>`sum(${schema.tournamentCatchEvents.points})::int`,
       }).from(schema.tournamentCatchEvents).where(eq(schema.tournamentCatchEvents.tournamentId, tournamentId))
         .groupBy(schema.tournamentCatchEvents.playerId, schema.tournamentCatchEvents.fishId),
-      db.select().from(schema.playerReincarnations).where(eq(schema.playerReincarnations.playerId, player.id)),
+      loadReincarnationRoundMap(),
       loadGuildTagByPlayer(),
     ]);
-    const reincRound = Number(reincRows[0]?.round ?? 0);
+    const reincRound = reincMap.get(player.id) ?? 0;
     const myReg = regs.find((r) => r.playerId === player.id);
     const pMap = new Map(players.map((p) => [p.id, p]));
     const fishMap = new Map(allFish.map((f) => [f.id, f]));
@@ -560,7 +564,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         avatar: { id: p?.avatarId ?? 'moonfall-scout', name: p?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
         equippedTitle: null,
         level: p?.level ?? 0,
-        reincarnationRound: 0,
+        reincarnationRound: reincMap.get(r.playerId) ?? 0,
         nameStyle: { mode: p?.nameStyleMode ?? 'default', colors: p?.nameStyleColors ?? [], angle: p?.nameStyleAngle ?? undefined },
         groupId: r.groupId,
         score: Number(r.score ?? 0),
@@ -619,13 +623,14 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const q = (req.query ?? {}) as any;
     const limit = Math.min(30, Math.max(1, Number(q.limit ?? 20)));
     const offset = q.cursor ? parseOffsetCursor(q.cursor) : (Math.max(1, Number(q.page ?? 1)) - 1) * limit;
-    const [rawRows, allBiomes, allRegs, allPlayers, allFish, guildTagByPlayer] = await Promise.all([
+    const [rawRows, allBiomes, allRegs, allPlayers, allFish, guildTagByPlayer, reincMap] = await Promise.all([
       db.select().from(schema.tournaments).where(and(eq(schema.tournaments.type, 'personal'), eq(schema.tournaments.status, 'completed'))).orderBy(desc(schema.tournaments.startAt), asc(schema.tournaments.id)).limit(limit + 1).offset(offset),
       db.select().from(schema.biomes),
       db.select().from(schema.tournamentRegistrations),
       db.select().from(schema.players),
       db.select().from(schema.fish),
       loadGuildTagByPlayer(),
+      loadReincarnationRoundMap(),
     ]);
     const { items: rows, nextCursor } = finalizePage(rawRows, offset, limit);
     const biomeMap = new Map(allBiomes.map((b) => [b.id, b]));
@@ -659,7 +664,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
             avatar: { id: p?.avatarId ?? 'moonfall-scout', name: p?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
             equippedTitle: null,
             level: p?.level ?? 0,
-            reincarnationRound: 0,
+            reincarnationRound: reincMap.get(r.playerId) ?? 0,
             nameStyle: { mode: p?.nameStyleMode ?? 'default', colors: p?.nameStyleColors ?? [], angle: p?.nameStyleAngle ?? undefined },
             score: Number(r.score ?? 0),
             targets: baseTargets,
@@ -764,12 +769,13 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       weeklyOverviewAggInflight.set(cacheKey, promise);
       return promise;
     };
-    const [aggRows, allPlayers, guildMemberRows, guildRows, titleRows] = await Promise.all([
+    const [aggRows, allPlayers, guildMemberRows, guildRows, titleRows, reincMap] = await Promise.all([
       loadAggRows(),
       db.select().from(schema.players),
       db.select().from(schema.guildMembers),
       db.select().from(schema.guilds),
       db.select().from(schema.titles),
+      loadReincarnationRoundMap(),
     ]);
     const guildTagById = new Map(guildRows.map((g) => [g.id, g.tag]));
     const guildTagByPlayer = new Map(guildMemberRows.map((gm) => [gm.playerId, guildTagById.get(gm.guildId) ?? null]));
@@ -805,6 +811,8 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         publicId: p?.publicId ?? 0,
         nickname: p?.nickname ?? '匿名钓手',
         guildTag: guildTagByPlayer.get(pid) ?? null,
+        level: p?.level ?? 0,
+        reincarnationRound: reincMap.get(pid) ?? 0,
         avatar: { id: p?.avatarId ?? 'moonfall-scout', name: p?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
         equippedTitle: title ? {
           id: title.id,
@@ -1033,7 +1041,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     if (!pageRows.length) return { items: [], nextCursor: null, serverTime: new Date().toISOString() };
 
     const tournamentIds = [...new Set(pageRows.map((row) => row.t.id))];
-    const [trophyRows, catchRows, allPlayers] = await Promise.all([
+    const [trophyRows, catchRows, allPlayers, reincMap] = await Promise.all([
       db.select().from(schema.guildTrophies).where(and(
         eq(schema.guildTrophies.guildId, myMembership.guildId),
         inArray(schema.guildTrophies.tournamentId, tournamentIds),
@@ -1048,6 +1056,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         inArray(schema.tournamentCatchEvents.tournamentId, tournamentIds),
       )).groupBy(schema.tournamentCatchEvents.tournamentId, schema.tournamentCatchEvents.groupId, schema.tournamentCatchEvents.playerId),
       db.select().from(schema.players),
+      loadReincarnationRoundMap(),
     ]);
     const pMap = new Map(allPlayers.map((p) => [p.id, p]));
 
@@ -1082,7 +1091,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
           level: p?.level ?? 0,
           avatar: { id: p?.avatarId ?? 'moonfall-scout', name: p?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
           equippedTitle: null,
-          reincarnationRound: 0,
+          reincarnationRound: reincMap.get(m.playerId) ?? 0,
           nameStyle: { mode: p?.nameStyleMode ?? 'default', colors: p?.nameStyleColors ?? [], angle: p?.nameStyleAngle ?? undefined },
           isMe: m.playerId === player.id,
           contributionScore: Number(m.contributionScore ?? 0),
@@ -1267,7 +1276,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const limit = Math.min(100, Math.max(1, Number(q.limit ?? 35)));
     const myMembership = (await db.select().from(schema.guildMembers).where(eq(schema.guildMembers.playerId, player.id)))[0];
     if (!myMembership) return { items: [], guildTag: null, nextCursor: null, serverTime: new Date().toISOString() };
-    const [g, tournament, members, stats, memberPlayers, allFish] = await Promise.all([
+    const [g, tournament, members, stats, memberPlayers, allFish, reincMap] = await Promise.all([
       db.select().from(schema.guilds).where(eq(schema.guilds.id, myMembership.guildId)),
       db.select().from(schema.tournaments).where(eq(schema.tournaments.id, tournamentId)),
       db.select().from(schema.guildMembers).where(eq(schema.guildMembers.guildId, myMembership.guildId)),
@@ -1283,6 +1292,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       )).groupBy(schema.tournamentCatchEvents.playerId, schema.tournamentCatchEvents.groupId, schema.tournamentCatchEvents.fishId),
       db.select().from(schema.players),
       db.select().from(schema.fish),
+      loadReincarnationRoundMap(),
     ]);
     const tRow = tournament[0];
     const configs = tRow ? resolveGroupConfigs(tRow as any) : {};
@@ -1317,7 +1327,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         level: p?.level ?? 0,
         avatar: { id: p?.avatarId ?? 'moonfall-scout', name: p?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
         equippedTitle: null,
-        reincarnationRound: 0,
+        reincarnationRound: reincMap.get(row.member.playerId) ?? 0,
         isMe: row.member.playerId === player.id,
         contributionScore: row.contributionScore,
         targets: rawTargets.map((tg) => {
@@ -1353,9 +1363,10 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     if (!round) {
       return { resourceType, items: [], currentPlayer: null, nextCursor: null, serverTime: new Date().toISOString() };
     }
-    const [contribs, players] = await Promise.all([
+    const [contribs, players, reincMap] = await Promise.all([
       db.select().from(schema.arcaneSacrificeContributions).where(eq(schema.arcaneSacrificeContributions.roundId, round.id)),
       db.select().from(schema.players),
+      loadReincarnationRoundMap(),
     ]);
     const pMap = new Map(players.map((p) => [p.id, p]));
     const { sorted } = aggregateArcaneContribs(contribs);
@@ -1366,7 +1377,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         rank: paged.offset + i + 1,
         contribution: stats.amount,
         reachedContributionAt: stats.lastAt.toISOString(),
-        identity: formatSacrificeIdentity(p),
+        identity: formatSacrificeIdentity(p, reincMap.get(pid) ?? 0),
         isCurrentPlayer: pid === player.id,
       };
     });
@@ -1375,7 +1386,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       rank: myIdx + 1,
       contribution: sorted[myIdx]![1].amount,
       reachedContributionAt: sorted[myIdx]![1].lastAt.toISOString(),
-      identity: formatSacrificeIdentity(pMap.get(player.id)),
+      identity: formatSacrificeIdentity(pMap.get(player.id), reincMap.get(player.id) ?? 0),
       isCurrentPlayer: true,
     } : null;
     return { resourceType, items, currentPlayer, nextCursor: paged.nextCursor, serverTime: new Date().toISOString() };
@@ -1386,10 +1397,11 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const roundId = String((req.params as any).rewardId);
     const round = (await db.select().from(schema.arcaneSacrificeRounds).where(eq(schema.arcaneSacrificeRounds.id, roundId)))[0];
     if (!round) return { items: [], nextCursor: null, serverTime: new Date().toISOString() };
-    const [contribs, players, existingSettlement] = await Promise.all([
+    const [contribs, players, existingSettlement, reincMap] = await Promise.all([
       db.select().from(schema.arcaneSacrificeContributions).where(eq(schema.arcaneSacrificeContributions.roundId, roundId)),
       db.select().from(schema.players),
       loadArcaneRoundSettlement(roundId),
+      loadReincarnationRoundMap(),
     ]);
     let settlement = existingSettlement;
     if (!settlement && round.status === 'completed' && contribs.length > 0) {
@@ -1412,7 +1424,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         return {
           rank: rankIdx + 1,
           isCurrentPlayer: pid === player.id,
-          identity: formatSacrificeIdentity(p),
+          identity: formatSacrificeIdentity(p, reincMap.get(pid) ?? 0),
           contribution: stats.amount,
           shareBasisPoints: Math.min(10000, Math.round((stats.amount / Math.max(1, Number(round.target))) * 10000)),
           trophy,
@@ -1629,9 +1641,10 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const q = (req.query ?? {}) as any;
     const resourceType = String(q.resource ?? q.resourceType ?? 'gold');
     const limit = Math.min(50, Math.max(1, Number(q.limit ?? 20)));
-    const [contribs, players] = await Promise.all([
+    const [contribs, players, reincMap] = await Promise.all([
       db.select().from(schema.arcaneSacrificeContributions).where(eq(schema.arcaneSacrificeContributions.resourceType, resourceType)),
       db.select().from(schema.players),
+      loadReincarnationRoundMap(),
     ]);
     if (contribs.length === 0) {
       return { resourceType, items: [], currentPlayer: null, nextCursor: null, serverTime: new Date().toISOString() };
@@ -1643,7 +1656,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       rank: paged.offset + i + 1,
       contribution: stats.amount,
       reachedContributionAt: stats.lastAt.toISOString(),
-      identity: formatSacrificeIdentity(pMap.get(pid)),
+      identity: formatSacrificeIdentity(pMap.get(pid), reincMap.get(pid) ?? 0),
       isCurrentPlayer: pid === player.id,
     }));
     const myIdx = sorted.findIndex(([pid]) => pid === player.id);
@@ -1651,7 +1664,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       rank: myIdx + 1,
       contribution: sorted[myIdx]![1].amount,
       reachedContributionAt: sorted[myIdx]![1].lastAt.toISOString(),
-      identity: formatSacrificeIdentity(pMap.get(player.id)),
+      identity: formatSacrificeIdentity(pMap.get(player.id), reincMap.get(player.id) ?? 0),
       isCurrentPlayer: true,
     } : null;
     return {
@@ -1668,10 +1681,11 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const q = (req.query ?? {}) as any;
     const limit = Math.min(30, Math.max(1, Number(q.limit ?? 20)));
     const offset = parseOffsetCursor(q.cursor);
-    const [rawRounds, players, contribRows] = await Promise.all([
+    const [rawRounds, players, contribRows, reincMap] = await Promise.all([
       db.select().from(schema.arcaneSacrificeRounds).where(eq(schema.arcaneSacrificeRounds.status, 'completed')).orderBy(desc(schema.arcaneSacrificeRounds.completedAt), asc(schema.arcaneSacrificeRounds.id)).limit(limit + 1).offset(offset),
       db.select().from(schema.players),
       db.select().from(schema.arcaneSacrificeContributions),
+      loadReincarnationRoundMap(),
     ]);
     const { items: rounds, nextCursor } = finalizePage(rawRounds, offset, limit);
     const pMap = new Map(players.map((p) => [p.id, p]));
@@ -1703,7 +1717,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
             isCurrentPlayer: leaderId === player.id,
             trophy: ARCANE_CHASER,
             participationMedal: partSet.has(leaderId) ? ARCANE_RESEARCHER : null,
-            identity: formatSacrificeIdentity(lp),
+            identity: formatSacrificeIdentity(lp, reincMap.get(leaderId) ?? 0),
             contribution: amount,
             shareBasisPoints: Math.min(10000, Math.round((amount / Math.max(1, Number(r.target))) * 10000)),
           });
@@ -1718,7 +1732,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
             isCurrentPlayer: rid === player.id,
             trophy: ARCANE_CHASED,
             participationMedal: partSet.has(rid) ? ARCANE_RESEARCHER : null,
-            identity: formatSacrificeIdentity(rp),
+            identity: formatSacrificeIdentity(rp, reincMap.get(rid) ?? 0),
             contribution: amount,
             shareBasisPoints: Math.min(10000, Math.round((amount / Math.max(1, Number(r.target))) * 10000)),
           });
@@ -1823,10 +1837,11 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const limit = Math.min(50, Math.max(1, Number(q.limit ?? 20)));
     const offset = parseOffsetCursor(q.cursor);
     const category = String(q.category ?? 'arcane');
-    const [players, fish, biomeRows] = await Promise.all([
+    const [players, fish, biomeRows, reincMap] = await Promise.all([
       db.select().from(schema.players),
       db.select().from(schema.fish),
       db.select().from(schema.biomes),
+      loadReincarnationRoundMap(),
     ]);
     const pMap = new Map(players.map((p) => [p.id, p]));
     const fishMap = new Map(fish.map((f) => [f.id, f]));
@@ -1856,7 +1871,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         return {
           id: n.id, kind: isGuidance ? 'arcane_surge_gift_box' : n.kind,
           startsAt: n.startsAt.toISOString(), endsAt: n.endsAt.toISOString(),
-          identity: p ? { publicId: p.publicId, nickname: p.nickname, guildTag: null, level: p.level, avatar: { id: p.avatarId || 'moonfall-scout', name: p.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${p.avatarId || 'moonfall-scout'}/image`, isActive: true }, equippedTitle: null, nameStyle: { mode: p.nameStyleMode ?? 'default', colors: p.nameStyleColors ?? [], angle: p.nameStyleAngle ?? undefined } } : null,
+          identity: p ? { publicId: p.publicId, nickname: p.nickname, guildTag: null, level: p.level, reincarnationRound: reincMap.get(p.id) ?? 0, avatar: { id: p.avatarId || 'moonfall-scout', name: p.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${p.avatarId || 'moonfall-scout'}/image`, isActive: true }, equippedTitle: null, nameStyle: { mode: p.nameStyleMode ?? 'default', colors: p.nameStyleColors ?? [], angle: p.nameStyleAngle ?? undefined } } : null,
           fish: f ? { id: f.id, name: f.name, biomeId: f.biomeId, biomeName: biomeMap.get(f.biomeId)?.name ?? f.biomeId, rarity: f.rarity } : null,
           item: isGuidance
             ? { id: ARCANE_GUIDANCE_ITEM_ID, name: ARCANE_GUIDANCE_ITEM_META.name, imagePath: ARCANE_GUIDANCE_ITEM_META.imagePath }
@@ -1890,12 +1905,15 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
     const offset = parseOffsetCursor(q.cursor);
     const rawRows = await db.select().from(schema.sponsorshipCredits).orderBy(desc(schema.sponsorshipCredits.createdAt), asc(schema.sponsorshipCredits.id)).limit(limit + 1).offset(offset);
     const { items: rows, nextCursor } = finalizePage(rawRows, offset, limit);
-    const players = await db.select().from(schema.players);
+    const [players, reincMap] = await Promise.all([
+      db.select().from(schema.players),
+      loadReincarnationRoundMap(),
+    ]);
     const pMap = new Map(players.map((p) => [p.id, p]));
     return {
       items: rows.map((r) => {
         const p = pMap.get(r.playerId);
-        return { id: r.id, points: r.points, source: r.source, createdAt: r.createdAt.toISOString(), player: p ? { publicId: p.publicId, nickname: p.nickname, level: p.level } : null };
+        return { id: r.id, points: r.points, source: r.source, createdAt: r.createdAt.toISOString(), player: p ? { publicId: p.publicId, nickname: p.nickname, level: p.level, reincarnationRound: reincMap.get(p.id) ?? 0 } : null };
       }),
       nextCursor,
     };
@@ -2316,12 +2334,13 @@ type ArcaneTrophyCounts = {
   arcane_researcher: number;
 };
 
-function formatSacrificeIdentity(p: typeof schema.players.$inferSelect | undefined) {
+function formatSacrificeIdentity(p: typeof schema.players.$inferSelect | undefined, reincarnationRound = 0) {
   return {
     publicId: p?.publicId ?? 0,
     nickname: p?.nickname ?? '匿名钓手',
     guildTag: null,
     level: p?.level ?? 1,
+    reincarnationRound,
     avatar: {
       id: p?.avatarId ?? 'default',
       name: p?.avatarId ?? 'default',
@@ -2645,9 +2664,10 @@ async function sacrificeLeaderboard(today: string, currentPlayerId: string) {
     eq(schema.arcaneSacrificeRounds.dayDate, today), eq(schema.arcaneSacrificeRounds.status, 'open'),
   )).orderBy(desc(schema.arcaneSacrificeRounds.roundNumber)).limit(1))[0];
   if (!round) return [];
-  const [contribs, players] = await Promise.all([
+  const [contribs, players, reincMap] = await Promise.all([
     db.select().from(schema.arcaneSacrificeContributions).where(eq(schema.arcaneSacrificeContributions.roundId, round.id)),
     db.select().from(schema.players),
+    loadReincarnationRoundMap(),
   ]);
   const pMap = new Map(players.map((p) => [p.id, p]));
   const { sorted } = aggregateArcaneContribs(contribs);
@@ -2657,7 +2677,7 @@ async function sacrificeLeaderboard(today: string, currentPlayerId: string) {
       rank: i + 1,
       contribution: stats.amount,
       reachedContributionAt: stats.lastAt.toISOString(),
-      identity: formatSacrificeIdentity(p),
+      identity: formatSacrificeIdentity(p, reincMap.get(pid) ?? 0),
       isCurrentPlayer: pid === currentPlayerId,
     };
   });

@@ -18,6 +18,7 @@ import {
   targetContributionForSetting,
 } from '../services/routeAssistantSacrifice.js';
 import { defaultEventBuffTag, loadEventBuffMetaMap } from '../services/eventBuffs.js';
+import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
   breakdownFishToEssence,
   craftSpecialBait,
@@ -157,9 +158,12 @@ export async function registerShopRoutes(app: FastifyInstance) {
     const adminGlobalBuffs = activeGlobalBuffs.filter((b) => !b.purchaserId);
     const eventMetaMap = adminGlobalBuffs.length ? await loadEventBuffMetaMap() : {};
     const purchaserIds = [...new Set(playerGlobalBuffs.map((b) => b.purchaserId).filter((id): id is string => !!id))];
-    const purchaserRows = purchaserIds.length
-      ? await db.select().from(schema.players).where(sql`${schema.players.id} IN (${sql.join(purchaserIds.map((id) => sql`${id}`), sql`, `)})`)
-      : [];
+    const [purchaserRows, purchaserReincMap] = await Promise.all([
+      purchaserIds.length
+        ? db.select().from(schema.players).where(sql`${schema.players.id} IN (${sql.join(purchaserIds.map((id) => sql`${id}`), sql`, `)})`)
+        : Promise.resolve([]),
+      loadReincarnationRoundMap(purchaserIds),
+    ]);
     const purchaserMap = new Map(purchaserRows.map((p) => [p.id, p]));
     const mappedGlobalBuffs = playerGlobalBuffs.map((b, idx) => {
       const p = b.purchaserId ? purchaserMap.get(b.purchaserId) : null;
@@ -172,6 +176,7 @@ export async function registerShopRoutes(app: FastifyInstance) {
           nickname: p?.nickname ?? '神秘钓手',
           guildTag: null,
           level: p?.level ?? 1,
+          reincarnationRound: p ? (purchaserReincMap.get(p.id) ?? 0) : 0,
           avatar: { id: p?.avatarId ?? 'moonfall-scout', name: p?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
           equippedTitle: null,
           nameStyle: { mode: p?.nameStyleMode ?? 'default', colors: p?.nameStyleColors ?? [], angle: p?.nameStyleAngle ?? undefined },
@@ -1087,14 +1092,17 @@ export async function registerShopRoutes(app: FastifyInstance) {
     }).from(schema.dailyCheckIns).where(inArray(schema.dailyCheckIns.playerId, eligiblePlayers));
     const ranked = buildDailyCheckInLeaderboard({ rows, type, today, currentPlayerId: player.id, limit });
     const playerIds = [...new Set([...ranked.entries.map((entry) => entry.playerId), ...(ranked.currentPlayer ? [ranked.currentPlayer.playerId] : [])])];
-    const players = playerIds.length ? await db.select().from(schema.players).where(inArray(schema.players.id, playerIds)) : [];
+    const [players, reincMap] = await Promise.all([
+      playerIds.length ? db.select().from(schema.players).where(inArray(schema.players.id, playerIds)) : Promise.resolve([]),
+      loadReincarnationRoundMap(playerIds),
+    ]);
     const playerMap = new Map(players.map((item) => [item.id, item]));
     const withIdentity = ({ playerId, ...entry }: DailyCheckInLeaderboardEntry) => {
       const owner = playerMap.get(playerId);
       return {
         ...entry,
         identity: {
-          publicId: owner?.publicId ?? 0, nickname: owner?.nickname ?? '未知玩家', guildTag: null, level: owner?.level ?? 0,
+          publicId: owner?.publicId ?? 0, nickname: owner?.nickname ?? '未知玩家', guildTag: null, level: owner?.level ?? 0, reincarnationRound: reincMap.get(playerId) ?? 0,
           avatar: { id: owner?.avatarId ?? 'moonfall-scout', name: owner?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${owner?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
           equippedTitle: null, nameStyle: { mode: owner?.nameStyleMode ?? 'default', colors: owner?.nameStyleColors ?? [], angle: owner?.nameStyleAngle ?? undefined },
         },
@@ -1335,7 +1343,7 @@ async function convenienceState(playerId: string) {
   let occupancy: {
     scope: 'personal' | 'party';
     canControlPartyTravel: boolean;
-    occupant: { publicId: number; nickname: string } | null;
+    occupant: { publicId: number; nickname: string; level?: number; reincarnationRound?: number } | null;
     isCurrentPlayer: boolean;
     nextRefreshAt: string | null;
   } = { scope: 'personal', canControlPartyTravel: false, occupant: null, isCurrentPlayer: false, nextRefreshAt: null };
@@ -1361,20 +1369,26 @@ async function convenienceState(playerId: string) {
     allPartyMembersUnlockedBiomeIds = [...common];
 
     const controllers = crewRows.filter((m) => m.role === 'captain' || m.role === 'helm');
-    let occupant: { publicId: number; nickname: string } | null = null;
+    let occupant: { publicId: number; nickname: string; level?: number; reincarnationRound?: number } | null = null;
     let isCurrentPlayer = false;
     for (const ctrl of controllers) {
-      const [cEnt, cEn, cPlayer] = await Promise.all([
+      const [cEnt, cEn, cPlayer, cReincMap] = await Promise.all([
         db.select().from(schema.convenienceEntitlements).where(and(
           eq(schema.convenienceEntitlements.playerId, ctrl.playerId),
           eq(schema.convenienceEntitlements.productId, 'route-assistant'),
         )),
         db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `routeAssistant:${ctrl.playerId}`)),
         db.select().from(schema.players).where(eq(schema.players.id, ctrl.playerId)),
+        loadReincarnationRoundMap([ctrl.playerId]),
       ]);
       const active = ((!!cEnt[0]?.isActive && !!cEnt[0]?.endsAt && cEnt[0].endsAt > now) || lighthouseLit) && cEn[0]?.value === true;
       if (active && cPlayer[0]) {
-        occupant = { publicId: cPlayer[0].publicId, nickname: cPlayer[0].nickname };
+        occupant = {
+          publicId: cPlayer[0].publicId,
+          nickname: cPlayer[0].nickname,
+          level: cPlayer[0].level,
+          reincarnationRound: cReincMap.get(cPlayer[0].id) ?? 0,
+        };
         isCurrentPlayer = ctrl.playerId === playerId;
         if (isCurrentPlayer) break;
       }

@@ -80,11 +80,16 @@ out = {
 json.dump(out, open(sys.argv[2], "w", encoding="utf-8"), indent=2)
 PY
 
-(cd "$STAGE_DIR" && npm install --omit=dev --no-audit --no-fund --ignore-scripts)
+(cd "$STAGE_DIR" && npm install --omit=dev --no-audit --no-fund --ignore-scripts --os=win32 --cpu=x64)
 
 # Verify argon2 win32-x64 prebuilt native addon exists
 if [ ! -f "$STAGE_DIR/node_modules/argon2/prebuilds/win32-x64/argon2.glibc.node" ]; then
   echo "ERROR: Missing argon2 win32-x64 prebuild binary!" >&2
+  exit 1
+fi
+# Verify sharp win32-x64 prebuilt native addon exists
+if [ ! -d "$STAGE_DIR/node_modules/@img/sharp-win32-x64" ]; then
+  echo "ERROR: Missing @img/sharp-win32-x64 prebuild binary!" >&2
   exit 1
 fi
 # Trim non-Windows argon2 prebuilds & C source to save space

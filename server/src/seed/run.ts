@@ -172,7 +172,7 @@ async function clearAll() {
     'shop_buffs', 'convenience_purchases', 'convenience_entitlements', 'barter_trades', 'barter_offers',
     'market_trades', 'market_orders', 'daily_check_ins', 'daily_harvest', 'fishing_runs',
     'player_quests', 'quest_templates', 'player_achievements', 'achievement_definitions', 'titles',
-    'avatars', 'player_avatars', 'player_mastery_progress', 'mastery_targets', 'player_inventory_fish',
+    'avatars', 'player_avatars', 'player_custom_avatars', 'player_mastery_progress', 'mastery_targets', 'player_inventory_fish',
     'player_baits', 'player_rods', 'player_biomes', 'player_chests', 'chests', 'gear_items',
     'gear_templates', 'weather', 'baits', 'rods', 'fish', 'biomes', 'content_meta',
     'players', 'sessions', 'accounts', 'leaderboard_snapshots', 'player_talents', 'talents',

@@ -9,6 +9,7 @@ import { requireAuth } from '../services/auth.js';
 import { AppError } from '../util/errors.js';
 import { loadPlayerContext, FullPlayerContext } from '../services/playerState.js';
 import { collapsePlayerBuffs } from '../services/buffs.js';
+import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 
 const ATTACK_COST_GOLD = 5000;
 const ATTACK_COOLDOWN_MS = 30_000;
@@ -533,7 +534,10 @@ async function formatWorldBossOverview(playerId: string, nowMs = Date.now()) {
 
   const boss = bossForSession(session);
   const participantIds = Object.keys(session.participants);
-  const players = participantIds.length ? await db.select().from(schema.players) : [];
+  const [players, reincMap] = await Promise.all([
+    participantIds.length ? db.select().from(schema.players) : Promise.resolve([]),
+    loadReincarnationRoundMap(participantIds),
+  ]);
   const pMap = new Map(players.map((p) => [p.id, p]));
 
   const sorted = Object.entries(session.participants).sort((a, b) => b[1].damage - a[1].damage);
@@ -548,6 +552,7 @@ async function formatWorldBossOverview(playerId: string, nowMs = Date.now()) {
         nickname: row?.nickname ?? '匿名钓手',
         guildTag: null,
         level: row?.level ?? 1,
+        reincarnationRound: reincMap.get(pid) ?? 0,
         avatar: { id: row?.avatarId ?? 'default', name: row?.avatarId ?? 'default', imagePath: `/api/avatars/${row?.avatarId ?? 'default'}/image`, isActive: true },
         equippedTitle: null,
         nameStyle: { mode: row?.nameStyleMode ?? 'default', colors: row?.nameStyleColors ?? [], angle: row?.nameStyleAngle ?? undefined },
@@ -659,9 +664,12 @@ export async function registerWorldBossRoutes(app: FastifyInstance) {
     const nextCursor = hasMore && page.length > 0 ? String(page[page.length - 1]!.slotIndex) : null;
 
     const winnerIds = [...new Set(page.map((sess) => sess.collectibleWinnerId).filter((id): id is string => typeof id === 'string' && id.length > 0))];
-    const winnerRows = winnerIds.length > 0
-      ? await db.select().from(schema.players).where(inArray(schema.players.id, winnerIds))
-      : [];
+    const [winnerRows, winnerReincMap] = await Promise.all([
+      winnerIds.length > 0
+        ? db.select().from(schema.players).where(inArray(schema.players.id, winnerIds))
+        : Promise.resolve([]),
+      loadReincarnationRoundMap(winnerIds),
+    ]);
     const winnerMap = new Map(winnerRows.map((p) => [p.id, p]));
 
     const items = page.map((session) => {
@@ -671,6 +679,7 @@ export async function registerWorldBossRoutes(app: FastifyInstance) {
         nickname: winnerPlayer.nickname,
         guildTag: null,
         level: winnerPlayer.level,
+        reincarnationRound: winnerReincMap.get(winnerPlayer.id) ?? 0,
         avatar: { id: winnerPlayer.avatarId ?? 'default', name: winnerPlayer.avatarId ?? 'default', imagePath: `/api/avatars/${winnerPlayer.avatarId ?? 'default'}/image`, isActive: true },
         equippedTitle: null,
         nameStyle: { mode: winnerPlayer.nameStyleMode ?? 'default', colors: winnerPlayer.nameStyleColors ?? [], angle: winnerPlayer.nameStyleAngle ?? undefined },

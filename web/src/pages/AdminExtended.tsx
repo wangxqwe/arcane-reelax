@@ -728,7 +728,7 @@ export function AdminOpsAdminsTab({ toast }: { toast: Toast }) {
                     <td className="mono">#{p.publicId}</td>
                     <td>{p.nickname}</td>
                     <td className="mono">{p.email}</td>
-                    <td className="mono">Lv.{p.level}</td>
+                    <td className="mono">Lv.{p.level}{p.reincarnationRound > 0 ? ` (${p.reincarnationRound}转)` : ''}</td>
                     <td>
                       {opsIds.has(p.id) ? (
                         <span className="muted">已是运营管理员</span>
@@ -1163,7 +1163,7 @@ export function AdminBotsTab({ toast }: { toast: Toast }) {
                     <td className="mono">#{p.publicId}</td>
                     <td>{p.nickname}</td>
                     <td>{p.guildTag ? `[${p.guildTag}] ${p.guildName}` : p.guildName}</td>
-                    <td className="mono">{p.level}</td>
+                    <td className="mono">Lv.{p.level}{p.reincarnationRound > 0 ? ` (${p.reincarnationRound}转)` : ''}</td>
                     <td className="mono">{p.baseStrength}/{p.baseIntelligence}/{p.baseLuck}/{p.baseEndurance}</td>
                     <td className="mono">{p.currentBiomeId}</td>
                     <td className="mono">{fmt(p.totalCasts)}</td>

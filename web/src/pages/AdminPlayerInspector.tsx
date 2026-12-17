@@ -12,7 +12,7 @@ type Gear = {
   isMarketListed?: boolean; specialAffixes?: unknown[];
 };
 type Snapshot = {
-  player: { id: string; nickname: string; publicId: number; level: number };
+  player: { id: string; nickname: string; publicId: number; level: number; reincarnationRound?: number };
   attributes: { version: string; values: AttributeValues; effective: StatValues; breakdown: unknown };
   gear: { items: Gear[]; slots: string[]; rarities: string[] };
 };
@@ -103,7 +103,7 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
   const availableSlots = (snapshot?.gear.slots || []).filter(slot => draft?.slot === 'ring' ? slot === 'ring_1' || slot === 'ring_2' : slot === draft?.slot);
   return <dialog className="admin-inspector" ref={dialog} aria-labelledby="inspector-title" onCancel={e => { e.preventDefault(); close(); }}>
     <div className="admin-page inspector-shell">
-      <header className="inspector-header"><div><p className="inspector-eyebrow">玩家详情</p><h2 id="inspector-title">{snapshot ? <>{snapshot.player.nickname} <span className="muted">#{snapshot.player.publicId}</span></> : '装备 / 属性'}</h2><p className="muted">查看属性来源与装备明细，修改后即时重新计算。</p></div><button type="button" className="secondary-button" disabled={saving} onClick={close} aria-label="关闭玩家详情">关闭</button></header>
+      <header className="inspector-header"><div><p className="inspector-eyebrow">玩家详情</p><h2 id="inspector-title">{snapshot ? <>{snapshot.player.nickname} <span className="muted">#{snapshot.player.publicId} · Lv.{snapshot.player.level}{(snapshot.player.reincarnationRound ?? 0) > 0 ? ` (${snapshot.player.reincarnationRound}转)` : ''}</span></> : '装备 / 属性'}</h2><p className="muted">查看属性来源与装备明细，修改后即时重新计算。</p></div><button type="button" className="secondary-button" disabled={saving} onClick={close} aria-label="关闭玩家详情">关闭</button></header>
       <div className="inspector-navigation"><div className="segmented-control" aria-label="玩家详情分类"><button type="button" aria-pressed={tab === 'attributes'} onClick={() => changeTab('attributes')}>属性</button><button type="button" aria-pressed={tab === 'gear'} onClick={() => changeTab('gear')}>装备{snapshot ? ` (${snapshot.gear.items.length})` : ''}</button></div><button className="secondary-button" type="button" onClick={refresh} disabled={loading || saving}>重新读取</button></div>
       {localToasts.length > 0 && (
         <div className="admin-toast-stack" aria-live="polite">

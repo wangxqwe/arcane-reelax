@@ -3618,3 +3618,22 @@ ALTER TABLE ONLY public.world_boss_damage
 --
 
 
+
+--
+-- Custom player avatars table
+--
+
+CREATE TABLE IF NOT EXISTS public.player_custom_avatars (
+    id character varying(64) NOT NULL,
+    player_id uuid NOT NULL,
+    mime_type character varying(32) DEFAULT 'image/webp'::character varying NOT NULL,
+    width integer DEFAULT 256 NOT NULL,
+    height integer DEFAULT 256 NOT NULL,
+    size_bytes integer DEFAULT 0 NOT NULL,
+    data_base64 text NOT NULL,
+    created_at timestamp without time zone DEFAULT now() NOT NULL,
+    CONSTRAINT player_custom_avatars_pkey PRIMARY KEY (id),
+    CONSTRAINT player_custom_avatars_player_id_players_id_fk FOREIGN KEY (player_id) REFERENCES public.players(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS player_custom_avatars_player_idx ON public.player_custom_avatars USING btree (player_id);

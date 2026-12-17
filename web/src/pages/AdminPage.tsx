@@ -681,7 +681,7 @@ function AdminCdkTab({ cdks, toast, onChanged }: { cdks: any[]; toast: (s: strin
                       style={{ fontSize: 12, padding: '4px 10px' }}
                       onClick={() => (chosen ? removeSelectedPlayer(Number(sp.publicId)) : addSelectedPlayer(sp))}
                     >
-                      #{sp.publicId} {sp.nickname} (Lv.{fmt(sp.level)}) {chosen ? '✓ 已选' : '+ 添加'}
+                      #{sp.publicId} {sp.nickname} (Lv.{fmt(sp.level)}{sp.reincarnationRound > 0 ? ` · ${sp.reincarnationRound}转` : ''}) {chosen ? '✓ 已选' : '+ 添加'}
                     </button>
                   );
                 })}
@@ -1584,7 +1584,7 @@ function AdminProbabilityTab({ toast }: { toast: (s: string) => void }) {
                   <tr key={p.id}>
                     <td className="mono">{p.publicId}</td>
                     <td><b>{p.nickname}</b> <span className="muted mono" style={{ fontSize: 12 }}>{p.email || '—'}</span></td>
-                    <td className="mono">Lv.{p.level}</td>
+                    <td className="mono">Lv.{p.level}{p.reincarnationRound > 0 ? ` (${p.reincarnationRound}转)` : ''}</td>
                     <td>
                       <button className="primary-button" type="button" onClick={() => load(p)}>
                         {selected?.id === p.id ? '重新载入' : '调整爆率'}

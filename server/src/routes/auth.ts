@@ -9,6 +9,7 @@ import { SESSION_COOKIE, requireAuth, requireAuthOrNull } from '../services/auth
 import { USER_AGREEMENT_VERSION } from '../constants.js';
 import { loadPlayerContext } from '../services/playerState.js';
 import { normalizeReincarnationRound } from '../services/reincarnationDisplay.js';
+import { resolveAvatarInfo } from '../services/customAvatar.js';
 import { sendVerificationCode } from '../services/mail.js';
 import { loadMailConfig, loadRegistrationPolicy } from '../services/siteConfig.js';
 import { assertEmailAllowedByQqWhitelist, isPlayerAllowedForMarket } from '../services/qqWhitelist.js';
@@ -447,9 +448,7 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
       guildTag,
       level: player.level,
       reincarnationRound: normalizeReincarnationRound(context.reincarnation.round),
-      avatar: avatar[0]
-        ? { id: avatar[0].id, name: avatar[0].name, imagePath: avatar[0].imagePath, isActive: true }
-        : { id: 'moonfall-scout', name: '溪谷巡游者', imagePath: '/fish/b_001_common_01.webp', isActive: true },
+      avatar: resolveAvatarInfo(player.avatarId, avatar[0]),
       equippedTitle: title
         ? { id: title.id, name: title.name, imagePath: title.imagePath, description: title.description }
         : null,

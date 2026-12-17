@@ -11,6 +11,20 @@ import { buildSession } from './auth.js';
 import { computePlayerRankings } from './leaderboards.js';
 import { withPlayerLock } from '../services/playerLock.js';
 import { isPlayerAllowedForMarket } from '../services/qqWhitelist.js';
+import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
+import {
+  CUSTOM_AVATAR_MAX_BYTES,
+  CUSTOM_AVATAR_MAX_DIM,
+  CUSTOM_AVATAR_MIN_DIM,
+  CUSTOM_AVATAR_TARGET_DIM,
+  deletePlayerCustomAvatar,
+  ensureCustomAvatarTable,
+  getCustomAvatarUploadState,
+  getPlayerCustomAvatarMeta,
+  isCustomAvatarId,
+  resolveAvatarInfo,
+  savePlayerCustomAvatar,
+} from '../services/customAvatar.js';
 
 export async function registerPlayerRoutes(app: FastifyInstance) {
   app.get('/api/players/:publicId', async (req, reply) => {
@@ -111,7 +125,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
         guildName,
         level: player.level,
         reincarnationRound: ctx.reincarnation?.round ?? 0,
-        avatar: avatar[0] ? { id: avatar[0].id, name: avatar[0].name, imagePath: avatar[0].imagePath, isActive: true } : { id: player.avatarId || 'moonfall-scout', name: player.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${player.avatarId || 'moonfall-scout'}/image`, isActive: true },
+        avatar: resolveAvatarInfo(player.avatarId, avatar[0]),
         equippedTitle: title[0] ? { id: title[0].id, name: title[0].name, imagePath: title[0].imagePath, description: title[0].description } : null,
         nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
         equippedFishShowcaseId: player.equippedFishShowcaseId,
@@ -279,6 +293,16 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
   app.put('/api/player-profile/avatar', async (req, reply) => {
     const player = await requireAuth(req, reply);
     const avatarId = String((req.body as any)?.avatarId ?? '');
+    if (isCustomAvatarId(avatarId)) {
+      await ensureCustomAvatarTable();
+      const ownedCustom = await db
+        .select({ id: schema.playerCustomAvatars.id })
+        .from(schema.playerCustomAvatars)
+        .where(and(eq(schema.playerCustomAvatars.id, avatarId), eq(schema.playerCustomAvatars.playerId, player.id)));
+      if (!ownedCustom.length) throw new AppError('AVATAR_NOT_OWNED', '该自定义头像不存在或不属于当前账号。', 404);
+      await db.update(schema.players).set({ avatarId }).where(eq(schema.players.id, player.id));
+      return { identity: await publicIdentity(player.id), serverTime: new Date().toISOString() };
+    }
     const avatar = (await db.select().from(schema.avatars).where(eq(schema.avatars.id, avatarId)))[0];
     if (!avatar) throw new AppError('AVATAR_NOT_FOUND', '头像不存在。');
     if (avatar.source !== 'base') {
@@ -287,6 +311,64 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
     }
     await db.update(schema.players).set({ avatarId }).where(eq(schema.players.id, player.id));
     return { identity: await publicIdentity(player.id), serverTime: new Date().toISOString() };
+  });
+
+  app.get('/api/player-profile/avatar/custom', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const [customAvatar, uploadState] = await Promise.all([
+      getPlayerCustomAvatarMeta(player.id),
+      getCustomAvatarUploadState(player.id),
+    ]);
+    return {
+      customAvatar,
+      equippedAvatarId: player.avatarId,
+      relics: Number(player.relics ?? 0),
+      uploadCount: uploadState.uploadCount,
+      nextCostRelics: uploadState.nextCostRelics,
+      changeCostRelics: uploadState.changeCostRelics,
+      limits: {
+        maxBytes: CUSTOM_AVATAR_MAX_BYTES,
+        minDimension: CUSTOM_AVATAR_MIN_DIM,
+        maxDimension: CUSTOM_AVATAR_MAX_DIM,
+        outputDimension: CUSTOM_AVATAR_TARGET_DIM,
+        allowedFormats: ['jpeg', 'png', 'webp', 'gif'],
+      },
+      serverTime: new Date().toISOString(),
+    };
+  });
+
+  app.post('/api/player-profile/avatar/custom', { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const body = z.object({
+      dataUrl: z.string().min(1),
+    }).parse((req.body ?? {}) as any);
+    const result = await savePlayerCustomAvatar(player.id, body.dataUrl);
+    return {
+      identity: await publicIdentity(player.id),
+      customAvatar: result.customAvatar,
+      costRelics: result.costRelics,
+      nextCostRelics: result.nextCostRelics,
+      uploadCount: result.uploadCount,
+      relics: result.relics,
+      serverTime: new Date().toISOString(),
+    };
+  });
+
+  app.delete('/api/player-profile/avatar/custom', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    await deletePlayerCustomAvatar(player.id);
+    const [identity, uploadState] = await Promise.all([
+      publicIdentity(player.id),
+      getCustomAvatarUploadState(player.id),
+    ]);
+    return {
+      identity,
+      customAvatar: null,
+      uploadCount: uploadState.uploadCount,
+      nextCostRelics: uploadState.nextCostRelics,
+      changeCostRelics: uploadState.changeCostRelics,
+      serverTime: new Date().toISOString(),
+    };
   });
 
   app.put('/api/player/equipped-title', async (req, reply) => {
@@ -491,10 +573,11 @@ async function playerTitles(playerId: string) {
 
 async function playerProfileSettings(playerId: string) {
   const player = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
-  const [identity, allAvatars, playerAvatars, titleState, progress, definitions, inventory, fishDefinitions, biomes, allTitles] = await Promise.all([
+  const [identity, allAvatars, playerAvatars, customAvatar, titleState, progress, definitions, inventory, fishDefinitions, biomes, allTitles] = await Promise.all([
     publicIdentity(playerId),
     db.select().from(schema.avatars).where(eq(schema.avatars.isActive, true)).orderBy(asc(schema.avatars.orderIndex)),
     db.select().from(schema.playerAvatars).where(eq(schema.playerAvatars.playerId, playerId)),
+    getPlayerCustomAvatarMeta(playerId),
     playerTitles(playerId),
     db.select().from(schema.playerAchievements).where(eq(schema.playerAchievements.playerId, playerId)),
     db.select().from(schema.achievementDefinitions).orderBy(asc(schema.achievementDefinitions.orderIndex)),
@@ -560,6 +643,7 @@ async function playerProfileSettings(playerId: string) {
   return {
     identity,
     avatars,
+    customAvatar,
     titles: titleState.titles,
     achievements,
     fish,
@@ -579,16 +663,18 @@ async function getNextRenameCost(playerId: string): Promise<number> {
 
 async function publicIdentity(playerId: string) {
   const player = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
-  const [avatar, title] = await Promise.all([
+  const [avatar, title, reincMap] = await Promise.all([
     db.select().from(schema.avatars).where(eq(schema.avatars.id, player.avatarId)),
     player.equippedTitleId ? db.select().from(schema.titles).where(eq(schema.titles.id, player.equippedTitleId)) : Promise.resolve([]),
+    loadReincarnationRoundMap([player.id]),
   ]);
   return {
     publicId: player.publicId,
     nickname: player.nickname,
     guildTag: null,
     level: player.level,
-    avatar: avatar[0] ? { id: avatar[0].id, name: avatar[0].name, imagePath: avatar[0].imagePath, isActive: true } : { id: player.avatarId || 'moonfall-scout', name: player.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${player.avatarId || 'moonfall-scout'}/image`, isActive: true },
+    reincarnationRound: reincMap.get(player.id) ?? 0,
+    avatar: resolveAvatarInfo(player.avatarId, avatar[0]),
     equippedTitle: title[0] ? { id: title[0].id, name: title[0].name, imagePath: title[0].imagePath, description: title[0].description } : null,
     nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
   };
