@@ -15,7 +15,8 @@ export const CUSTOM_AVATAR_CHANGE_RELIC_COST = 1000;
 export const CUSTOM_AVATAR_ALLOWED_FORMATS = new Set(['jpeg', 'png', 'webp', 'gif']);
 
 export function customAvatarUploadCountKey(playerId: string): string {
-  return `player-custom-avatar-upload-count:${playerId}`;
+  // global_settings.key is varchar(64); 18 + 36 (UUID) = 54 chars
+  return `custom-avatar-cnt:${playerId}`;
 }
 
 export function computeCustomAvatarUploadCost(uploadCount: number): number {

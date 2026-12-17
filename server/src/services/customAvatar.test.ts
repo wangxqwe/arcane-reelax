@@ -5,6 +5,7 @@ import {
   CUSTOM_AVATAR_MAX_BYTES,
   CUSTOM_AVATAR_TARGET_DIM,
   computeCustomAvatarUploadCost,
+  customAvatarUploadCountKey,
   decodeAvatarDataUrl,
   isCustomAvatarId,
   resolveAvatarInfo,
@@ -89,5 +90,7 @@ describe('customAvatar service', () => {
     expect(computeCustomAvatarUploadCost(-1)).toBe(0);
     expect(computeCustomAvatarUploadCost(1)).toBe(1000);
     expect(computeCustomAvatarUploadCost(5)).toBe(1000);
+    // Must fit within global_settings.key varchar(64) for any UUID
+    expect(customAvatarUploadCountKey('123e4567-e89b-12d3-a456-426614174000').length).toBeLessThanOrEqual(64);
   });
 });
