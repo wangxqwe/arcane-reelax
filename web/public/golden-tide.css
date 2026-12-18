@@ -2043,3 +2043,25 @@
   font-style: normal;
   font-weight: 700;
 }
+
+/* Difficulty tier badges for Fishpedia Bonds */
+.te-tag--diff-starter {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #16a34a;
+}
+.te-tag--diff-intermediate {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.38);
+  color: #2563eb;
+}
+.te-tag--diff-advanced {
+  background: rgba(168, 85, 247, 0.14);
+  border-color: rgba(168, 85, 247, 0.4);
+  color: #9333ea;
+}
+.te-tag--diff-endgame {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #dc2626;
+}

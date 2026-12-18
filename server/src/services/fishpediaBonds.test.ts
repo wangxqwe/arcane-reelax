@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   evaluateBondsForPlayer,
+  requiredCatchesForRarity,
   resolveBondDefinitionsFromCatalog,
   type BondFishCatalogItem,
 } from './fishpediaBonds.js';
@@ -23,59 +24,65 @@ function loadSeedCatalog(): BondFishCatalogItem[] {
 }
 
 describe('fishpediaBonds service', () => {
-  it('resolves all 16 thematic bonds with 6 real fish each from seed catalog', () => {
+  it('resolves all 16 thematic bonds with 8 real high-rarity fish each from seed catalog', () => {
     const catalog = loadSeedCatalog();
     const defs = resolveBondDefinitionsFromCatalog(catalog);
     expect(defs.length).toBe(16);
     for (const def of defs) {
-      expect(def.fishes.length).toBe(6);
-      expect(def.tier2RequiredPlump).toBe(3);
+      expect(def.fishes.length).toBe(8);
+      expect(def.tier2RequiredTrophies).toBe(4);
     }
-    // Covers early, mid, high, and reincarnation biomes (b_001..b_017)
-    const coveredBiomes = new Set(defs.flatMap((d) => d.fishes.map((f) => f.biomeId)));
-    expect(coveredBiomes.has('b_001')).toBe(true);
-    expect(coveredBiomes.has('b_009')).toBe(true);
-    expect(coveredBiomes.has('b_013')).toBe(true);
-    expect(coveredBiomes.has('b_016')).toBe(true);
-    expect(coveredBiomes.has('b_017')).toBe(true);
+    // Dragon lineage consists solely of arcane dragons across 8 biomes
+    const dragon = defs.find((d) => d.id === 'dragon_lineage')!;
+    expect(dragon.fishes.every((f) => f.rarity === 'arcane')).toBe(true);
+    // Chrono stars covers b_014..b_017 exotic + arcane
+    const chrono = defs.find((d) => d.id === 'chrono_stars')!;
+    expect(chrono.fishes.every((f) => f.rarity === 'exotic' || f.rarity === 'arcane')).toBe(true);
   });
 
-  it('activates Tier 1 upon discovering all fish and doubles bonus at Tier 2 with 3+ plump/trophy records', () => {
+  it('requires per-rarity catch counts for Tier 1 and 4+ trophy/legendary_trophy records (not plump) for Tier 2', () => {
     const catalog = loadSeedCatalog();
     const defs = resolveBondDefinitionsFromCatalog(catalog);
     const troutBond = defs.find((d) => d.id === 'stream_trout')!;
 
-    // Partial discovery -> 0 bonus
-    const partial = new Set(troutBond.fishes.slice(0, 5).map((f) => f.id));
-    const r0 = evaluateBondsForPlayer(defs, partial, new Map());
-    expect(r0.summary.xpBonusPct).toBe(0);
-    expect(r0.summary.unlockedTier1Count).toBe(0);
+    // Catching just 1 of each fish is NOT enough for Tier 1
+    const oneEach = new Map(troutBond.fishes.map((f) => [f.id, 1]));
+    const rSingle = evaluateBondsForPlayer(defs, oneEach, new Map());
+    expect(rSingle.summary.xpBonusPct).toBe(0);
+    expect(rSingle.summary.unlockedTier1Count).toBe(0);
 
-    // Full discovery -> Tier 1 (+2% xp)
-    const full = new Set(troutBond.fishes.map((f) => f.id));
-    const r1 = evaluateBondsForPlayer(defs, full, new Map());
-    expect(r1.summary.xpBonusPct).toBe(2);
+    // Meeting required catch counts for all 8 unlocks Tier 1 (+1.5% xp)
+    const fullCounts = new Map(troutBond.fishes.map((f) => [f.id, requiredCatchesForRarity(f.rarity)]));
+    const r1 = evaluateBondsForPlayer(defs, fullCounts, new Map());
+    expect(r1.summary.xpBonusPct).toBe(1.5);
     expect(r1.summary.unlockedTier1Count).toBe(1);
     expect(r1.summary.unlockedTier2Count).toBe(0);
 
-    // Full discovery + 3 plump/trophy records -> Tier 2 (+4% xp)
-    const bests = new Map<string, { tier: string; weightGrams: number }>([
-      [troutBond.fishes[0]!.id, { tier: 'plump', weightGrams: 1200 }],
-      [troutBond.fishes[1]!.id, { tier: 'trophy', weightGrams: 1800 }],
+    // 4 'plump' records do NOT unlock Tier 2 anymore
+    const plumpOnly = new Map(troutBond.fishes.slice(0, 4).map((f) => [f.id, { tier: 'plump', weightGrams: 1200 }]));
+    const rPlump = evaluateBondsForPlayer(defs, fullCounts, plumpOnly);
+    expect(rPlump.summary.unlockedTier2Count).toBe(0);
+    expect(rPlump.summary.xpBonusPct).toBe(1.5);
+
+    // 4 'trophy' / 'legendary_trophy' records unlock Tier 2 (+3% xp)
+    const trophies = new Map<string, { tier: string; weightGrams: number }>([
+      [troutBond.fishes[0]!.id, { tier: 'trophy', weightGrams: 1800 }],
+      [troutBond.fishes[1]!.id, { tier: 'trophy', weightGrams: 1900 }],
       [troutBond.fishes[2]!.id, { tier: 'legendary_trophy', weightGrams: 2400 }],
+      [troutBond.fishes[3]!.id, { tier: 'legendary_trophy', weightGrams: 2600 }],
     ]);
-    const r2 = evaluateBondsForPlayer(defs, full, bests);
-    expect(r2.summary.xpBonusPct).toBe(4);
+    const r2 = evaluateBondsForPlayer(defs, fullCounts, trophies);
+    expect(r2.summary.xpBonusPct).toBe(3);
     expect(r2.summary.unlockedTier1Count).toBe(1);
     expect(r2.summary.unlockedTier2Count).toBe(1);
   });
 
-  it('caps total bonuses reasonably even when all 16 bonds reach Tier 2', () => {
+  it('caps total bonuses cleanly even when all 16 bonds reach Tier 2', () => {
     const catalog = loadSeedCatalog();
     const defs = resolveBondDefinitionsFromCatalog(catalog);
-    const allIds = new Set(catalog.map((f) => f.id));
-    const allPlump = new Map(catalog.map((f) => [f.id, { tier: 'plump', weightGrams: 1500 }]));
-    const maxed = evaluateBondsForPlayer(defs, allIds, allPlump);
+    const allCounts = new Map(catalog.map((f) => [f.id, 100]));
+    const allTrophies = new Map(catalog.map((f) => [f.id, { tier: 'trophy', weightGrams: 2500 }]));
+    const maxed = evaluateBondsForPlayer(defs, allCounts, allTrophies);
     expect(maxed.summary).toEqual({
       xpBonusPct: 16,
       goldBonusPct: 16,

@@ -373,7 +373,7 @@
           <span class="te-tag te-tag--free">永久生效 · 零消耗</span>
           <span class="te-tag">已点亮 ${u1}/${total}${u2 > 0 ? ` · 巨物二阶 ${u2}` : ''}</span>
         </div>
-        <p class="te-fp-sub">历史钓获即可自动点亮一阶共鸣；组内任意 3 种鱼达到「肥硕」及以上体重可激活二阶翻倍加成。当前生效：<b>${esc(summarizeBonuses(summary))}</b></p>
+        <p class="te-fp-sub">历史累计钓获达标即可自动激活一阶精通（零消耗）；组内任意 4 种鱼钓出「巨物 / 传奇巨物」纪录自动激活二阶翻倍加成。当前生效：<b>${esc(summarizeBonuses(summary))}</b></p>
       </div>
       <button type="button" class="primary-button te-fp-btn" data-te-open-bonds>查看全部羁绊</button>
     `;
@@ -504,21 +504,28 @@
         : filtered.length === 0
           ? `<div class="te-loading">当前筛选条件下暂无羁绊条目。</div>`
           : filtered.map((b) => {
+              const diffTag = b.difficultyLabel
+                ? `<span class="te-tag te-tag--diff-${esc(b.difficulty || 'starter')}">${esc(b.difficultyLabel)}</span>`
+                : '';
               const badge = b.tier2Unlocked
                 ? `<span class="te-tag te-tag--tier2">二阶巨物共鸣 · ${esc(b.bonusLabel)} +${b.tier2BonusPct}%</span>`
                 : b.tier1Unlocked
-                  ? `<span class="te-tag te-tag--active">一阶已激活 · ${esc(b.bonusLabel)} +${b.tier1BonusPct}%</span>`
+                  ? `<span class="te-tag te-tag--active">一阶精通已激活 · ${esc(b.bonusLabel)} +${b.tier1BonusPct}%</span>`
                   : `<span class="te-tag">未激活 · ${esc(b.bonusLabel)} +${b.tier1BonusPct}% / 二阶 +${b.tier2BonusPct}%</span>`;
               const fishHtml = b.fishes.map((f) => {
                 const rc = RARITY_COLORS[f.rarity] || '#94a3b8';
                 const rl = RARITY_LABELS[f.rarity] || f.rarity;
-                const tierIcon = f.isPlumpOrBetter ? '★' : f.discovered ? '✓' : '○';
+                const req = Number(f.requiredCatches ?? 1);
+                const cur = Number(f.totalCaught ?? 0);
+                const done = Boolean(f.completed ?? f.discovered);
+                const isTrophy = Boolean(f.isTrophyOrBetter);
+                const progressText = isTrophy ? '★' : done ? '✓' : `${Math.min(cur, req)}/${req}`;
                 return `
-                  <span class="te-fish-pill${f.discovered ? ' is-got' : ''}${f.isPlumpOrBetter ? ' is-plump' : ''}" title="${esc(f.biomeName)} · ${esc(rl)}${f.bestWeightKg ? ` · 最重 ${f.bestWeightKg} kg` : ''}">
+                  <span class="te-fish-pill${done ? ' is-got' : ''}${isTrophy ? ' is-plump' : ''}" title="${esc(f.biomeName)} · ${esc(rl)} · 累计钓获 ${cur}/${req} 条${f.bestWeightKg ? ` · 最重 ${f.bestWeightKg} kg` : ''}">
                     <i style="background:${rc}"></i>
                     <b>${esc(f.name)}</b>
                     <small>${esc(f.biomeName)}</small>
-                    <em>${tierIcon}</em>
+                    <em>${esc(progressText)}</em>
                   </span>
                 `;
               }).join('');
@@ -526,14 +533,14 @@
                 <article class="te-bond-card${b.tier2Unlocked ? ' is-t2' : b.tier1Unlocked ? ' is-t1' : ''}">
                   <div class="te-bond-head">
                     <div>
-                      <h4>${esc(b.name)}</h4>
+                      <h4>${esc(b.name)} ${diffTag}</h4>
                       <p>${esc(b.themeDesc)}</p>
                     </div>
                     ${badge}
                   </div>
                   <div class="te-bond-progress">
-                    <span>一阶图鉴：<b>${b.discoveredCount} / ${b.totalFishCount}</b></span>
-                    <span>二阶肥硕以上：<b>${b.plumpCount} / ${b.tier2RequiredPlump}</b></span>
+                    <span>一阶精通达标：<b>${b.completedCount ?? b.discoveredCount} / ${b.totalFishCount}</b></span>
+                    <span>二阶巨物纪录：<b>${b.trophyCount ?? 0} / ${b.tier2RequiredTrophies ?? 4}</b></span>
                   </div>
                   <div class="te-fish-list">${fishHtml}</div>
                 </article>
@@ -544,8 +551,8 @@
         <div class="te-modal te-modal--wide" role="dialog" aria-modal="true" aria-label="生态图鉴羁绊">
           <header class="te-modal-head">
             <div>
-              <h3>生态图鉴羁绊（收集共鸣）</h3>
-              <p>无需消耗鱼类或金币：集齐组内全部鱼种自动激活一阶，组内任意 3 种达到「肥硕」以上体重自动升阶翻倍</p>
+              <h3>生态图鉴羁绊（高阶收集共鸣）</h3>
+              <p>零货币/零鱼获消耗：组内全部 8 种鱼历史累计钓获达标激活一阶（普通~精良 50 / 稀有史诗 20 / 传说 8 / 神话 3 / 奇异 2 / 奥秘 1）；任意 4 种钓出「巨物 / 传奇巨物」升阶翻倍</p>
             </div>
             <button type="button" class="secondary-button" data-te-close>关闭</button>
           </header>

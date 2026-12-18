@@ -9,13 +9,13 @@ index = index.replaceAll('https://static.reelax.cn', '');
 index = index.replace(/<link rel="canonical"[^>]*>/i, '');
 index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261218-3');
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261215-1"></script>\n</body>');
-if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261218-1" />\n</head>');
+if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261218-2" />\n</head>');
 if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261215-1"></script>\n</body>');
 if (!index.includes('/crystal-exchange.js')) index = index.replace('</body>', '  <script src="/crystal-exchange.js?v=20261214-1"></script>\n</body>');
 if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261215-1"></script>\n</body>');
 if (!index.includes('/bait-workshop.js')) index = index.replace('</body>', '  <script src="/bait-workshop.js?v=20261214-6"></script>\n</body>');
 if (!index.includes('/custom-avatar.js')) index = index.replace('</body>', '  <script src="/custom-avatar.js?v=20261217-2"></script>\n</body>');
-if (!index.includes('/tide-ecology.js')) index = index.replace('</body>', '  <script src="/tide-ecology.js?v=20261218-2"></script>\n</body>');
+if (!index.includes('/tide-ecology.js')) index = index.replace('</body>', '  <script src="/tide-ecology.js?v=20261218-3"></script>\n</body>');
 fs.writeFileSync(path.join(dist, 'index.html'), index);
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {

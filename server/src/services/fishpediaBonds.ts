@@ -4,15 +4,24 @@ import * as schema from '../db/schema.js';
 import { ensureTrophyFishTables } from './trophyFish.js';
 
 export type BondBonusKind = 'xp' | 'gold' | 'weight' | 'treasure' | 'high_rarity';
+export type BondDifficulty = 'starter' | 'intermediate' | 'advanced' | 'endgame';
+
+export const BOND_DIFFICULTY_LABELS: Record<BondDifficulty, string> = {
+  starter: '初阶 ★',
+  intermediate: '中阶 ★★',
+  advanced: '高阶 ★★★',
+  endgame: '终局 ★★★★',
+};
 
 export interface BondSpec {
   id: string;
   name: string;
+  difficulty: BondDifficulty;
   themeDesc: string;
   bonusKind: BondBonusKind;
   tier1BonusPct: number;
   tier2BonusPct: number;
-  tier2RequiredPlump: number;
+  tier2RequiredTrophies: number;
   maxFish: number;
   explicitFishIds?: readonly string[];
   match?: (f: BondFishCatalogItem) => boolean;
@@ -30,11 +39,13 @@ export interface BondFishCatalogItem {
 export interface ResolvedBondDef {
   id: string;
   name: string;
+  difficulty: BondDifficulty;
+  difficultyLabel: string;
   themeDesc: string;
   bonusKind: BondBonusKind;
   tier1BonusPct: number;
   tier2BonusPct: number;
-  tier2RequiredPlump: number;
+  tier2RequiredTrophies: number;
   fishes: BondFishCatalogItem[];
 }
 
@@ -61,6 +72,25 @@ const RARITY_RANK: Record<string, number> = {
   arcane: 8,
 };
 
+/** Lifetime catch count required per fish rarity for Tier 1 (0 fish consumed, tracks total_caught). */
+export function requiredCatchesForRarity(rarity: string): number {
+  switch (rarity) {
+    case 'arcane':
+      return 1;
+    case 'exotic':
+      return 2;
+    case 'mythic':
+      return 3;
+    case 'legendary':
+      return 8;
+    case 'epic':
+    case 'rare':
+      return 20;
+    default:
+      return 50;
+  }
+}
+
 export const BOND_BONUS_LABELS: Record<BondBonusKind, string> = {
   xp: '钓鱼经验',
   gold: '直接金币',
@@ -69,205 +99,231 @@ export const BOND_BONUS_LABELS: Record<BondBonusKind, string> = {
   high_rarity: '传说~奥秘权重',
 };
 
-const PLUMP_OR_BETTER_TIERS = new Set(['plump', 'trophy', 'legendary_trophy']);
+/** Tier 2 strictly requires 巨物 (trophy) or 传奇巨物 (legendary_trophy). */
+const TROPHY_ONLY_TIERS = new Set(['trophy', 'legendary_trophy']);
 
 const BOND_SPECS: readonly BondSpec[] = [
-  // ---- 4 XP bonds (max +16%) ----
+  // ---- 4 XP bonds (T1 sum 8%, T2 sum 16%) ----
   {
     id: 'stream_trout',
     name: '溪谷鳟影',
-    themeDesc: '寻访六大水域的清流鳟鱼，领悟顺水行竿之道。',
+    difficulty: 'starter',
+    themeDesc: '寻访各大水域的高阶鳟鱼，历练顺水行竿之道。',
     bonusKind: 'xp',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('鳟') && (RARITY_RANK[f.rarity] ?? 9) <= 3,
+    tier1BonusPct: 1.5,
+    tier2BonusPct: 3,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('鳟') && (RARITY_RANK[f.rarity] ?? 0) >= 2,
   },
   {
     id: 'lantern_glow',
     name: '提灯夜游',
-    themeDesc: '点亮幽水明灯，在微光中体悟潮汐流转。',
+    difficulty: 'intermediate',
+    themeDesc: '点亮幽水明灯，集齐史诗至奥秘阶夜行灯鱼。',
     bonusKind: 'xp',
     tier1BonusPct: 2,
     tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('灯') && (RARITY_RANK[f.rarity] ?? 9) <= 4,
-  },
-  {
-    id: 'salmon_journey',
-    name: '溯流鲑旅',
-    themeDesc: '追随逆流而上的鲑群，见证坚韧洄游的历练。',
-    bonusKind: 'xp',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('鲑') && (RARITY_RANK[f.rarity] ?? 9) <= 4,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('灯') && (RARITY_RANK[f.rarity] ?? 0) >= 4,
   },
   {
     id: 'frost_scales',
     name: '极昼霜鳞',
-    themeDesc: '在极昼冰湾收集冰雪鳞族，于寒渊中凝神静悟。',
+    difficulty: 'intermediate',
+    themeDesc: '征服极昼冰湾最稀有的冰雪霸主，于寒渊中凝神静悟。',
     bonusKind: 'xp',
     tier1BonusPct: 2,
     tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.biomeId === 'b_009' && (f.name.includes('冰') || f.name.includes('霜') || f.name.includes('雪')) && (RARITY_RANK[f.rarity] ?? 9) <= 4,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) =>
+      f.biomeId === 'b_009' &&
+      (f.name.includes('冰') || f.name.includes('霜') || f.name.includes('雪')) &&
+      (RARITY_RANK[f.rarity] ?? 0) >= 4,
+  },
+  {
+    id: 'salmon_journey',
+    name: '溯流鲑旅',
+    difficulty: 'advanced',
+    themeDesc: '追随跨海洄游的神话、奇异与奥秘帝鲑。',
+    bonusKind: 'xp',
+    tier1BonusPct: 2.5,
+    tier2BonusPct: 5,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('鲑') && (RARITY_RANK[f.rarity] ?? 0) >= 6,
   },
 
-  // ---- 4 Gold bonds (max +16%) ----
+  // ---- 4 Gold bonds (T1 sum 8%, T2 sum 16%) ----
   {
     id: 'shrimp_squad',
     name: '浅滩虾兵',
-    themeDesc: '集结前六水域的浅滩虾虎，虽小却聚沙成塔。',
+    difficulty: 'starter',
+    themeDesc: '集结跨越八方海域的巨螯与浅滩虾族，聚沙成塔。',
     bonusKind: 'gold',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('虾') && (RARITY_RANK[f.rarity] ?? 9) <= 2,
+    tier1BonusPct: 1.5,
+    tier2BonusPct: 3,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('虾'),
   },
   {
     id: 'shell_whisper',
     name: '螺贝拾音',
-    themeDesc: '收集海岸与湖原的螺贝，聆听潮汐带来的财富回响。',
+    difficulty: 'starter',
+    themeDesc: '遍寻稀有至奥秘阶古螺珍贝，聆听潮汐财富回响。',
     bonusKind: 'gold',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => (f.name.includes('螺') || f.name.includes('贝')) && (RARITY_RANK[f.rarity] ?? 9) <= 4,
+    tier1BonusPct: 1.5,
+    tier2BonusPct: 3,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => (f.name.includes('螺') || f.name.includes('贝')) && (RARITY_RANK[f.rarity] ?? 0) >= 3,
   },
   {
     id: 'carp_blessing',
     name: '锦鲤祈福',
-    themeDesc: '集齐六方灵鲤，纳福聚财。',
+    difficulty: 'advanced',
+    themeDesc: '集齐传说、神话与奥秘八方灵鲤，纳福聚财。',
     bonusKind: 'gold',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('鲤') && (RARITY_RANK[f.rarity] ?? 9) <= 5,
+    tier1BonusPct: 2.5,
+    tier2BonusPct: 5,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('鲤') && (RARITY_RANK[f.rarity] ?? 0) >= 5,
   },
   {
     id: 'ember_reef',
     name: '熔潮焰影',
-    themeDesc: '深入赤砂、熔潮与永烬炉海，采撷炙热熔金鱼群。',
+    difficulty: 'advanced',
+    themeDesc: '深入赤砂、熔潮与永烬炉海，捕获顶级炽焰奥秘生灵。',
     bonusKind: 'gold',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
+    tier1BonusPct: 2.5,
+    tier2BonusPct: 5,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
     match: (f) =>
       (f.biomeId === 'b_008' || f.biomeId === 'b_012' || f.biomeId === 'b_016') &&
       (f.name.includes('焰') || f.name.includes('火') || f.name.includes('熔')) &&
-      (RARITY_RANK[f.rarity] ?? 9) <= 4,
+      (RARITY_RANK[f.rarity] ?? 0) >= 4,
   },
 
-  // ---- 3 Weight bonds (max +12%) ----
+  // ---- 3 Weight bonds (T1 sum 6%, T2 sum 12%) ----
   {
     id: 'crab_legion',
     name: '铁螯蟹将',
-    themeDesc: '驯服各地铁螯蟹族，磨砺搏击大鱼的手感。',
+    difficulty: 'starter',
+    themeDesc: '驯服稀有至奥秘阶铁螯霸蟹，磨砺搏击巨物之力。',
     bonusKind: 'weight',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('蟹') && (RARITY_RANK[f.rarity] ?? 9) <= 4,
+    tier1BonusPct: 1.5,
+    tier2BonusPct: 3,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('蟹') && (RARITY_RANK[f.rarity] ?? 0) >= 3,
   },
   {
     id: 'ancient_turtles',
     name: '玄甲古龟',
-    themeDesc: '邂逅六座海域的传说玄龟，感悟沉厚之力。',
+    difficulty: 'intermediate',
+    themeDesc: '邂逅八大海域的传说与奇异古龟，感悟厚重沉渊。',
     bonusKind: 'weight',
     tier1BonusPct: 2,
     tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('龟') && (RARITY_RANK[f.rarity] ?? 9) <= 5,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('龟') && (RARITY_RANK[f.rarity] ?? 0) >= 5,
   },
   {
     id: 'whale_choir',
     name: '天穹鲸歌',
-    themeDesc: '倾听天穹鲸海的深渊合鸣，吸引更沉重的巨物上钩。',
+    difficulty: 'endgame',
+    themeDesc: '倾听五大奥秘巨鲸与鲸海霸主的深渊合鸣，号令巨物。',
     bonusKind: 'weight',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('鲸') && (RARITY_RANK[f.rarity] ?? 9) <= 5,
+    tier1BonusPct: 2.5,
+    tier2BonusPct: 5,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('鲸') && (RARITY_RANK[f.rarity] ?? 0) >= 4,
   },
 
-  // ---- 3 Treasure bonds (max +12%) ----
-  {
-    id: 'eel_labyrinth',
-    name: '幽鳗迷阵',
-    themeDesc: '追踪隐匿石缝的鳗鲡，顺藤摸瓜发现海底沉宝。',
-    bonusKind: 'treasure',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('鳗') && (RARITY_RANK[f.rarity] ?? 9) <= 4,
-  },
+  // ---- 3 Treasure bonds (T1 sum 6%, T2 sum 12%) ----
   {
     id: 'jelly_dance',
     name: '水母星舞',
-    themeDesc: '追随漂浮的水母群落，它们总爱聚集在宝藏暗流附近。',
+    difficulty: 'intermediate',
+    themeDesc: '追寻奇异与奥秘水母群落，顺暗流发掘深海沉宝。',
     bonusKind: 'treasure',
-    tier1BonusPct: 2,
-    tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('水母') && (RARITY_RANK[f.rarity] ?? 9) <= 5,
+    tier1BonusPct: 1.5,
+    tier2BonusPct: 3,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('水母') && (RARITY_RANK[f.rarity] ?? 0) >= 3,
   },
   {
     id: 'deep_octopi',
     name: '千腕智章',
-    themeDesc: '与深海智者章鱼周旋，窥探沉船遗物的藏身处。',
+    difficulty: 'advanced',
+    themeDesc: '与跨海奇异智章周旋，洞悉沉船秘宝的藏身之地。',
     bonusKind: 'treasure',
     tier1BonusPct: 2,
     tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('章鱼') && (RARITY_RANK[f.rarity] ?? 9) <= 6,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('章鱼') && (RARITY_RANK[f.rarity] ?? 0) >= 4,
+  },
+  {
+    id: 'eel_labyrinth',
+    name: '幽鳗迷阵',
+    difficulty: 'endgame',
+    themeDesc: '收服万烬与万时神鳗及六大奇异折跃鳗，破译深渊秘藏。',
+    bonusKind: 'treasure',
+    tier1BonusPct: 2.5,
+    tier2BonusPct: 5,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('鳗') && (RARITY_RANK[f.rarity] ?? 0) >= 7,
   },
 
-  // ---- 2 High-Rarity bonds (max +8%) ----
+  // ---- 2 High-Rarity bonds (T1 sum 4%, T2 sum 8%) ----
   {
     id: 'dragon_lineage',
     name: '潮界龙裔',
-    themeDesc: '遍寻各地龙鳞血脉，引发稀世珍鱼的共鸣。',
+    difficulty: 'endgame',
+    themeDesc: '集齐八座海域的奥秘真龙血脉，引发稀世珍鱼共鸣。',
     bonusKind: 'high_rarity',
     tier1BonusPct: 2,
     tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
-    match: (f) => f.name.includes('龙') && (RARITY_RANK[f.rarity] ?? 9) <= 6,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
+    match: (f) => f.name.includes('龙') && f.rarity === 'arcane',
   },
   {
     id: 'chrono_stars',
     name: '岁海星镜',
-    themeDesc: '横跨时镜回流、星渊圣海、永烬炉海与回环岁海的终极图鉴共鸣。',
+    difficulty: 'endgame',
+    themeDesc: '横跨时镜回流、星渊圣海、永烬炉海与回环岁海的奇异奥秘终极殿堂。',
     bonusKind: 'high_rarity',
     tier1BonusPct: 2,
     tier2BonusPct: 4,
-    tier2RequiredPlump: 3,
-    maxFish: 6,
+    tier2RequiredTrophies: 4,
+    maxFish: 8,
     explicitFishIds: [
-      'b_014_uncommon_01',
-      'b_014_uncommon_02',
-      'b_015_uncommon_02',
-      'b_015_uncommon_05',
-      'b_016_uncommon_01',
-      'b_017_uncommon_06',
+      'b_014_exotic_01',
+      'b_014_arcane_01',
+      'b_015_exotic_01',
+      'b_015_arcane_01',
+      'b_016_exotic_02',
+      'b_016_arcane_01',
+      'b_017_exotic_02',
+      'b_017_arcane_01',
     ],
   },
 ];
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
 
 export function resolveBondDefinitionsFromCatalog(catalog: BondFishCatalogItem[]): ResolvedBondDef[] {
   const byId = new Map(catalog.map((f) => [f.id, f]));
@@ -278,11 +334,12 @@ export function resolveBondDefinitionsFromCatalog(catalog: BondFishCatalogItem[]
         .map((id) => byId.get(id))
         .filter((item): item is BondFishCatalogItem => Boolean(item));
     } else if (spec.match) {
+      // Pick from HIGHEST rarity down so every bond features true iconic high-rarity targets
       const matches = catalog
         .filter(spec.match)
         .sort((a, b) =>
-          a.biomeId.localeCompare(b.biomeId)
-          || (RARITY_RANK[a.rarity] ?? 9) - (RARITY_RANK[b.rarity] ?? 9)
+          (RARITY_RANK[b.rarity] ?? 0) - (RARITY_RANK[a.rarity] ?? 0)
+          || a.biomeId.localeCompare(b.biomeId)
           || a.id.localeCompare(b.id),
         );
       const seenBiomes = new Set<string>();
@@ -303,11 +360,13 @@ export function resolveBondDefinitionsFromCatalog(catalog: BondFishCatalogItem[]
     return {
       id: spec.id,
       name: spec.name,
+      difficulty: spec.difficulty,
+      difficultyLabel: BOND_DIFFICULTY_LABELS[spec.difficulty],
       themeDesc: spec.themeDesc,
       bonusKind: spec.bonusKind,
       tier1BonusPct: spec.tier1BonusPct,
       tier2BonusPct: spec.tier2BonusPct,
-      tier2RequiredPlump: Math.min(spec.tier2RequiredPlump, Math.max(1, picked.length)),
+      tier2RequiredTrophies: Math.min(spec.tier2RequiredTrophies, Math.max(1, picked.length)),
       fishes: picked,
     };
   });
@@ -315,7 +374,7 @@ export function resolveBondDefinitionsFromCatalog(catalog: BondFishCatalogItem[]
 
 export function evaluateBondsForPlayer(
   defs: ResolvedBondDef[],
-  discoveredFishIds: Set<string>,
+  caughtCountByFishId: Map<string, number>,
   bestByFishId: Map<string, { tier: string; weightGrams: number }>,
 ) {
   let xpBonusPct = 0;
@@ -327,26 +386,31 @@ export function evaluateBondsForPlayer(
   let unlockedTier2Count = 0;
 
   const bonds = defs.map((def) => {
-    let discoveredCount = 0;
-    let plumpCount = 0;
+    let completedCount = 0;
+    let trophyCount = 0;
     const fishes = def.fishes.map((f) => {
-      const discovered = discoveredFishIds.has(f.id);
+      const totalCaught = caughtCountByFishId.get(f.id) ?? 0;
+      const requiredCatches = requiredCatchesForRarity(f.rarity);
+      const completed = totalCaught >= requiredCatches;
       const best = bestByFishId.get(f.id) ?? null;
-      const isPlumpOrBetter = Boolean(best && PLUMP_OR_BETTER_TIERS.has(best.tier));
-      if (discovered) discoveredCount += 1;
-      if (isPlumpOrBetter) plumpCount += 1;
+      const isTrophyOrBetter = Boolean(best && TROPHY_ONLY_TIERS.has(best.tier));
+      if (completed) completedCount += 1;
+      if (isTrophyOrBetter) trophyCount += 1;
       return {
         ...f,
-        discovered,
+        totalCaught,
+        requiredCatches,
+        discovered: completed,
+        completed,
         bestTier: best?.tier ?? null,
         bestWeightKg: best ? Number((best.weightGrams / 1000).toFixed(2)) : null,
-        isPlumpOrBetter,
+        isTrophyOrBetter,
       };
     });
 
     const totalFishCount = def.fishes.length;
-    const tier1Unlocked = totalFishCount > 0 && discoveredCount >= totalFishCount;
-    const tier2Unlocked = tier1Unlocked && plumpCount >= def.tier2RequiredPlump;
+    const tier1Unlocked = totalFishCount > 0 && completedCount >= totalFishCount;
+    const tier2Unlocked = tier1Unlocked && trophyCount >= def.tier2RequiredTrophies;
     const activeBonusPct = tier2Unlocked ? def.tier2BonusPct : tier1Unlocked ? def.tier1BonusPct : 0;
 
     if (tier1Unlocked) unlockedTier1Count += 1;
@@ -363,6 +427,8 @@ export function evaluateBondsForPlayer(
     return {
       id: def.id,
       name: def.name,
+      difficulty: def.difficulty,
+      difficultyLabel: def.difficultyLabel,
       themeDesc: def.themeDesc,
       bonusKind: def.bonusKind,
       bonusLabel: BOND_BONUS_LABELS[def.bonusKind],
@@ -371,20 +437,21 @@ export function evaluateBondsForPlayer(
       activeBonusPct,
       tier1Unlocked,
       tier2Unlocked,
-      discoveredCount,
+      discoveredCount: completedCount,
+      completedCount,
       totalFishCount,
-      plumpCount,
-      tier2RequiredPlump: def.tier2RequiredPlump,
+      trophyCount,
+      tier2RequiredTrophies: def.tier2RequiredTrophies,
       fishes,
     };
   });
 
   const summary: PlayerBondBonusSummary = {
-    xpBonusPct,
-    goldBonusPct,
-    weightBonusPct,
-    treasureBonusPct,
-    highRarityBonusPct,
+    xpBonusPct: round1(xpBonusPct),
+    goldBonusPct: round1(goldBonusPct),
+    weightBonusPct: round1(weightBonusPct),
+    treasureBonusPct: round1(treasureBonusPct),
+    highRarityBonusPct: round1(highRarityBonusPct),
     unlockedTier1Count,
     unlockedTier2Count,
     totalBonds: defs.length,
@@ -436,7 +503,10 @@ async function loadPlayerFishDiscoveryAndBests(playerId: string, conn: any = db)
   await ensureTrophyFishTables();
   const [invRows, bestRes] = await Promise.all([
     conn
-      .select({ fishId: schema.playerInventoryFish.fishId })
+      .select({
+        fishId: schema.playerInventoryFish.fishId,
+        totalCaught: schema.playerInventoryFish.totalCaught,
+      })
       .from(schema.playerInventoryFish)
       .where(and(eq(schema.playerInventoryFish.playerId, playerId), gt(schema.playerInventoryFish.totalCaught, 0))),
     conn.execute(sql`
@@ -446,7 +516,10 @@ async function loadPlayerFishDiscoveryAndBests(playerId: string, conn: any = db)
     `),
   ]);
 
-  const discovered = new Set<string>(invRows.map((r: any) => String(r.fishId)));
+  const caughtCountByFishId = new Map<string, number>();
+  for (const r of invRows as any[]) {
+    caughtCountByFishId.set(String(r.fishId), Number(r.totalCaught ?? 0));
+  }
   const bestByFishId = new Map<string, { tier: string; weightGrams: number }>();
   const bestRows: any[] = (bestRes as any)?.rows ?? [];
   for (const r of bestRows) {
@@ -455,7 +528,7 @@ async function loadPlayerFishDiscoveryAndBests(playerId: string, conn: any = db)
       weightGrams: Number(r.weight_grams ?? 0),
     });
   }
-  return { discovered, bestByFishId };
+  return { caughtCountByFishId, bestByFishId };
 }
 
 export async function getPlayerFishpediaBondBonuses(
@@ -471,7 +544,7 @@ export async function getPlayerFishpediaBondBonuses(
     loadBondDefinitions(conn),
     loadPlayerFishDiscoveryAndBests(playerId, conn),
   ]);
-  const { summary } = evaluateBondsForPlayer(defs, state.discovered, state.bestByFishId);
+  const { summary } = evaluateBondsForPlayer(defs, state.caughtCountByFishId, state.bestByFishId);
   if (conn === db) {
     if (playerBonusCache.size > 2000) {
       const oldest = playerBonusCache.keys().next().value;
@@ -487,7 +560,7 @@ export async function getPlayerFishpediaBondsOverview(playerId: string) {
     loadBondDefinitions(),
     loadPlayerFishDiscoveryAndBests(playerId),
   ]);
-  const { summary, bonds } = evaluateBondsForPlayer(defs, state.discovered, state.bestByFishId);
+  const { summary, bonds } = evaluateBondsForPlayer(defs, state.caughtCountByFishId, state.bestByFishId);
   playerBonusCache.set(playerId, { expiresAt: Date.now() + PLAYER_BONUS_TTL_MS, summary });
   return {
     summary,
