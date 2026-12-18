@@ -492,8 +492,15 @@ export async function recordTrophyCatchesTx(
       if (r.extraFish?.fishId) entries.push({ fishId: String(r.extraFish.fishId), qty: Math.max(1, Number(r.extraFish.quantity ?? 1)), target: r.extraFish });
 
       const isGiantBait = r.specialBaitId === 'giant_bait';
-      const castWeightMult = (args.weightBonusMultiplier ?? 1) * (isGiantBait ? 1.12 : 1);
-      const castTrophyRateMult = isGiantBait ? 2.0 : 1;
+      const ecoWeightMult = Number(r.ecologyWeightMult ?? 1);
+      const ecoTrophyRateMult = Number(r.ecologyTrophyRateMult ?? 1);
+      const castWeightMult =
+        (args.weightBonusMultiplier ?? 1) *
+        (isGiantBait ? 1.12 : 1) *
+        (Number.isFinite(ecoWeightMult) && ecoWeightMult > 0 ? ecoWeightMult : 1);
+      const castTrophyRateMult =
+        (isGiantBait ? 2.0 : 1) *
+        (Number.isFinite(ecoTrophyRateMult) && ecoTrophyRateMult > 0 ? ecoTrophyRateMult : 1);
 
       for (const e of entries) {
         const meta = catalog.byId.get(e.fishId);

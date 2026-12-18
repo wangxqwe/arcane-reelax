@@ -36,6 +36,25 @@ import {
   type SpecialBaitId,
 } from '../services/specialBait.js';
 import { EVENT_RED_PACKET_ITEM_ID, tryDropEventRedPacketsTx } from '../services/redPacket.js';
+import {
+  getPlayerTideCompassOverview,
+  getTideCompassModifiers,
+  getTideCompassStance,
+  loadPlayerTideCompassState,
+  switchPlayerTideCompass,
+  type PlayerTideCompassState,
+} from '../services/tideCompass.js';
+import {
+  getActiveMigrationForBiome,
+  getFishMigrationOverview,
+  migrationSlotForTime,
+} from '../services/fishMigration.js';
+import {
+  getPlayerFishpediaBondBonuses,
+  getPlayerFishpediaBondsOverview,
+  invalidatePlayerBondCache,
+  type PlayerBondBonusSummary,
+} from '../services/fishpediaBonds.js';
 import { loadStatPointsPerLevel } from '../services/levelProgressionConfig.js';
 import { withPlayerLock } from '../services/playerLock.js';
 import { computePartyBoatBonusBasisPoints, resolvePartyBoatCastBonus } from '../services/partyBoatCrossBiome.js';
@@ -242,6 +261,42 @@ export async function registerFishingRoutes(app: FastifyInstance) {
       settled.results.length > 0 ? await summarizeSettlement(settled.results, settled.mode) : undefined,
     );
     return { ...state, success: true };
+  });
+
+  app.get('/api/fishing/tide-compass', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    return getPlayerTideCompassOverview(authPlayer.id);
+  });
+
+  app.post('/api/fishing/tide-compass', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const body = z.object({ stanceId: z.string().min(1) }).parse((req.body ?? {}) as any);
+    return switchPlayerTideCompass(authPlayer.id, body.stanceId);
+  });
+
+  app.get('/api/events/fish-migration', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    return getFishMigrationOverview(authPlayer.id);
+  });
+
+  app.get('/api/fishpedia/bonds', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    return getPlayerFishpediaBondsOverview(authPlayer.id);
+  });
+
+  app.get('/api/fishing/ecology-overview', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const [compass, migration, bondSummary] = await Promise.all([
+      getPlayerTideCompassOverview(authPlayer.id),
+      getFishMigrationOverview(authPlayer.id),
+      getPlayerFishpediaBondBonuses(authPlayer.id),
+    ]);
+    return {
+      compass,
+      migration,
+      bondSummary,
+      serverTime: new Date().toISOString(),
+    };
   });
 
   app.get('/api/fishing/state', async (req, reply) => {
@@ -865,6 +920,8 @@ interface BatchRollContext {
   furnaceCarbonDelta: number;
   specialBaitState: PlayerSpecialBaitState;
   specialBaitDirty: boolean;
+  tideCompassState: PlayerTideCompassState;
+  bondBonuses: PlayerBondBonusSummary;
   pendingGearInserts: Array<typeof schema.gearItems.$inferInsert>;
   partyBoat: {
     eligible: boolean;
@@ -1005,9 +1062,11 @@ async function loadBatchRollContextTx(
     }
   }
 
-  const [arcaneGuidanceChargesInitial, specialBaitState] = await Promise.all([
+  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses] = await Promise.all([
     loadArcaneGuidanceCharges(playerId, tx),
     loadPlayerSpecialBaitState(playerId, tx),
+    loadPlayerTideCompassState(playerId, tx),
+    getPlayerFishpediaBondBonuses(playerId, tx),
   ]);
 
   return {
@@ -1052,6 +1111,8 @@ async function loadBatchRollContextTx(
     furnaceCarbonDelta: 0,
     specialBaitState,
     specialBaitDirty: false,
+    tideCompassState,
+    bondBonuses,
     pendingGearInserts: [],
     partyBoat,
   };
@@ -1151,10 +1212,25 @@ function rollCastInMemory(
   const effectiveIntelligence = Math.floor(Math.max(0, Number(stats.intelligence ?? 0)) * (10_000 + Math.max(0, intelBuffBp)) / 10_000);
   const effectiveLuck = Math.floor(Math.max(0, Number(stats.luck ?? 0)) * (10_000 + Math.max(0, luckBuffBp)) / 10_000);
 
+  const compassMods = getTideCompassModifiers(ctx.tideCompassState.stanceId);
+  const activeMigration = getActiveMigrationForBiome(biomeId, nowMs);
+  const migPhen = activeMigration?.phenomenon ?? null;
+  const bondTreasureMult = 1 + (ctx.bondBonuses.treasureBonusPct ?? 0) / 100;
+  const bondHighRarityMult = 1 + (ctx.bondBonuses.highRarityBonusPct ?? 0) / 100;
+  const bondGoldMult = 1 + (ctx.bondBonuses.goldBonusPct ?? 0) / 100;
+  const bondXpMult = 1 + (ctx.bondBonuses.xpBonusPct ?? 0) / 100;
+  const bondWeightMult = 1 + (ctx.bondBonuses.weightBonusPct ?? 0) / 100;
+
   const rodEffect = rod?.specialEffect ?? null;
-  const gearRodMultiplier = rodEffect?.kind === 'gear_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1;
+  const gearRodMultiplier = (rodEffect?.kind === 'gear_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) * compassMods.gearWeightMult * bondTreasureMult;
   const fortuneBaitDropMult = activeSpecialBaitId === 'fortune_bait' ? 1.25 : 1;
-  const chestRodMultiplier = (rodEffect?.kind === 'chest_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) * (1 + Math.max(0, ctx.treasureTotemLevel) / 100) * fortuneBaitDropMult;
+  const chestRodMultiplier =
+    (rodEffect?.kind === 'chest_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) *
+    (1 + Math.max(0, ctx.treasureTotemLevel) / 100) *
+    fortuneBaitDropMult *
+    compassMods.chestWeightMult *
+    bondTreasureMult *
+    (migPhen?.chestWeightMult ?? 1);
 
   const category = rollFishingCategory({
     allowsRelic: Boolean(bait?.allowsRelic),
@@ -1163,7 +1239,7 @@ function rollCastInMemory(
     gearRodMultiplier,
     chestRodMultiplier,
     weatherGearMultiplier: w?.gearCategoryMultiplier ?? 1,
-    weatherRelicMultiplier: (w?.relicCategoryMultiplier ?? 1) * fortuneBaitDropMult,
+    weatherRelicMultiplier: (w?.relicCategoryMultiplier ?? 1) * fortuneBaitDropMult * compassMods.relicWeightMult * bondTreasureMult * (migPhen?.relicWeightMult ?? 1),
     adminMultipliers: playerProbability.categoryMultipliers,
   });
 
@@ -1171,9 +1247,10 @@ function rollCastInMemory(
   if (weatherId !== 'arcane_surge' && Number(reincEffects.quiet_mystery_weight ?? 0) > 0) {
     weatherMultipliers.arcane = (weatherMultipliers.arcane ?? 1) * (1 + Number(reincEffects.quiet_mystery_weight) / 100);
   }
-  if (activeSpecialBaitId === 'arcane_bait') {
+  const highRarityEcoMult = (activeSpecialBaitId === 'arcane_bait' ? 1.2 : 1) * compassMods.highRarityWeightMult * bondHighRarityMult;
+  if (highRarityEcoMult !== 1) {
     for (const rKey of ['legendary', 'mythic', 'exotic', 'arcane'] as const) {
-      weatherMultipliers[rKey] = (weatherMultipliers[rKey] ?? 1) * 1.2;
+      weatherMultipliers[rKey] = (weatherMultipliers[rKey] ?? 1) * highRarityEcoMult;
     }
   }
 
@@ -1265,6 +1342,12 @@ function rollCastInMemory(
     ctx.arcaneGuidanceDelta += 1;
   }
 
+  // Natural Fish Migration (ancient_current): 5% chance to additionally dredge 1 furnace carbon per cast
+  if (migPhen && migPhen.carbonChance > 0 && Math.random() < migPhen.carbonChance) {
+    furnaceCarbon += 1;
+    ctx.furnaceCarbonDelta += 1;
+  }
+
   const effectiveLuckForArtifact = Math.min(90_000, effectiveLuck + Math.max(0, Number(bait?.luck ?? 0)));
   const artifactDropChance = (1 + effectiveLuckForArtifact / 10_000) / 10_000;
   if (!forcedByGuidance && !forcedPityRarity && Math.random() < artifactDropChance) {
@@ -1311,6 +1394,9 @@ function rollCastInMemory(
     }
     fishRow = fishPool[Math.floor(Math.random() * fishPool.length)];
     quantity = rollQuantityForRarity(rarity, effectiveStrength, reincEffects as Record<string, any>);
+    if (migPhen && migPhen.extraFishChance > 0 && Math.random() < migPhen.extraFishChance) {
+      quantity += 1;
+    }
     titanMultiplierUnits = titanMultiplierUnitsFor(rarity, effectiveStrength);
 
     // 官服 v0.25.0：「赛场逆潮」在个人赛/公会赛钓到非目标鱼时，有概率额外获得一份鱼；经验按较高稀有度计算一次
@@ -1413,7 +1499,8 @@ function rollCastInMemory(
   ) / 10_000;
   const shopGoldMult = 1 + personalGoldBuffBp / 10_000;
   const specialBaitGoldMult = activeSpecialBaitId === 'fortune_bait' ? 1.2 : 1;
-  directGold = Math.floor(directGold * masteryGoldMult * shopGoldMult * specialBaitGoldMult);
+  const ecologyGoldMult = compassMods.goldMult * bondGoldMult;
+  directGold = Math.floor(directGold * masteryGoldMult * shopGoldMult * specialBaitGoldMult * ecologyGoldMult);
   if (chestGoldMultiplier > 0) {
     const chestGoldBonusPercent = Math.min(25, Math.max(0, Math.floor(Number((reincEffects as any).chest_gold ?? 0))));
     directGold = Math.floor(directGold * chestGoldMultiplier * (1 + chestGoldBonusPercent / 100));
@@ -1454,6 +1541,7 @@ function rollCastInMemory(
     ? 1 + Math.min(fishXpCap, fishCountForXp * fishXpPerFish) / 100
     : 1;
   const specialBaitXpMult = activeSpecialBaitId === 'insight_bait' ? 1.2 : 1;
+  const ecologyXpMult = compassMods.xpMult * bondXpMult * (migPhen?.xpMult ?? 1);
   const baseExp = Math.floor(
     (6.5 + Math.random() * 0.5) *
     levelMultiplier(playerLevel) *
@@ -1466,7 +1554,8 @@ function rollCastInMemory(
     effectiveWeatherXpMult *
     intelMult *
     fishXpMult *
-    specialBaitXpMult,
+    specialBaitXpMult *
+    ecologyXpMult,
   );
 
   const resolvedParty = resolvePartyBoatCastBonus(ctx.partyBoat, nowMs);
@@ -1499,6 +1588,9 @@ function rollCastInMemory(
     }
   }
 
+  const ecologyWeightMult = compassMods.weightMult * bondWeightMult * (migPhen?.weightMult ?? 1);
+  const ecologyTrophyRateMult = compassMods.trophyRateMult * (migPhen?.trophyRateMult ?? 1);
+
   return {
     id: randomUUID(),
     kind: resultKind,
@@ -1526,6 +1618,8 @@ function rollCastInMemory(
     baitCost,
     baitId: ctx.selectedBaitId,
     ...(activeSpecialBaitId ? { specialBaitId: activeSpecialBaitId } : {}),
+    ...(ecologyWeightMult !== 1 ? { ecologyWeightMult } : {}),
+    ...(ecologyTrophyRateMult !== 1 ? { ecologyTrophyRateMult } : {}),
     baitAutoRefill,
     baitFallback,
     biomeId,
@@ -1742,6 +1836,7 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
       playerNickname: player.nickname,
       results,
     });
+    invalidatePlayerBondCache(playerId);
   }
 
   if (titanAgg.size > 0) {
@@ -2499,16 +2594,22 @@ async function countPendingGuildApps(playerId: string, conn: any = db) {
 
 async function activeBuffsFor(playerId: string, conn: any = db) {
   const now = new Date();
-  const [playerBuffs, globalBuffs, shopCatalog, specialBait]: [
+  const [playerBuffs, globalBuffs, shopCatalog, specialBait, tideCompass, bondBonuses, playerBiomeRow]: [
     (typeof schema.playerBuffs.$inferSelect)[],
     (typeof schema.globalBuffs.$inferSelect)[],
     (typeof schema.shopBuffs.$inferSelect)[],
     PlayerSpecialBaitState,
+    PlayerTideCompassState,
+    PlayerBondBonusSummary,
+    Array<{ currentBiomeId: string }>,
   ] = await Promise.all([
     conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, now))),
     conn.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, now)),
     conn.select().from(schema.shopBuffs),
     loadPlayerSpecialBaitState(playerId, conn),
+    loadPlayerTideCompassState(playerId, conn),
+    getPlayerFishpediaBondBonuses(playerId, conn),
+    conn.select({ currentBiomeId: schema.players.currentBiomeId }).from(schema.players).where(eq(schema.players.id, playerId)).limit(1),
   ]);
   const out: any[] = [];
   for (const b of collapsePlayerBuffs(playerBuffs)) {
@@ -2566,6 +2667,88 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
       bonusBasisPoints: 2000,
       startsAt: now.toISOString(),
       endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+
+  // 潮汐罗盘流派（经验 / 金币修正）
+  const compassStance = getTideCompassStance(tideCompass.stanceId);
+  const compassXpBp = Math.round((compassStance.modifiers.xpMult - 1) * 10_000);
+  if (compassXpBp !== 0) {
+    out.push({
+      id: `tide-compass:${compassStance.id}:xp`,
+      source: 'tide_compass',
+      buffType: 'experience',
+      displayTag: `罗盘·${compassStance.name}`,
+      displayDescription: `潮汐罗盘流派（${compassStance.benefitText}，${compassStance.tradeoffText}）`,
+      bonusBasisPoints: compassXpBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  const compassGoldBp = Math.round((compassStance.modifiers.goldMult - 1) * 10_000);
+  if (compassGoldBp !== 0) {
+    out.push({
+      id: `tide-compass:${compassStance.id}:gold`,
+      source: 'tide_compass',
+      buffType: 'gold',
+      displayTag: `罗盘·${compassStance.name}`,
+      displayDescription: `潮汐罗盘流派（${compassStance.benefitText}，${compassStance.tradeoffText}）`,
+      bonusBasisPoints: compassGoldBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+
+  // 生态图鉴羁绊永久加成（经验 / 金币）
+  if (bondBonuses.xpBonusPct > 0) {
+    out.push({
+      id: 'fishpedia-bonds:xp',
+      source: 'fishpedia_bonds',
+      buffType: 'experience',
+      displayTag: '生态图鉴羁绊',
+      displayDescription: `已激活 ${bondBonuses.unlockedTier1Count} 组图鉴羁绊（巨物二阶 ${bondBonuses.unlockedTier2Count} 组）`,
+      bonusBasisPoints: Math.round(bondBonuses.xpBonusPct * 100),
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  if (bondBonuses.goldBonusPct > 0) {
+    out.push({
+      id: 'fishpedia-bonds:gold',
+      source: 'fishpedia_bonds',
+      buffType: 'gold',
+      displayTag: '生态图鉴羁绊',
+      displayDescription: `已激活 ${bondBonuses.unlockedTier1Count} 组图鉴羁绊（巨物二阶 ${bondBonuses.unlockedTier2Count} 组）`,
+      bonusBasisPoints: Math.round(bondBonuses.goldBonusPct * 100),
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+
+  // 自然鱼群迁徙（当前海域若生效「灵汐涌动」经验 +12%）
+  const currentBiomeId = playerBiomeRow[0]?.currentBiomeId ?? 'b_001';
+  const activeMigration = getActiveMigrationForBiome(currentBiomeId, now.getTime());
+  if (activeMigration && activeMigration.phenomenon.xpMult > 1) {
+    const slot = migrationSlotForTime(now.getTime());
+    out.push({
+      id: `fish-migration:${activeMigration.biomeId}:xp`,
+      source: 'fish_migration',
+      buffType: 'experience',
+      displayTag: `迁徙·${activeMigration.phenomenon.name}`,
+      displayDescription: activeMigration.phenomenon.description,
+      bonusBasisPoints: Math.round((activeMigration.phenomenon.xpMult - 1) * 10_000),
+      startsAt: new Date(slot.startsAtMs).toISOString(),
+      endsAt: new Date(slot.endsAtMs).toISOString(),
       status: 'active',
       purchaser: null,
     });
