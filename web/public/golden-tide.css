@@ -3358,3 +3358,897 @@
   font-size: 14px;
   background: #0f172a;
 }
+
+
+/* ==========================================================================
+   Native Reelax Design System Unification & Mobile Responsive Polish
+   Aligns all recent modules (Tide Ecology, Avatar Frames, Void Rift,
+   Christmas Festival, Golden Tide, Trophy Fish, Bait Workshop, Crystal Exchange)
+   with native light/dark tokens, 3px–6px crisp geometry, and touch-friendly
+   mobile layouts (<= 760px / <= 640px / <= 480px).
+   ========================================================================== */
+
+/* ---------- 1. Shared Native Modal & Dialog Geometry ---------- */
+.te-modal-backdrop,
+.vr-modal-backdrop,
+.xmas-modal-backdrop {
+  background: rgba(21, 19, 25, 0.76);
+  backdrop-filter: blur(2px);
+  padding: 16px;
+}
+
+.te-modal,
+.vr-modal,
+.xmas-modal {
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--tide);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 22px 68px var(--shadow);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+.vr-modal {
+  border-top-color: var(--violet);
+}
+.xmas-modal {
+  border-top-color: var(--reed);
+}
+
+.te-modal-head,
+.vr-modal-header,
+.xmas-modal-header {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+}
+.te-modal-head h3,
+.vr-modal-header h2,
+.xmas-modal-header h2 {
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.te-modal-head p,
+.vr-modal-sub {
+  color: var(--muted);
+}
+
+.vr-close {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.vr-close:hover {
+  background: var(--control-hover);
+  border-color: var(--tide-border);
+  color: var(--text);
+}
+
+/* Native underline tab bar for Void Rift & Christmas modals */
+.vr-tabs,
+.xmas-tabs {
+  gap: 2px;
+  padding: 0 18px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.vr-tabs::-webkit-scrollbar,
+.xmas-tabs::-webkit-scrollbar {
+  display: none;
+}
+.vr-tab,
+.xmas-tab {
+  position: relative;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.vr-tab:hover,
+.xmas-tab:hover {
+  color: var(--text);
+  background: var(--control-hover);
+}
+.vr-tab.is-active {
+  background: transparent;
+  border-color: transparent;
+  border-bottom-color: var(--violet);
+  color: var(--text);
+}
+.xmas-tab.is-active {
+  background: transparent;
+  border-color: transparent;
+  border-bottom-color: var(--reed);
+  color: var(--text);
+}
+
+.te-modal-body,
+.vr-modal-body,
+.xmas-modal-body {
+  padding: 16px 18px 18px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ---------- 2. Unified Crisp Buttons, Tags & Toasts (Light + Dark) ---------- */
+.te-toast,
+.vr-toast,
+.vr-fp-status {
+  border-radius: 4px;
+  font-size: 12.5px;
+}
+.te-toast--success,
+.vr-toast--success,
+.vr-fp-status--success {
+  background: var(--reed-surface);
+  color: var(--reed);
+  border: 1px solid color-mix(in srgb, var(--reed) 40%, var(--border));
+}
+.te-toast--error,
+.vr-toast--error,
+.vr-fp-status--error {
+  background: var(--danger-surface);
+  color: var(--operation-error-text);
+  border: 1px solid color-mix(in srgb, var(--coral) 40%, var(--border));
+}
+.vr-toast--info {
+  background: var(--tide-surface);
+  color: var(--tide-deep);
+  border: 1px solid var(--tide-border);
+}
+
+.te-tag,
+.vr-tag,
+.vr-pill,
+.vr-card-badge,
+.vr-res-badge,
+.vr-fp-tag,
+.xmas-pill,
+.xmas-tag-done,
+.xmas-tag-lock,
+.xmas-red-dot,
+.te-extra-fish-badge {
+  border-radius: 3px;
+}
+.te-tag {
+  background: var(--control);
+  border-color: var(--border);
+  color: var(--text-soft);
+}
+.te-tag--free,
+.vr-tag--ok,
+.vr-fp-tag.is-ok,
+.xmas-tag-done,
+.xmas-pill--active {
+  background: var(--reed-surface);
+  border: 1px solid color-mix(in srgb, var(--reed) 38%, var(--border));
+  color: var(--reed);
+}
+.te-tag--active,
+.xmas-pill--preview,
+.te-extra-fish-badge {
+  background: var(--tide-surface);
+  border: 1px solid var(--tide-border);
+  color: var(--tide-deep);
+}
+.te-tag--phen,
+.te-tag--tier2,
+.xmas-pill--blessing {
+  background: var(--brass-surface);
+  border: 1px solid var(--own-order-border, var(--brass));
+  color: var(--gold-text);
+}
+.vr-tag--active,
+.vr-pill--active,
+.vr-fp-tag.is-active,
+.vr-res-badge,
+.xmas-pill--grace {
+  background: color-mix(in srgb, var(--violet) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--violet) 42%, var(--border));
+  color: var(--violet);
+}
+.vr-tag--locked,
+.vr-pill--locked,
+.vr-fp-tag,
+.xmas-tag-lock {
+  background: var(--control);
+  border: 1px solid var(--border-soft);
+  color: var(--muted);
+}
+
+/* Native button geometry across plugins */
+.vr-btn,
+.vr-fp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.vr-btn:hover:not(:disabled),
+.vr-fp-btn:hover:not(:disabled) {
+  background: var(--control-hover);
+  border-color: var(--tide-border);
+}
+.vr-btn--primary,
+.vr-fp-btn--primary {
+  background: linear-gradient(135deg, #3297a3, #287f8c);
+  border-color: #287f8c;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(42, 135, 144, 0.22);
+}
+.vr-btn--primary:hover:not(:disabled),
+.vr-fp-btn--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #2a8792, #236f7b);
+  border-color: #236f7b;
+}
+.vr-btn--ghost {
+  background: var(--surface);
+}
+.vr-btn--xs {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+.vr-btn--locked {
+  background: var(--brass-surface);
+  border-color: var(--own-order-border, var(--brass));
+  color: var(--gold-text);
+}
+
+.xmas-btn-sm {
+  min-height: 30px !important;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+  border-radius: 3px !important;
+}
+
+/* ---------- 3. Tide Ecology (Compass, Migration, Fishpedia Bonds) ---------- */
+.te-fishing-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+  gap: 8px;
+}
+.te-compass-box,
+.te-chip,
+.te-fishpedia-banner,
+.te-mig-card,
+.te-bond-card,
+.te-upcoming-box,
+.te-bond-summary > div {
+  border-radius: 4px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.te-compass-box {
+  border-top: 2px solid var(--tide);
+}
+.te-chip {
+  background: var(--surface);
+}
+.te-chip:hover {
+  border-color: var(--tide-border);
+  background: var(--control-hover);
+}
+.te-chip--active,
+.te-mig-card.is-here {
+  border-color: var(--own-order-border, var(--brass));
+  background: var(--brass-surface);
+}
+.te-stance-btn {
+  min-height: 30px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text-soft);
+  font-weight: 600;
+}
+.te-stance-btn:hover:not(:disabled) {
+  border-color: var(--tide-border);
+  background: var(--control-hover);
+  color: var(--text);
+}
+.te-stance-btn.is-active {
+  background: linear-gradient(135deg, #3297a3, #287f8c);
+  border-color: #287f8c;
+  color: #ffffff;
+}
+.te-filter-btn,
+.vr-chip {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--text-soft);
+  font-weight: 600;
+}
+.te-filter-btn:hover,
+.vr-chip:hover {
+  background: var(--control-hover);
+  color: var(--text);
+}
+.te-filter-btn.is-active {
+  background: linear-gradient(135deg, #3297a3, #287f8c);
+  border-color: #287f8c;
+  color: #ffffff;
+}
+.vr-chip.is-active {
+  background: color-mix(in srgb, var(--violet) 16%, var(--surface));
+  border-color: var(--violet);
+  color: var(--violet);
+}
+.te-bond-summary b,
+.te-mig-effect,
+.te-chip-meta {
+  color: var(--tide-deep);
+}
+.te-upcoming-pill {
+  border-radius: 3px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--text-soft);
+}
+.te-fishpedia-banner {
+  border-top: 3px solid var(--tide);
+}
+
+/* ---------- 4. Profile Avatar Frame Picker ---------- */
+.vr-frame-panel {
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--violet);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.vr-fp-item {
+  border-radius: 4px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+}
+.vr-fp-item.is-equipped {
+  border-color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 10%, var(--surface));
+}
+.vr-frame-preview {
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+.vr-fp-src {
+  color: var(--tide-deep);
+}
+
+/* ---------- 5. Void Tidal Rift Native Alignment ---------- */
+.vr-fishing-card {
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--violet);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--violet) 8%, var(--surface)), var(--surface-soft));
+  color: var(--text);
+}
+.vr-theme-banner,
+.vr-depth-card,
+.vr-res-box,
+.vr-fish-card,
+.vr-mile-summary,
+.vr-mile-row,
+.vr-shop-card,
+.vr-lb-head {
+  border-radius: 4px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.vr-depth-card.is-current,
+.vr-mile-row.is-ready,
+.vr-shop-card.is-frame,
+.vr-res-tier.is-unlocked {
+  border-color: color-mix(in srgb, var(--violet) 52%, var(--border));
+  background: color-mix(in srgb, var(--violet) 8%, var(--surface));
+}
+.vr-fish-card.is-truegod {
+  border-color: var(--own-order-border, var(--brass));
+  background: var(--brass-surface);
+}
+.vr-fish-art {
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--violet) 38%, var(--border));
+}
+.vr-res-tier {
+  border-radius: 4px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+}
+.vr-progress {
+  border-radius: 2px;
+  background: var(--track);
+}
+.vr-progress-fill {
+  background: linear-gradient(90deg, var(--violet), var(--tide));
+}
+.vr-price,
+.vr-reinc-mini {
+  color: var(--violet);
+}
+.vr-reinc-mini {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--violet) 14%, var(--surface));
+}
+.vr-rarity {
+  border-radius: 3px;
+}
+.vr-rarity--mythic {
+  background: var(--coral-surface);
+  color: var(--coral);
+}
+.vr-rarity--exotic {
+  background: var(--tide-surface);
+  color: var(--tide-deep);
+}
+.vr-rarity--arcane {
+  background: var(--brass-surface);
+  color: var(--gold-text);
+}
+.vr-hot {
+  color: var(--coral);
+}
+.vr-rank--1 { color: var(--podium-gold, var(--gold-text)); }
+.vr-rank--2 { color: var(--tide-deep); }
+.vr-rank--3 { color: var(--violet); }
+.vr-table th {
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 12px;
+  background: var(--surface);
+}
+.vr-table tr.is-me {
+  background: color-mix(in srgb, var(--violet) 10%, var(--surface));
+}
+
+/* ---------- 6. Christmas Festival Native Alignment ---------- */
+.xmas-fishing-card {
+  margin-bottom: 10px;
+  padding: 11px 14px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--reed);
+  background: linear-gradient(135deg, var(--reed-surface), var(--surface) 62%, var(--brass-surface));
+  color: var(--text);
+}
+.xmas-card-title {
+  color: var(--text);
+}
+.xmas-card-sub,
+.xmas-muted,
+.xmas-stage-reward,
+.xmas-day-reward,
+.xmas-fish-desc,
+.xmas-fish-foot,
+.xmas-shop-limit {
+  color: var(--muted);
+}
+.xmas-blessing-banner {
+  border-radius: 4px;
+  border: 1px solid var(--own-order-border, var(--brass));
+  background: var(--brass-surface);
+  color: var(--text);
+}
+.xmas-blessing-banner--idle {
+  border-color: color-mix(in srgb, var(--reed) 38%, var(--border));
+  background: var(--reed-surface);
+}
+.xmas-countdown {
+  color: var(--gold-text);
+}
+.xmas-tree-hero,
+.xmas-stage-card,
+.xmas-ms-card,
+.xmas-day-card,
+.xmas-fish-card,
+.xmas-shop-card {
+  border-radius: 4px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.xmas-tree-visual {
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--reed) 32%, var(--border));
+  background: var(--reed-surface);
+}
+.xmas-tree-stage-label,
+.xmas-shop-price {
+  color: var(--reed);
+}
+.xmas-progress {
+  border-radius: 2px;
+  background: var(--track);
+}
+.xmas-progress-fill {
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--reed), var(--tide), var(--brass));
+}
+.xmas-stage-card.is-ready,
+.xmas-ms-card.is-ready {
+  border-color: color-mix(in srgb, var(--reed) 58%, var(--border));
+  background: var(--reed-surface);
+  box-shadow: none;
+}
+.xmas-stage-bless {
+  color: var(--tide-deep);
+}
+.xmas-stocking-panel {
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--coral) 40%, var(--border));
+  background: var(--coral-surface);
+}
+.xmas-drops-box {
+  border-radius: 4px;
+  border: 1px solid var(--tide-border);
+  background: var(--tide-surface);
+}
+.xmas-drop-chip {
+  border-radius: 3px;
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+.xmas-drop-chip.is-jackpot {
+  background: var(--brass-surface);
+  border-color: var(--own-order-border, var(--brass));
+  color: var(--gold-text);
+}
+.xmas-day-card.is-golden {
+  border-color: var(--own-order-border, var(--brass));
+  background: var(--brass-surface);
+}
+.xmas-day-card.is-today {
+  border-color: var(--reed);
+  box-shadow: inset 0 0 0 1px var(--reed);
+}
+.xmas-col-banner {
+  border-radius: 4px;
+  border: 1px solid var(--tide-border);
+  background: var(--tide-surface);
+}
+.xmas-fish-icon {
+  border-radius: 4px;
+}
+.xmas-shop-balance {
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--reed) 35%, var(--border));
+  background: var(--reed-surface);
+}
+.xmas-shop-frame-preview {
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+
+/* ---------- 7. Comprehensive Mobile Responsive Optimization ---------- */
+@media (max-width: 760px) {
+  .vr-depth-grid,
+  .vr-fish-grid,
+  .vr-shop-grid,
+  .vr-fp-grid,
+  .xmas-stage-grid,
+  .xmas-ms-grid,
+  .xmas-fish-grid,
+  .xmas-shop-grid {
+    grid-template-columns: 1fr;
+  }
+  .xmas-day-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .vr-theme-banner {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 12px;
+  }
+  .xmas-tree-hero {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 12px;
+  }
+  .xmas-tree-visual {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 8px 12px;
+  }
+  .xmas-tree-emoji {
+    font-size: 32px;
+  }
+  .xmas-tree-stage-label {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Bottom-sheet full-width modals on phones */
+  .te-modal-backdrop,
+  .vr-modal-backdrop,
+  .xmas-modal-backdrop,
+  .rn-modal-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+  .te-modal,
+  .te-modal--wide,
+  .vr-modal,
+  .xmas-modal,
+  .rn-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 92vh;
+    max-height: 92dvh;
+    border-radius: 10px 10px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+  .te-modal-head,
+  .vr-modal-header,
+  .xmas-modal-header {
+    padding: 12px 14px 10px;
+  }
+  .vr-modal-header h2,
+  .xmas-modal-header h2,
+  .te-modal-head h3 {
+    font-size: 15.5px;
+  }
+  .vr-tabs,
+  .xmas-tabs {
+    padding: 0 10px;
+  }
+  .vr-tab,
+  .xmas-tab {
+    padding: 9px 10px;
+    font-size: 12px;
+  }
+  .te-modal-body,
+  .vr-modal-body,
+  .xmas-modal-body {
+    padding: 12px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+    gap: 10px;
+  }
+  .vr-toast {
+    margin: 8px 14px 0;
+  }
+
+  /* Compact fishing page plugin cards */
+  .xmas-fishing-card,
+  .vr-fishing-card {
+    padding: 10px 11px;
+  }
+  .xmas-card-inner,
+  .vr-card-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .xmas-card-actions,
+  .vr-card-actions {
+    width: 100%;
+    display: flex;
+    gap: 6px;
+  }
+  .xmas-card-actions > button,
+  .vr-card-actions > button {
+    flex: 1 1 0;
+    min-height: 34px !important;
+  }
+
+  /* Tide Compass mobile stance grid */
+  .te-compass-box {
+    padding: 9px 10px;
+  }
+  .te-stance-row {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .te-stance-btn {
+    min-height: 34px;
+    padding: 4px 2px;
+    font-size: 11.5px;
+  }
+  .te-chip {
+    padding: 8px 10px;
+  }
+  .te-chip-sub {
+    white-space: normal;
+    line-height: 1.35;
+  }
+
+  /* Christmas donate / stocking / exchange buttons */
+  .xmas-donate-row,
+  .xmas-stocking-panel,
+  .xmas-col-banner,
+  .xmas-blessing-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .xmas-donate-btns,
+  .xmas-stocking-btns,
+  .xmas-col-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .xmas-donate-btns > button,
+  .xmas-stocking-btns > button,
+  .xmas-col-actions > button {
+    width: 100%;
+    min-height: 34px !important;
+  }
+  .xmas-day-card {
+    padding: 8px 9px;
+    gap: 6px;
+  }
+  .xmas-day-head {
+    font-size: 12px;
+  }
+  .xmas-day-reward {
+    font-size: 11px;
+  }
+  .xmas-shop-balance {
+    gap: 6px 12px;
+    font-size: 12px;
+    padding: 9px 11px;
+  }
+
+  /* Void Rift mobile rows & tables */
+  .vr-mile-row,
+  .vr-shop-card,
+  .vr-fp-item {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px;
+  }
+  .vr-mile-row > button,
+  .vr-mile-row > span,
+  .vr-shop-card > button,
+  .vr-fp-item > button {
+    margin-left: auto;
+  }
+  .vr-fish-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: 6px;
+  }
+  .vr-fish-actions > button {
+    min-height: 32px;
+    padding: 4px 6px;
+  }
+  .vr-table-wrap {
+    margin: 0 -4px;
+    padding: 0 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .vr-table {
+    font-size: 12px;
+  }
+  .vr-table th,
+  .vr-table td {
+    padding: 7px 6px;
+    white-space: nowrap;
+  }
+
+  /* Earlier modules mobile polish (Golden Tide, Trophy Fish, Bait Workshop, Crystal Exchange) */
+  .gt-panel,
+  .tf-panel,
+  .bw-breakdown-body {
+    padding: 12px !important;
+  }
+  .gt-summary > dl,
+  .gt-tier-strip,
+  .gt-pool-grid,
+  .gt-shop-grid,
+  .tf-summary-stats,
+  .tf-record-guide-grid,
+  .ce-balance-strip {
+    grid-template-columns: 1fr !important;
+  }
+  .gt-summary > dl > div + div,
+  .ce-balance-strip > div {
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid var(--divider);
+  }
+  .gt-form-row,
+  .tf-toolbar,
+  .tf-toolbar-actions,
+  .bw-breakdown-footer,
+  .bw-breakdown-quick {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .gt-form-row input,
+  .gt-form-row select,
+  .gt-form-row button,
+  .tf-toolbar-actions button,
+  .tf-toolbar-actions a,
+  .bw-breakdown-quick button,
+  .bw-card-actions button {
+    width: 100% !important;
+    min-height: 36px;
+  }
+  .bw-card-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 6px;
+  }
+  .tf-biome-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 4px;
+  }
+  .tf-biome-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .tf-biome-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .gt-table th,
+  .gt-table td,
+  .tf-table th,
+  .tf-table td {
+    padding: 7px 6px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .te-fishpedia-banner {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .te-fishpedia-banner button {
+    width: 100%;
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 420px) {
+  .te-stance-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .xmas-day-grid {
+    grid-template-columns: 1fr;
+  }
+  .te-bond-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

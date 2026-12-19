@@ -29,9 +29,11 @@
       #${PANEL_ID} {
         margin: 12px 0 14px;
         padding: 14px 16px;
-        border-radius: 12px;
-        border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.28));
-        background: var(--surface-subtle, rgba(148, 163, 184, 0.08));
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        border-top: 3px solid var(--tide);
+        background: var(--surface-soft);
+        color: var(--text);
         display: flex;
         flex-direction: column;
         gap: 10px;
@@ -46,34 +48,35 @@
       #${PANEL_ID} .rca-title {
         font-size: 14px;
         font-weight: 700;
-        color: var(--text-primary, inherit);
+        color: var(--text);
         display: inline-flex;
         align-items: center;
         gap: 8px;
+        flex-wrap: wrap;
       }
       #${PANEL_ID} .rca-badge {
         font-size: 11px;
-        font-weight: 600;
-        padding: 2px 8px;
-        border-radius: 999px;
-        background: rgba(56, 189, 248, 0.16);
-        color: var(--accent, #0ea5e9);
-        border: 1px solid rgba(56, 189, 248, 0.32);
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 3px;
+        background: var(--tide-surface);
+        color: var(--tide-deep);
+        border: 1px solid var(--tide-border);
       }
       #${PANEL_ID} .rca-badge--active {
-        background: rgba(34, 197, 94, 0.16);
-        color: #16a34a;
-        border-color: rgba(34, 197, 94, 0.35);
+        background: var(--reed-surface);
+        color: var(--reed);
+        border-color: color-mix(in srgb, var(--reed) 45%, var(--border));
       }
       #${PANEL_ID} .rca-badge--free {
-        background: rgba(16, 185, 129, 0.16);
-        color: #059669;
-        border-color: rgba(16, 185, 129, 0.35);
+        background: var(--reed-surface);
+        color: var(--reed);
+        border-color: color-mix(in srgb, var(--reed) 45%, var(--border));
       }
       #${PANEL_ID} .rca-badge--cost {
-        background: rgba(245, 158, 11, 0.16);
-        color: #d97706;
-        border-color: rgba(245, 158, 11, 0.38);
+        background: var(--brass-surface);
+        color: var(--gold-text);
+        border-color: var(--own-order-border, var(--brass));
       }
       #${PANEL_ID} .rca-body {
         display: flex;
@@ -82,23 +85,23 @@
         flex-wrap: wrap;
       }
       #${PANEL_ID} .rca-preview {
-        width: 72px;
-        height: 72px;
-        border-radius: 14px;
+        width: 68px;
+        height: 68px;
+        border-radius: 6px;
         overflow: hidden;
-        flex: 0 0 72px;
-        border: 2px solid var(--border-subtle, rgba(148, 163, 184, 0.32));
-        background: rgba(15, 23, 42, 0.12);
+        flex: 0 0 68px;
+        border: 1px solid var(--border);
+        background: var(--raised);
         display: flex;
         align-items: center;
         justify-content: center;
-        color: var(--text-muted, #64748b);
+        color: var(--muted);
         font-size: 12px;
         text-align: center;
       }
       #${PANEL_ID} .rca-preview.is-active {
-        border-color: var(--accent, #0ea5e9);
-        box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.22);
+        border-color: var(--tide);
+        box-shadow: 0 0 0 2px var(--tide-border-soft);
       }
       #${PANEL_ID} .rca-preview img {
         width: 100%;
@@ -117,12 +120,11 @@
         margin: 0;
         font-size: 12px;
         line-height: 1.5;
-        color: var(--text-muted, #64748b);
+        color: var(--muted);
       }
       #${PANEL_ID} .rca-meta {
         font-size: 12px;
-        color: var(--text-secondary, inherit);
-        opacity: 0.85;
+        color: var(--text-soft);
       }
       #${PANEL_ID} .rca-actions {
         display: flex;
@@ -131,53 +133,86 @@
         flex-wrap: wrap;
       }
       #${PANEL_ID} .rca-btn {
-        font-size: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 34px;
+        font-size: 12.5px;
         padding: 6px 12px;
-        border-radius: 8px;
+        border-radius: 3px;
         cursor: pointer;
-        border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.35));
-        background: transparent;
-        color: inherit;
-        font-weight: 600;
-        transition: opacity 0.15s ease, transform 0.1s ease;
+        border: 1px solid var(--border);
+        background: var(--control);
+        color: var(--text);
+        font-weight: 700;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+      #${PANEL_ID} .rca-btn:hover:not(:disabled) {
+        background: var(--control-hover);
+        border-color: var(--tide-border);
       }
       #${PANEL_ID} .rca-btn:disabled {
         opacity: 0.55;
         cursor: not-allowed;
       }
       #${PANEL_ID} .rca-btn--primary {
-        background: var(--accent, #0ea5e9);
-        border-color: var(--accent, #0ea5e9);
+        background: linear-gradient(135deg, #3297a3, #287f8c);
+        border-color: #287f8c;
         color: #fff;
       }
+      #${PANEL_ID} .rca-btn--primary:hover:not(:disabled) {
+        background: linear-gradient(135deg, #2a8792, #236f7b);
+        border-color: #236f7b;
+      }
       #${PANEL_ID} .rca-btn--danger {
-        color: #ef4444;
-        border-color: rgba(239, 68, 68, 0.35);
+        background: var(--danger-surface);
+        color: var(--operation-error-text);
+        border-color: color-mix(in srgb, var(--coral) 45%, var(--border));
       }
       #${PANEL_ID} .rca-status {
         font-size: 12px;
         line-height: 1.45;
         padding: 7px 10px;
-        border-radius: 8px;
+        border-radius: 4px;
         display: none;
       }
       #${PANEL_ID} .rca-status.is-visible {
         display: block;
       }
       #${PANEL_ID} .rca-status--error {
-        background: rgba(239, 68, 68, 0.12);
-        color: #dc2626;
-        border: 1px solid rgba(239, 68, 68, 0.28);
+        background: var(--danger-surface);
+        color: var(--operation-error-text);
+        border: 1px solid color-mix(in srgb, var(--coral) 40%, var(--border));
       }
       #${PANEL_ID} .rca-status--success {
-        background: rgba(34, 197, 94, 0.12);
-        color: #15803d;
-        border: 1px solid rgba(34, 197, 94, 0.28);
+        background: var(--reed-surface);
+        color: var(--reed);
+        border: 1px solid color-mix(in srgb, var(--reed) 40%, var(--border));
       }
       #${PANEL_ID} .rca-status--info {
-        background: rgba(56, 189, 248, 0.12);
-        color: var(--accent, #0284c7);
-        border: 1px solid rgba(56, 189, 248, 0.28);
+        background: var(--tide-surface);
+        color: var(--tide-deep);
+        border: 1px solid var(--tide-border);
+      }
+      @media (max-width: 640px) {
+        #${PANEL_ID} {
+          padding: 12px;
+        }
+        #${PANEL_ID} .rca-body {
+          align-items: flex-start;
+        }
+        #${PANEL_ID} .rca-preview {
+          width: 56px;
+          height: 56px;
+          flex: 0 0 56px;
+        }
+        #${PANEL_ID} .rca-actions {
+          width: 100%;
+        }
+        #${PANEL_ID} .rca-btn {
+          flex: 1 1 auto;
+          min-height: 36px;
+        }
       }
     `;
     document.head.appendChild(style);
