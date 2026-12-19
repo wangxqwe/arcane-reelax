@@ -93,7 +93,7 @@ export const DEFAULT_GOLDEN_TIDE_SHOP_ITEMS: GoldenTideShopItem[] = [
   },
   {
     id: 'gt-shop-relics-500',
-    name: '遗物补给 ×500',
+    name: '遗物 ×500',
     description: '直接存入遗物账户。',
     enabled: true,
     costPoints: 25,

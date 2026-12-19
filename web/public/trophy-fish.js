@@ -404,7 +404,7 @@
     }
 
     const ps = data.playerStats || { heldRecords: 0, totalTrophies: 0, todayRewardCount: 0 };
-    const rewardSummary = data.worldRecordRewardSummary || '神话结晶×1 + 传说结晶×2 + 灯塔抽奖×1 + 炉岩碳×3';
+    const rewardSummary = data.worldRecordRewardSummary || '神话结晶×1 + 传说结晶×2 + 灯塔免费抽奖×1 + 炉岩碳×3';
     const myTodayRewards = data.myTodayRewards || [];
     const bodyHtml = activeEventSubTab === 'biomes' ? renderBiomesPanel() : renderFeedPanel();
 

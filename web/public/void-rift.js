@@ -278,7 +278,7 @@
       });
       if (res.fishpedia) state.fishpedia = res.fishpedia;
       void fetchOverview(true);
-      setToast('success', `分解 ${fmtNum(res.decomposedCount)} 条裂隙特殊鱼，获得 星尘 +${fmtNum(res.totalStardust)}、鱼肉精粹 +${fmtNum(res.totalEssence)}！`);
+      setToast('success', `分解 ${fmtNum(res.decomposedCount)} 条裂隙特殊鱼，获得 裂隙星尘 +${fmtNum(res.totalStardust)}、鱼肉精粹 +${fmtNum(res.totalEssence)}！`);
     } catch (err) {
       setToast('error', err.message || '分解失败');
     } finally {
@@ -357,7 +357,7 @@
       const lines = [
         `直接金币倍率 ×${fx.directGoldMult.toFixed(2)}`,
         `裂隙星尘 ×${fx.stardustMult.toFixed(2)} · 探索分 ×${fx.scoreMult.toFixed(2)}`,
-        `神器掉落附赠炉炭 ×${fx.carbonOnArtifact}`,
+        `神器掉落附赠炉岩碳 ×${fx.carbonOnArtifact}`,
         `变异率：神话 ${Math.round(d.mythicMutateChance * 100)}% / 奇异 ${Math.round(d.exoticMutateChance * 100)}% / 奥秘 ${Math.round(d.arcaneMutateChance * 100)}%`,
       ];
       if (d.trueGodUpgradeChance > 0) {
@@ -428,8 +428,8 @@
     else if (state.fishFilter === 'owned') list = list.filter((f) => f.quantity > 0);
 
     const cardsHtml = list.map((f) => {
-      const firstRewardParts = [`首获星尘 +${f.firstDiscoveryStardust}`];
-      if (f.firstDiscoveryCarbon > 0) firstRewardParts.push(`炉炭 +${f.firstDiscoveryCarbon}`);
+      const firstRewardParts = [`首获裂隙星尘 +${f.firstDiscoveryStardust}`];
+      if (f.firstDiscoveryCarbon > 0) firstRewardParts.push(`炉岩碳 +${f.firstDiscoveryCarbon}`);
       if (f.firstDiscoveryMythicCrystal > 0) firstRewardParts.push(`神话结晶 +${f.firstDiscoveryMythicCrystal}`);
       if (f.firstDiscoveryExoticCrystal > 0) firstRewardParts.push(`奇异结晶 +${f.firstDiscoveryExoticCrystal}`);
 
@@ -455,7 +455,7 @@
           <p class="vr-fish-desc">${esc(f.description)}</p>
           <div class="vr-fish-meta">
             <span>${esc(firstRewardParts.join(' / '))}</span>
-            <span>售 ${fmtNum(f.sellPrice)} 金币 · 分解 ${f.decomposeStardust} 星尘 + ${f.decomposeEssence} 精粹</span>
+            <span>售 ${fmtNum(f.sellPrice)} 金币 · 分解 ${f.decomposeStardust} 裂隙星尘 + ${f.decomposeEssence} 鱼肉精粹</span>
           </div>
           <div class="vr-fish-actions">
             ${f.discovered ? `<button type="button" class="vr-btn vr-btn--xs ${f.isLocked ? 'vr-btn--locked' : ''}" data-vr-lock="${esc(f.id)}" data-vr-lock-val="${f.isLocked ? '0' : '1'}">${f.isLocked ? '🔒 已锁定' : '🔓 未锁定'}</button>` : '<span class="vr-muted">账号绑定 · 不可交易</span>'}

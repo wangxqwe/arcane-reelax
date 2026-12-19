@@ -109,8 +109,8 @@ export function formatRewardSummary(r: TrophyRewardBundle): string {
   if (r.exoticCrystal) parts.push(`奇异结晶×${r.exoticCrystal}`);
   if (r.mythicCrystal) parts.push(`神话结晶×${r.mythicCrystal}`);
   if (r.legendaryCrystal) parts.push(`传说结晶×${r.legendaryCrystal}`);
-  if (r.lighthouseFreeDraws) parts.push(`灯塔抽奖×${r.lighthouseFreeDraws}`);
-  if (r.giftBox) parts.push(`碎片礼盒×${r.giftBox}`);
+  if (r.lighthouseFreeDraws) parts.push(`灯塔免费抽奖×${r.lighthouseFreeDraws}`);
+  if (r.giftBox) parts.push(`遗物碎片礼盒×${r.giftBox}`);
   if (r.furnaceCarbon) parts.push(`炉岩碳×${r.furnaceCarbon}`);
   if (r.relics) parts.push(`遗物×${r.relics}`);
   return parts.join(' + ') || '—';

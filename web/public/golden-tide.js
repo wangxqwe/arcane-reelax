@@ -29,10 +29,10 @@
   const fmtRankReward = (r) => {
     if (!r) return '—';
     const parts = [];
-    if (r.lighthouseFreeDraws) parts.push(`灯塔抽奖×${r.lighthouseFreeDraws}`);
+    if (r.lighthouseFreeDraws) parts.push(`灯塔免费抽奖×${r.lighthouseFreeDraws}`);
     if (r.arcaneGuidance) parts.push(`奥秘指引×${r.arcaneGuidance}`);
     if (r.arcaneChest) parts.push(`奥术宝箱×${r.arcaneChest}`);
-    if (r.giftBox) parts.push(`碎片礼盒×${r.giftBox}`);
+    if (r.giftBox) parts.push(`遗物碎片礼盒×${r.giftBox}`);
     if (r.furnaceCarbon) parts.push(`炉岩碳×${r.furnaceCarbon}`);
     return parts.length ? parts.join(' + ') : '—';
   };
@@ -523,7 +523,7 @@
         <div class="gt-detail-title" style="margin-top:0">一、总贡献分段鱼潮奖池（含稀有奖励 + 普通奖励，单场上限 10 亿）</div>
         <div style="overflow-x:auto">
           <table class="gt-table">
-            <thead><tr><th>档位</th><th>门槛</th><th>奥秘鱼</th><th>奇异鱼</th><th>奥秘指引</th><th>奥术宝箱</th><th>碎片礼盒</th><th>神话鱼</th><th>炉岩碳×5</th><th>遗物×100</th><th>时长</th></tr></thead>
+            <thead><tr><th>档位</th><th>门槛</th><th>奥秘鱼</th><th>奇异鱼</th><th>奥秘指引</th><th>奥术宝箱</th><th>遗物碎片礼盒</th><th>神话鱼</th><th>炉岩碳×5</th><th>遗物×100</th><th>时长</th></tr></thead>
             <tbody>
               ${poolTiers.map((t) => `
                 <tr>
@@ -568,7 +568,7 @@
                 const parts = [`遗物×${pt.relics}`, `奥秘碎片×${pt.fragments}`];
                 if (pt.furnaceCarbon) parts.push(`炉岩碳×${pt.furnaceCarbon}`);
                 if (pt.arcaneChest) parts.push(`奥术宝箱×${pt.arcaneChest}`);
-                if (pt.lighthouseFreeDraws) parts.push(`灯塔抽奖×${pt.lighthouseFreeDraws}`);
+                if (pt.lighthouseFreeDraws) parts.push(`灯塔免费抽奖×${pt.lighthouseFreeDraws}`);
                 if (pt.arcaneGuidance) parts.push(`奥秘指引×${pt.arcaneGuidance}`);
                 return `
                   <tr>

@@ -7,16 +7,16 @@ const dist = path.join(root, 'dist');
 let index = fs.readFileSync(path.join(recovered, 'index.html'), 'utf8');
 index = index.replaceAll('https://static.reelax.cn', '');
 index = index.replace(/<link rel="canonical"[^>]*>/i, '');
-index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261219-1');
+index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261219-2');
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261215-1"></script>\n</body>');
 if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261219-1" />\n</head>');
-if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261215-1"></script>\n</body>');
+if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/crystal-exchange.js')) index = index.replace('</body>', '  <script src="/crystal-exchange.js?v=20261214-1"></script>\n</body>');
-if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261215-1"></script>\n</body>');
+if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/bait-workshop.js')) index = index.replace('</body>', '  <script src="/bait-workshop.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/custom-avatar.js')) index = index.replace('</body>', '  <script src="/custom-avatar.js?v=20261218-1"></script>\n</body>');
 if (!index.includes('/tide-ecology.js')) index = index.replace('</body>', '  <script src="/tide-ecology.js?v=20261218-3"></script>\n</body>');
-if (!index.includes('/void-rift.js')) index = index.replace('</body>', '  <script src="/void-rift.js?v=20261218-1"></script>\n</body>');
+if (!index.includes('/void-rift.js')) index = index.replace('</body>', '  <script src="/void-rift.js?v=20261219-1"></script>\n</body>');
 fs.writeFileSync(path.join(dist, 'index.html'), index);
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
@@ -57,7 +57,7 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
       )
       .replace(
         'const P2=[{id:"arcane",label:"奥秘",emptyMessage:"还没有奥秘鱼获记录"},{id:"exotic",label:"奇异",emptyMessage:"还没有奇异鱼获记录"},{id:"gift_box",label:"遗物碎片宝箱",emptyMessage:"还没有遗物碎片礼盒记录"}];',
-        'const P2=[{id:"arcane",label:"奥秘",emptyMessage:"还没有奥秘鱼获记录"},{id:"exotic",label:"奇异",emptyMessage:"还没有奇异鱼获记录"},{id:"gift_box",label:"遗物碎片宝箱",emptyMessage:"还没有遗物碎片礼盒记录"},{id:"arcane_guidance",label:"奥秘指引",emptyMessage:"还没有奥秘指引掉落记录"}];',
+        'const P2=[{id:"arcane",label:"奥秘",emptyMessage:"还没有奥秘鱼获记录"},{id:"exotic",label:"奇异",emptyMessage:"还没有奇异鱼获记录"},{id:"gift_box",label:"遗物碎片礼盒",emptyMessage:"还没有遗物碎片礼盒记录"},{id:"arcane_guidance",label:"奥秘指引",emptyMessage:"还没有奥秘指引掉落记录"}];',
       )
       .replace(
         'n==="gift_box"?e.jsx(Zr,{"aria-hidden":"true"}):e.jsx(xn,{"aria-hidden":"true"})',

@@ -518,10 +518,10 @@ function formatRewardSummaryParts(r: {
   fragments?: number;
 }): string[] {
   const list: string[] = [];
-  if (r.lighthouseFreeDraws) list.push(`灯塔抽奖×${r.lighthouseFreeDraws}`);
+  if (r.lighthouseFreeDraws) list.push(`灯塔免费抽奖×${r.lighthouseFreeDraws}`);
   if (r.arcaneGuidance) list.push(`奥秘指引×${r.arcaneGuidance}`);
   if (r.arcaneChest) list.push(`奥术宝箱×${r.arcaneChest}`);
-  if (r.giftBox) list.push(`碎片礼盒×${r.giftBox}`);
+  if (r.giftBox) list.push(`遗物碎片礼盒×${r.giftBox}`);
   if (r.furnaceCarbon) list.push(`炉岩碳×${r.furnaceCarbon}`);
   if (r.relics) list.push(`遗物×${r.relics}`);
   if (r.fragments) list.push(`奥秘碎片×${r.fragments}`);
