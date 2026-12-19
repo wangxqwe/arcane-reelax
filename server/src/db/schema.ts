@@ -1198,3 +1198,37 @@ export const playerRiftWeekly = pgTable('player_rift_weekly', {
   primaryKey({ columns: [t.weekKey, t.playerId] }),
   index('player_rift_weekly_rank_idx').on(t.weekKey, t.score),
 ]);
+
+export const christmasTreeState = pgTable('christmas_tree_state', {
+  eventKey: varchar('event_key', { length: 32 }).primaryKey(),
+  totalBells: bigint('total_bells', { mode: 'number' }).notNull().default(0),
+  currentStage: integer('current_stage').notNull().default(0),
+  stageUnlockedAt: jsonb('stage_unlocked_at').$type<Record<string, string>>().notNull().default({}),
+  blessingStage: integer('blessing_stage').notNull().default(0),
+  blessingEndsAt: timestamp('blessing_ends_at'),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const playerChristmasState = pgTable('player_christmas_state', {
+  eventKey: varchar('event_key', { length: 32 }).notNull(),
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  bells: bigint('bells', { mode: 'number' }).notNull().default(0),
+  snowPoints: bigint('snow_points', { mode: 'number' }).notNull().default(0),
+  bellsDonated: bigint('bells_donated', { mode: 'number' }).notNull().default(0),
+  stockings: integer('stockings').notNull().default(0),
+  dailyDropDate: varchar('daily_drop_date', { length: 10 }),
+  dailyBellsDropped: integer('daily_bells_dropped').notNull().default(0),
+  dailyStockingsDropped: integer('daily_stockings_dropped').notNull().default(0),
+  fishPityCasts: integer('fish_pity_casts').notNull().default(0),
+  fishCounts: jsonb('fish_counts').$type<Record<string, number>>().notNull().default({}),
+  fishDiscovered: jsonb('fish_discovered').$type<Record<string, number>>().notNull().default({}),
+  claimedTreeStages: jsonb('claimed_tree_stages').$type<number[]>().notNull().default([]),
+  claimedCalendarDays: jsonb('claimed_calendar_days').$type<string[]>().notNull().default([]),
+  claimedCalendarMilestones: jsonb('claimed_calendar_milestones').$type<number[]>().notNull().default([]),
+  claimedCollectionMilestones: jsonb('claimed_collection_milestones').$type<number[]>().notNull().default([]),
+  shopPurchases: jsonb('shop_purchases').$type<Record<string, number>>().notNull().default({}),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.eventKey, t.playerId] }),
+  index('player_christmas_state_player_idx').on(t.playerId),
+]);

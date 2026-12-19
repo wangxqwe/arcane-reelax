@@ -62,6 +62,12 @@ import {
 } from '../services/specialBait.js';
 import { EVENT_RED_PACKET_ITEM_ID, tryDropEventRedPacketsTx } from '../services/redPacket.js';
 import {
+  type ActiveChristmasBlessing,
+  CHRISTMAS_TREE_STAGES,
+  loadActiveChristmasBlessing,
+  tryDropChristmasEventRewardsTx,
+} from '../services/christmasEvent.js';
+import {
   getPlayerTideCompassOverview,
   getTideCompassModifiers,
   getTideCompassStance,
@@ -733,6 +739,10 @@ async function settleOnlineDueTx(
   if (redPacketsDropped > 0 && results.length > 0) {
     results[results.length - 1].redPacketCount = Number(results[results.length - 1].redPacketCount ?? 0) + redPacketsDropped;
   }
+  const christmasDrops = await tryDropChristmasEventRewardsTx(tx, { playerId, castCount: actualCasts, now: nowDate });
+  if (results.length > 0 && (christmasDrops.bellsGained > 0 || christmasDrops.stockingsGained > 0 || christmasDrops.caughtFishNames.length > 0)) {
+    results[results.length - 1].christmasDrops = christmasDrops;
+  }
   await applyCastRewardsTx(tx, playerId, results);
   if (rollCtx.riftCtx.activeDepth === 0) {
     await tryClaimGoldenTideForCastBatchTx(tx, { playerId, biomeId: run.biomeId, castCount: actualCasts });
@@ -853,6 +863,10 @@ async function settleDueCastsTx(
   const redPacketsDropped = await tryDropEventRedPacketsTx(tx, { playerId, castCount: actualCasts });
   if (redPacketsDropped > 0 && results.length > 0) {
     results[results.length - 1].redPacketCount = Number(results[results.length - 1].redPacketCount ?? 0) + redPacketsDropped;
+  }
+  const christmasDrops = await tryDropChristmasEventRewardsTx(tx, { playerId, castCount: actualCasts, now: new Date(now) });
+  if (results.length > 0 && (christmasDrops.bellsGained > 0 || christmasDrops.stockingsGained > 0 || christmasDrops.caughtFishNames.length > 0)) {
+    results[results.length - 1].christmasDrops = christmasDrops;
   }
   await applyCastRewardsTx(tx, playerId, results);
   if (rollCtx.riftCtx.activeDepth === 0) {
@@ -1031,6 +1045,7 @@ interface BatchRollContext {
     crossBiomeCrewCount: number;
     crossBiomeBonusBasisPoints: number;
   };
+  christmasBlessing: ActiveChristmasBlessing | null;
 }
 
 async function loadBatchRollContextTx(
@@ -1161,12 +1176,13 @@ async function loadBatchRollContextTx(
     }
   }
 
-  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses, reincRoundMap] = await Promise.all([
+  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses, reincRoundMap, christmasBlessing] = await Promise.all([
     loadArcaneGuidanceCharges(playerId, tx),
     loadPlayerSpecialBaitState(playerId, tx),
     loadPlayerTideCompassState(playerId, tx),
     getPlayerFishpediaBondBonuses(playerId, tx),
     loadReincarnationRoundMap([playerId], tx),
+    loadActiveChristmasBlessing(new Date(), tx),
   ]);
   const riftCtx = await loadPlayerRiftRuntimeContext(
     playerId,
@@ -1227,6 +1243,7 @@ async function loadBatchRollContextTx(
     caughtRiftFish: [],
     pendingGearInserts: [],
     partyBoat,
+    christmasBlessing,
   };
 }
 
@@ -1317,9 +1334,13 @@ function rollCastInMemory(
   const personalExpBuffBp = [...livePersonalBuffs, ...livePlayerGlobalBuffs]
     .filter((row: any) => row.buffType === 'experience')
     .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0);
+  const xmasBlessing = ctx.christmasBlessing && Date.parse(ctx.christmasBlessing.endsAt) > nowMs
+    ? ctx.christmasBlessing
+    : null;
   const eventExpBuffBp = liveEventBuffs
     .filter((row: any) => row.buffType === 'experience')
-    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0);
+    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0)
+    + (xmasBlessing?.xpBonusBp ?? 0);
   const effectiveStrength = Math.floor(Math.max(0, Number(stats.strength ?? 0)) * (10_000 + Math.max(0, strengthBuffBp)) / 10_000);
   const effectiveIntelligence = Math.floor(Math.max(0, Number(stats.intelligence ?? 0)) * (10_000 + Math.max(0, intelBuffBp)) / 10_000);
   const effectiveLuck = Math.floor(Math.max(0, Number(stats.luck ?? 0)) * (10_000 + Math.max(0, luckBuffBp)) / 10_000);
@@ -1380,12 +1401,16 @@ function rollCastInMemory(
     rarityExtraMultipliers.uncommon = 0.8;
   }
   const riftHighRarityMult = riftEffects ? 1 + riftEffects.highRarityWeightBp / 10_000 : 1;
+  const xmasHighRarityMult = xmasBlessing && xmasBlessing.highRarityWeightBp > 0
+    ? 1 + xmasBlessing.highRarityWeightBp / 10_000
+    : 1;
   const highRarityEcoMult =
     (activeSpecialBaitId === 'arcane_bait' ? 1.2 : 1) *
     compassMods.highRarityWeightMult *
     bondHighRarityMult *
     voidResonanceHighRarityMult *
-    riftHighRarityMult;
+    riftHighRarityMult *
+    xmasHighRarityMult;
   if (highRarityEcoMult !== 1) {
     for (const rKey of ['legendary', 'mythic', 'exotic', 'arcane'] as const) {
       rarityExtraMultipliers[rKey] = highRarityEcoMult;
@@ -1546,7 +1571,8 @@ function rollCastInMemory(
   const ecologyTrophyRateMult =
     compassMods.trophyRateMult *
     (migPhen?.trophyRateMult ?? 1) *
-    (riftEffects ? 1 + riftEffects.trophyRateMultBonus : 1);
+    (riftEffects ? 1 + riftEffects.trophyRateMultBonus : 1) *
+    (xmasBlessing && xmasBlessing.trophyRateBp > 0 ? 1 + xmasBlessing.trophyRateBp / 10_000 : 1);
 
   if (resultKind === 'fish') {
     let rawFishOfRarity: Array<typeof schema.fish.$inferSelect>;
@@ -1593,6 +1619,11 @@ function rollCastInMemory(
       quantity += 1;
       bonusExtraFishCount += 1;
       bonusExtraFishSources.push(riftTheme.name);
+    }
+    if (xmasBlessing && xmasBlessing.extraFishChanceBp > 0 && Math.random() < xmasBlessing.extraFishChanceBp / 10_000) {
+      quantity += 1;
+      bonusExtraFishCount += 1;
+      bonusExtraFishSources.push(xmasBlessing.blessingName);
     }
     titanMultiplierUnits = titanMultiplierUnitsFor(rarity, effectiveStrength);
 
@@ -1734,7 +1765,7 @@ function rollCastInMemory(
     Number(effects.mapDirectGoldBonusBasisPoints ?? 0) +
     Number(effects.globalDirectGoldBonusBasisPoints ?? 0)
   ) / 10_000;
-  const shopGoldMult = 1 + personalGoldBuffBp / 10_000;
+  const shopGoldMult = 1 + (personalGoldBuffBp + (xmasBlessing?.goldBonusBp ?? 0)) / 10_000;
   const specialBaitGoldMult = activeSpecialBaitId === 'fortune_bait' ? 1.2 : 1;
   const ecologyGoldMult = compassMods.goldMult * bondGoldMult;
   directGold = Math.floor(directGold * masteryGoldMult * shopGoldMult * specialBaitGoldMult * ecologyGoldMult);
@@ -3410,6 +3441,81 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     });
   }
 
+  const xmasBlessingActive = await loadActiveChristmasBlessing(now, conn);
+  if (xmasBlessingActive) {
+    const xTag = `圣诞极光·${xmasBlessingActive.blessingName}`;
+    if (xmasBlessingActive.xpBonusBp > 0) {
+      out.push({
+        id: `christmas-tree:${xmasBlessingActive.stage}:xp`,
+        source: 'admin_event',
+        buffType: 'experience',
+        displayTag: xTag,
+        displayDescription: `星辉圣诞树 ${xmasBlessingActive.stage} 阶全服祝福（经验加成）`,
+        bonusBasisPoints: xmasBlessingActive.xpBonusBp,
+        startsAt: now.toISOString(),
+        endsAt: xmasBlessingActive.endsAt,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (xmasBlessingActive.goldBonusBp > 0) {
+      out.push({
+        id: `christmas-tree:${xmasBlessingActive.stage}:gold`,
+        source: 'admin_event',
+        buffType: 'gold',
+        displayTag: xTag,
+        displayDescription: `星辉圣诞树 ${xmasBlessingActive.stage} 阶全服祝福（直接金币加成）`,
+        bonusBasisPoints: xmasBlessingActive.goldBonusBp,
+        startsAt: now.toISOString(),
+        endsAt: xmasBlessingActive.endsAt,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (xmasBlessingActive.trophyRateBp > 0) {
+      out.push({
+        id: `christmas-tree:${xmasBlessingActive.stage}:trophy_rate`,
+        source: 'admin_event',
+        buffType: 'trophy_rate',
+        displayTag: xTag,
+        displayDescription: `星辉圣诞树 ${xmasBlessingActive.stage} 阶全服祝福（巨物概率提升）`,
+        bonusBasisPoints: xmasBlessingActive.trophyRateBp,
+        startsAt: now.toISOString(),
+        endsAt: xmasBlessingActive.endsAt,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (xmasBlessingActive.highRarityWeightBp > 0) {
+      out.push({
+        id: `christmas-tree:${xmasBlessingActive.stage}:high_rarity`,
+        source: 'admin_event',
+        buffType: 'high_rarity',
+        displayTag: xTag,
+        displayDescription: `星辉圣诞树 ${xmasBlessingActive.stage} 阶全服祝福（传说~奥秘权重加成）`,
+        bonusBasisPoints: xmasBlessingActive.highRarityWeightBp,
+        startsAt: now.toISOString(),
+        endsAt: xmasBlessingActive.endsAt,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (xmasBlessingActive.extraFishChanceBp > 0) {
+      out.push({
+        id: `christmas-tree:${xmasBlessingActive.stage}:extra_fish`,
+        source: 'admin_event',
+        buffType: 'extra_fish',
+        displayTag: xTag,
+        displayDescription: `星辉圣诞树 ${xmasBlessingActive.stage} 阶全服祝福（额外 +1 条鱼概率）`,
+        bonusBasisPoints: xmasBlessingActive.extraFishChanceBp,
+        startsAt: now.toISOString(),
+        endsAt: xmasBlessingActive.endsAt,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+  }
+
   // 汇总与服务端 rollCastInMemory 完全一致的稀有度权重乘数，供前端「当前鱼获稀有度概率」实时展示
   const rarityWeightMultipliers: Record<string, number> = {};
   if (riftScaledActive) {
@@ -3421,7 +3527,8 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     compassStance.modifiers.highRarityWeightMult *
     (1 + (bondBonuses.highRarityBonusPct ?? 0) / 100) *
     (1 + riftCtx.resonance.globalHighRarityWeightBp / 10_000) *
-    (riftScaledActive ? 1 + riftScaledActive.highRarityWeightBp / 10_000 : 1);
+    (riftScaledActive ? 1 + riftScaledActive.highRarityWeightBp / 10_000 : 1) *
+    (xmasBlessingActive && xmasBlessingActive.highRarityWeightBp > 0 ? 1 + xmasBlessingActive.highRarityWeightBp / 10_000 : 1);
   if (highRarityDisplayMult !== 1) {
     const rounded = Number(highRarityDisplayMult.toFixed(6));
     rarityWeightMultipliers.legendary = rounded;
@@ -3519,6 +3626,9 @@ async function currentGlobalNotification(conn: any = db) {
     if (row.kind === 'void_rift_true_god' && row.fishId && VOID_RIFT_FISH_MAP.has(row.fishId)) {
       return true;
     }
+    if (row.kind === 'christmas_tree_stage' || row.kind === 'christmas_jackpot') {
+      return true;
+    }
     if (row.kind !== 'rare_catch' || !row.fishId) {
       return row.kind === 'arcane_surge_gift_box' || row.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
     }
@@ -3530,12 +3640,15 @@ async function currentGlobalNotification(conn: any = db) {
     ? await Promise.all([loadReincarnationRoundMap([player.id], conn), loadEquippedAvatarFrameMap([player.id], conn)])
     : [new Map<string, number>(), new Map<string, any>()];
   const isRiftTrueGod = n.kind === 'void_rift_true_god';
+  const isXmasTreeStage = n.kind === 'christmas_tree_stage';
+  const isXmasJackpot = n.kind === 'christmas_jackpot';
+  const xmasStageDef = isXmasTreeStage ? CHRISTMAS_TREE_STAGES.find((s) => s.stage === Number(n.quantity ?? 0)) ?? null : null;
   const riftFishDef = isRiftTrueGod && n.fishId ? VOID_RIFT_FISH_MAP.get(n.fishId) ?? null : null;
-  const fishRow = !isRiftTrueGod && n.fishId ? fishMap.get(n.fishId) : null;
+  const fishRow = !isRiftTrueGod && !isXmasTreeStage && !isXmasJackpot && n.fishId ? fishMap.get(n.fishId) : null;
   const isGuidance = n.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
   return {
     id: n.id,
-    kind: isGuidance ? 'arcane_surge_gift_box' : isRiftTrueGod ? 'rare_catch' : n.kind,
+    kind: (isGuidance || isXmasJackpot) ? 'arcane_surge_gift_box' : (isRiftTrueGod || isXmasTreeStage) ? 'rare_catch' : n.kind,
     startsAt: n.startsAt.toISOString(),
     endsAt: n.endsAt.toISOString(),
     identity: player ? {
@@ -3550,14 +3663,18 @@ async function currentGlobalNotification(conn: any = db) {
     } : null,
     fish: riftFishDef
       ? { id: riftFishDef.id, name: `【虚空真神】${riftFishDef.name}`, biomeId: 'void_rift', biomeName: '虚空潮汐裂隙 · Ⅲ 阶', rarity: 'arcane' }
-      : fishRow
-        ? { id: fishRow.id, name: fishRow.name, biomeId: fishRow.biomeId, biomeName: await biomeNameOf(fishRow.biomeId, conn), rarity: fishRow.rarity }
-        : null,
+      : isXmasTreeStage
+        ? { id: 'christmas_tree', name: `点亮星辉圣诞树 · ${xmasStageDef ? `${xmasStageDef.name}（${xmasStageDef.blessingName}）` : '奇迹回响'}`, biomeId: 'christmas_2026', biomeName: '圣诞冬潮祭全服祝福', rarity: 'arcane' }
+        : fishRow
+          ? { id: fishRow.id, name: fishRow.name, biomeId: fishRow.biomeId, biomeName: await biomeNameOf(fishRow.biomeId, conn), rarity: fishRow.rarity }
+          : null,
     item: isGuidance
       ? { id: ARCANE_GUIDANCE_ITEM_ID, name: ARCANE_GUIDANCE_ITEM_META.name, imagePath: ARCANE_GUIDANCE_ITEM_META.imagePath }
-      : n.kind === 'arcane_surge_gift_box'
-        ? { id: 'relic_fragment_gift_box', name: '遗物碎片礼盒', imagePath: '/items/relic-fragment-gift-box.webp' }
-        : undefined,
+      : isXmasJackpot
+        ? { id: 'exotic_gear_crystal', name: '圣诞礼袜大奖 · 奇异结晶', imagePath: '/items/relic-fragment-gift-box.webp' }
+        : n.kind === 'arcane_surge_gift_box'
+          ? { id: 'relic_fragment_gift_box', name: '遗物碎片礼盒', imagePath: '/items/relic-fragment-gift-box.webp' }
+          : undefined,
     quantity: n.quantity,
     caughtAt: n.startsAt.toISOString(),
   };

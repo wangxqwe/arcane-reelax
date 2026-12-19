@@ -118,6 +118,25 @@ export const WORLD_BOSS_TITLE_DEFS: readonly (CanonicalTitleDef & { bossId: stri
   },
 ];
 
+export const CHRISTMAS_TITLE_DEFS: readonly CanonicalTitleDef[] = [
+  {
+    id: 'winter_giftbearer',
+    name: '冬夜赠礼人',
+    description: '参与 2026 圣诞冬潮祭全服共筑星辉圣诞树五阶或雪屋商店兑换解锁。',
+    imagePath: '',
+    style: { textColor: '#FDE68A', backgroundColor: '#143B2B', borderColor: '#34D399', borderEffect: 'shimmer' },
+    orderIndex: 231,
+  },
+  {
+    id: 'aurora_christmas_star',
+    name: '极光圣诞之星',
+    description: '在 2026 圣诞冬潮祭中集齐全部 6 种圣诞限定鱼或雪屋商店兑换解锁。',
+    imagePath: '',
+    style: { textColor: '#E0F2FE', backgroundColor: '#172554', borderColor: '#38BDF8', borderEffect: 'aurora' },
+    orderIndex: 232,
+  },
+];
+
 export const WEEKLY_SHOP_TITLE_DEFS: readonly CanonicalTitleDef[] = [
   {
     id: 'weekly_shop_cloud_tide_roamer',
@@ -192,6 +211,8 @@ const NAMED_TITLE_VISUALS: Record<string, { imagePath?: string; style?: TitleSty
   weekly_shop_deep_blue_dreamer: { style: WEEKLY_SHOP_TITLE_DEFS[1]!.style },
   weekly_shop_stellar_guide: { style: WEEKLY_SHOP_TITLE_DEFS[2]!.style },
   weekly_shop_all_tides_sovereign: { style: WEEKLY_SHOP_TITLE_DEFS[3]!.style },
+  winter_giftbearer: { style: CHRISTMAS_TITLE_DEFS[0]!.style },
+  aurora_christmas_star: { style: CHRISTMAS_TITLE_DEFS[1]!.style },
   rift_wanderer: {
     style: {
       textColor: VOID_RIFT_TITLE_DEFS[0].textColor,
@@ -305,6 +326,7 @@ export const ALL_SPECIAL_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
   ...LIGHTHOUSE_TITLE_DEFS,
   ...WORLD_BOSS_TITLE_DEFS,
   ...WEEKLY_SHOP_TITLE_DEFS,
+  ...CHRISTMAS_TITLE_DEFS,
   ...VOID_RIFT_TITLE_DEFS.map((t) => ({
     id: t.id,
     name: t.name,
@@ -430,6 +452,19 @@ export async function loadOwnedLighthouseAndShopTitleIds(playerId: string, conn:
     }
   }
   return [...ids];
+}
+
+export async function grantPlayerSpecialTitleTx(tx: any, playerId: string, titleId: string): Promise<void> {
+  await ensureCanonicalTitles();
+  const key = `player-lighthouse-titles:${playerId}`;
+  const row = (await tx.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, key)))[0];
+  const prev = Array.isArray(row?.value)
+    ? row.value.filter((item: unknown): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+  const next = [...new Set([...prev, titleId])];
+  await tx.insert(schema.globalSettings)
+    .values({ key, value: next })
+    .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: next, updatedAt: new Date() } });
 }
 
 export async function getPlayerTitlesState(playerId: string) {

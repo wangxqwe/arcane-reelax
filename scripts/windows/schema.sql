@@ -3687,3 +3687,43 @@ CREATE TABLE IF NOT EXISTS public.player_rift_weekly (
 );
 
 CREATE INDEX IF NOT EXISTS player_rift_weekly_rank_idx ON public.player_rift_weekly USING btree (week_key, score DESC);
+
+--
+-- Christmas Winter Tide Festival tables
+--
+
+CREATE TABLE IF NOT EXISTS public.christmas_tree_state (
+    event_key character varying(32) NOT NULL,
+    total_bells bigint DEFAULT 0 NOT NULL,
+    current_stage integer DEFAULT 0 NOT NULL,
+    stage_unlocked_at jsonb DEFAULT '{}'::jsonb NOT NULL,
+    blessing_stage integer DEFAULT 0 NOT NULL,
+    blessing_ends_at timestamp without time zone,
+    updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    CONSTRAINT christmas_tree_state_pkey PRIMARY KEY (event_key)
+);
+
+CREATE TABLE IF NOT EXISTS public.player_christmas_state (
+    event_key character varying(32) NOT NULL,
+    player_id uuid NOT NULL,
+    bells bigint DEFAULT 0 NOT NULL,
+    snow_points bigint DEFAULT 0 NOT NULL,
+    bells_donated bigint DEFAULT 0 NOT NULL,
+    stockings integer DEFAULT 0 NOT NULL,
+    daily_drop_date character varying(10),
+    daily_bells_dropped integer DEFAULT 0 NOT NULL,
+    daily_stockings_dropped integer DEFAULT 0 NOT NULL,
+    fish_pity_casts integer DEFAULT 0 NOT NULL,
+    fish_counts jsonb DEFAULT '{}'::jsonb NOT NULL,
+    fish_discovered jsonb DEFAULT '{}'::jsonb NOT NULL,
+    claimed_tree_stages jsonb DEFAULT '[]'::jsonb NOT NULL,
+    claimed_calendar_days jsonb DEFAULT '[]'::jsonb NOT NULL,
+    claimed_calendar_milestones jsonb DEFAULT '[]'::jsonb NOT NULL,
+    claimed_collection_milestones jsonb DEFAULT '[]'::jsonb NOT NULL,
+    shop_purchases jsonb DEFAULT '{}'::jsonb NOT NULL,
+    updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    CONSTRAINT player_christmas_state_pk PRIMARY KEY (event_key, player_id),
+    CONSTRAINT player_christmas_state_player_id_players_id_fk FOREIGN KEY (player_id) REFERENCES public.players(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS player_christmas_state_player_idx ON public.player_christmas_state USING btree (player_id);

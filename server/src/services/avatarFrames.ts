@@ -10,7 +10,9 @@ export type AvatarFrameId =
   | 'chrono_orbit'
   | 'void_star'
   | 'omniverse_crown'
-  | 'rift_sovereign';
+  | 'rift_sovereign'
+  | 'snow_wreath'
+  | 'aurora_antler';
 
 export interface AvatarFrameDefinition {
   id: AvatarFrameId;
@@ -83,6 +85,26 @@ export const AVATAR_FRAMES: readonly AvatarFrameDefinition[] = [
     temporary: true,
     stardustCost: null,
     sortOrder: 60,
+  },
+  {
+    id: 'snow_wreath',
+    name: '星雪花环',
+    tier: 'epic',
+    description: '霜蓝冰晶与冬青星光环绕头像旋转，纪念 2026 星雪极光夜的温暖共筑。',
+    sourceLabel: '圣诞冬潮祭 · 圣诞树五阶宝箱或雪屋商店兑换',
+    temporary: false,
+    stardustCost: null,
+    sortOrder: 70,
+  },
+  {
+    id: 'aurora_antler',
+    name: '极光驯鹿冠',
+    tier: 'arcane',
+    description: '翡翠极光与圣夜金辉交织成双层光冕，专属于点亮冬夜奇迹的圣诞收藏家。',
+    sourceLabel: '圣诞冬潮祭 · 集齐 6/6 圣诞限定鱼或雪屋商店兑换',
+    temporary: false,
+    stardustCost: null,
+    sortOrder: 80,
   },
 ] as const;
 
