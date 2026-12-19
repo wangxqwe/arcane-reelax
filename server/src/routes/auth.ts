@@ -11,6 +11,7 @@ import { loadPlayerContext } from '../services/playerState.js';
 import { normalizeReincarnationRound } from '../services/reincarnationDisplay.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
 import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
+import { ensureCanonicalTitles, formatTitlePublic } from '../services/titles.js';
 import { sendVerificationCode } from '../services/mail.js';
 import { loadMailConfig, loadRegistrationPolicy } from '../services/siteConfig.js';
 import { assertEmailAllowedByQqWhitelist, isPlayerAllowedForMarket } from '../services/qqWhitelist.js';
@@ -381,6 +382,7 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
         identityVersion: null,
       };
 
+  await ensureCanonicalTitles();
   const [title, qqMarketAllowed, reincSettingRow, avatarFrameMap] = await Promise.all([
     player.equippedTitleId
       ? db.select().from(schema.titles).where(eq(schema.titles.id, player.equippedTitleId)).then((r) => r[0] ?? null)
@@ -418,18 +420,7 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
       currentBiomeId: player.currentBiomeId,
       equippedRodId: player.equippedRodId,
       selectedBaitId: player.selectedBaitId,
-      equippedTitle: title ? {
-        id: title.id,
-        name: title.name,
-        description: title.description,
-        imagePath: title.imagePath,
-        style: title.textColor ? {
-          textColor: title.textColor,
-          backgroundColor: title.backgroundColor,
-          borderColor: title.borderColor,
-          borderEffect: title.borderEffect,
-        } : undefined,
-      } : null,
+      equippedTitle: title ? formatTitlePublic(title) : null,
       stats: context.stats,
       reincarnation: {
         round: context.reincarnation.round,
@@ -451,9 +442,7 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
       level: player.level,
       reincarnationRound: normalizeReincarnationRound(context.reincarnation.round),
       avatar: resolveAvatarInfo(player.avatarId, avatar[0], avatarFrameMap.get(player.id) ?? null),
-      equippedTitle: title
-        ? { id: title.id, name: title.name, imagePath: title.imagePath, description: title.description }
-        : null,
+      equippedTitle: title ? formatTitlePublic(title) : null,
       nameStyle: {
         mode: player.nameStyleMode,
         colors: player.nameStyleColors ?? [],

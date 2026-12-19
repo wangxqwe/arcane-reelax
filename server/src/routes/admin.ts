@@ -734,6 +734,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       chestQuantity: z.number().int().optional().default(1),
       itemId: z.string().optional().nullable().default(null),
       itemQuantity: z.number().int().min(0).optional().default(0),
+      sponsorshipPoints: z.number().int().min(0).optional().default(0),
       dualRodEarlyAccess: z.boolean().optional().default(false),
       maxRedemptions: z.number().int().min(1).max(100000).default(1),
       expiresDays: z.number().int().optional().nullable().default(null),
@@ -770,6 +771,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           gold: body.gold, relics: body.relics, fragments: body.fragments,
           chestId: body.chestId || null, quantity: body.chestQuantity, chestQuantity: body.chestQuantity,
           itemId: body.itemId || null, itemQuantity: body.itemQuantity,
+          ...(body.sponsorshipPoints > 0 ? { sponsorshipPoints: body.sponsorshipPoints } : {}),
           dualRodEarlyAccess: body.dualRodEarlyAccess,
           ...(allowedIds.length > 0 ? { allowedPlayerPublicIds: allowedIds, allowedPlayers } : {}),
         },
@@ -791,6 +793,24 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     });
     await audit(session.username, 'cdk.revoke', 'cdk', code, {});
     return { success: true };
+  });
+
+  app.post('/api/admin/players/:playerId/sponsorship-credits', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const playerId = String((req.params as any).playerId);
+    const body = z.object({
+      points: z.number().int().min(1).max(1_000_000),
+      source: z.string().trim().min(1).max(64).optional().default('admin'),
+    }).parse(req.body as any);
+    const target = (await db.select({ id: schema.players.id, nickname: schema.players.nickname }).from(schema.players).where(eq(schema.players.id, playerId)))[0];
+    if (!target) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
+    await db.insert(schema.sponsorshipCredits).values({
+      playerId: target.id,
+      points: body.points,
+      source: body.source,
+    });
+    await audit(session.username, 'player.sponsorship_credit', 'player', target.id, { points: body.points, source: body.source });
+    return { success: true, playerId: target.id, pointsAdded: body.points };
   });
 
   // ============ events ============

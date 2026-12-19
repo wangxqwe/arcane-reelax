@@ -12,6 +12,7 @@ import { loadLeaderboardExcluded } from '../services/leaderboardExclusion.js';
 import { getCachedAvatars, getCachedTitles } from '../services/staticCache.js';
 import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
+import { formatTitlePublic } from '../services/titles.js';
 
 const nonSystemPlayerCond = sql`NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND a.email LIKE ${'%' + SYSTEM_ACCOUNT_EMAIL_DOMAIN})`;
 
@@ -130,13 +131,7 @@ export async function registerLeaderboardsRoutes(app: FastifyInstance) {
         level: p.level,
         reincarnationRound: reincMap.get(pid) ?? 0,
         avatar: resolveAvatarInfo(p.avatarId, avatar, avatarFrameMap.get(pid) ?? null),
-        equippedTitle: title ? {
-          id: title.id,
-          name: title.name,
-          imagePath: title.imagePath,
-          description: title.description,
-          style: title.textColor ? { textColor: title.textColor, backgroundColor: title.backgroundColor, borderColor: title.borderColor, borderEffect: title.borderEffect } : undefined,
-        } : null,
+        equippedTitle: title ? formatTitlePublic(title) : null,
         nameStyle: { mode: p.nameStyleMode, colors: p.nameStyleColors ?? [], angle: p.nameStyleAngle ?? undefined },
       };
     };

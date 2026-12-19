@@ -16,6 +16,7 @@ import { syncAchievementProgress } from '../services/achievements.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
+import { formatTitlePublic } from '../services/titles.js';
 import { CROSS_BIOME_XP_TIERS, getCrossBiomeXpTier, getCrossBiomeXpCost, computeExtendedCrossBiomeEndsAt, computePartyBoatBonusBasisPoints, isPartyBoatJoinablePublic } from '../services/partyBoatCrossBiome.js';
 
 export async function registerSocialRoutes(app: FastifyInstance) {
@@ -1700,12 +1701,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
                   imagePath: `/api/avatars/${captain?.avatarId ?? 'moonfall-scout'}/image`,
                   isActive: true,
                 },
-                equippedTitle: title ? {
-                  id: title.id,
-                  name: title.name,
-                  imagePath: title.imagePath,
-                  description: title.description,
-                } : null,
+                equippedTitle: title ? formatTitlePublic(title) : null,
                 nameStyle: {
                   mode: captain?.nameStyleMode ?? 'default',
                   colors: captain?.nameStyleColors ?? [],
@@ -2412,7 +2408,7 @@ async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, de
         level: player.level,
         reincarnationRound: reincMap.get(player.id) ?? 0,
         avatar: resolveAvatarInfo(player.avatarId, null, crewFrameMap.get(player.id) ?? null),
-        equippedTitle: title ? { id: title.id, name: title.name, imagePath: title.imagePath, description: title.description } : null,
+        equippedTitle: title ? formatTitlePublic(title) : null,
         nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
       },
       role: member.role === 'helm' ? 'helmsman' : member.role,

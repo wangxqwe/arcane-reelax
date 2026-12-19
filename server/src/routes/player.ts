@@ -13,11 +13,15 @@ import { withPlayerLock } from '../services/playerLock.js';
 import { isPlayerAllowedForMarket } from '../services/qqWhitelist.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
-  ensureVoidRiftTables,
   equipPlayerAvatarFrame,
   getPlayerAvatarFramesOverview,
   loadEquippedAvatarFrameMap,
 } from '../services/avatarFrames.js';
+import {
+  ensureCanonicalTitles,
+  formatTitlePublic,
+  getPlayerTitlesState,
+} from '../services/titles.js';
 import {
   CUSTOM_AVATAR_MAX_BYTES,
   CUSTOM_AVATAR_MAX_DIM,
@@ -39,6 +43,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
     const player = (await db.select().from(schema.players).where(eq(schema.players.publicId, publicId)))[0];
     if (!player) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
 
+    await ensureCanonicalTitles();
     const [avatar, title, guildMember, showcaseFish, showcaseAch, inventory, achDefs, allTitles, avatarFrameMap] = await Promise.all([
       db.select().from(schema.avatars).where(eq(schema.avatars.id, player.avatarId)),
       player.equippedTitleId ? db.select().from(schema.titles).where(eq(schema.titles.id, player.equippedTitleId)) : Promise.resolve([]),
@@ -79,18 +84,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
         name: def.name,
         description: def.description,
         claimedAt: (rec.claimedAt ?? player.createdAt).toISOString(),
-        title: t ? {
-          id: t.id,
-          name: t.name,
-          imagePath: t.imagePath,
-          description: t.description,
-          style: t.textColor ? {
-            textColor: t.textColor,
-            backgroundColor: t.backgroundColor,
-            borderColor: t.borderColor,
-            borderEffect: t.borderEffect,
-          } : undefined,
-        } : null,
+        title: t ? formatTitlePublic(t) : null,
       };
     }).filter((x): x is NonNullable<typeof x> => Boolean(x));
 
@@ -133,7 +127,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
         level: player.level,
         reincarnationRound: ctx.reincarnation?.round ?? 0,
         avatar: resolveAvatarInfo(player.avatarId, avatar[0], avatarFrameMap.get(player.id) ?? null),
-        equippedTitle: title[0] ? { id: title[0].id, name: title[0].name, imagePath: title[0].imagePath, description: title[0].description } : null,
+        equippedTitle: title[0] ? formatTitlePublic(title[0]) : null,
         nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
         equippedFishShowcaseId: player.equippedFishShowcaseId,
         fishShowcase,
@@ -562,44 +556,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
 }
 
 async function playerTitles(playerId: string) {
-  await ensureVoidRiftTables();
-  const [achievements, titles, playerAch, player, lighthouseSetting, riftFishRows] = await Promise.all([
-    db.select().from(schema.achievementDefinitions),
-    db.select().from(schema.titles).orderBy(asc(schema.titles.orderIndex)),
-    db.select().from(schema.playerAchievements).where(eq(schema.playerAchievements.playerId, playerId)),
-    db.select().from(schema.players).where(eq(schema.players.id, playerId)),
-    db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `player-lighthouse-titles:${playerId}`)),
-    db.select({ fishId: schema.playerRiftFish.fishId, totalCaught: schema.playerRiftFish.totalCaught })
-      .from(schema.playerRiftFish)
-      .where(eq(schema.playerRiftFish.playerId, playerId)),
-  ]);
-  const achMap = new Map(playerAch.map((a) => [a.achievementId, a]));
-  const unlocked = new Set<string>();
-  for (const achievement of achievements) {
-    if (achievement.titleId && achMap.get(achievement.id)?.status === 'claimed') unlocked.add(achievement.titleId);
-  }
-  if (Array.isArray(lighthouseSetting[0]?.value)) {
-    for (const id of lighthouseSetting[0].value) if (typeof id === 'string') unlocked.add(id);
-  }
-  const riftDiscoveredCount = riftFishRows.filter((r) => Number(r.totalCaught ?? 0) > 0).length;
-  if (riftDiscoveredCount >= 12) unlocked.add('rift_wanderer');
-  if (riftDiscoveredCount >= 21) unlocked.add('rift_sovereign_title');
-  return {
-    titles: titles.map((title) => ({
-      id: title.id,
-      name: title.name,
-      description: title.description,
-      imagePath: title.imagePath,
-      textColor: title.textColor,
-      backgroundColor: title.backgroundColor,
-      borderColor: title.borderColor,
-      borderEffect: title.borderEffect,
-      isUnlocked: unlocked.has(title.id) || title.isInternal,
-      isEquipped: player[0]?.equippedTitleId === title.id,
-    })),
-    equippedTitle: player[0]?.equippedTitleId ? titles.find((t) => t.id === player[0].equippedTitleId) ?? null : null,
-    serverTime: new Date().toISOString(),
-  };
+  return getPlayerTitlesState(playerId);
 }
 
 async function playerProfileSettings(playerId: string) {
@@ -633,18 +590,7 @@ async function playerProfileSettings(playerId: string) {
         name: definition.name,
         description: definition.description,
         claimedAt: (rec?.claimedAt ?? player.createdAt).toISOString(),
-        title: t ? {
-          id: t.id,
-          name: t.name,
-          imagePath: t.imagePath,
-          description: t.description,
-          style: t.textColor ? {
-            textColor: t.textColor,
-            backgroundColor: t.backgroundColor,
-            borderColor: t.borderColor,
-            borderEffect: t.borderEffect,
-          } : undefined,
-        } : null,
+        title: t ? formatTitlePublic(t) : null,
         isSelected: (player.achievementShowcaseIds ?? []).includes(definition.id),
       };
     });
@@ -675,7 +621,9 @@ async function playerProfileSettings(playerId: string) {
     identity,
     avatars,
     customAvatar,
-    titles: titleState.titles,
+    titles: titleState.titles
+      .filter((title) => title.isUnlocked)
+      .sort((a, b) => Number(b.isEquipped) - Number(a.isEquipped)),
     achievements,
     fish,
     nextRenameCost: await getNextRenameCost(player.id),
@@ -694,6 +642,7 @@ async function getNextRenameCost(playerId: string): Promise<number> {
 
 async function publicIdentity(playerId: string) {
   const player = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
+  await ensureCanonicalTitles();
   const [avatar, title, reincMap, avatarFrameMap] = await Promise.all([
     db.select().from(schema.avatars).where(eq(schema.avatars.id, player.avatarId)),
     player.equippedTitleId ? db.select().from(schema.titles).where(eq(schema.titles.id, player.equippedTitleId)) : Promise.resolve([]),
@@ -707,7 +656,7 @@ async function publicIdentity(playerId: string) {
     level: player.level,
     reincarnationRound: reincMap.get(player.id) ?? 0,
     avatar: resolveAvatarInfo(player.avatarId, avatar[0], avatarFrameMap.get(player.id) ?? null),
-    equippedTitle: title[0] ? { id: title[0].id, name: title[0].name, imagePath: title[0].imagePath, description: title[0].description } : null,
+    equippedTitle: title[0] ? formatTitlePublic(title[0]) : null,
     nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
   };
 }

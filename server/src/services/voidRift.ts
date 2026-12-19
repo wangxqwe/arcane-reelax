@@ -8,6 +8,7 @@ import { addPlayerLighthouseFreeDrawsTx } from '../routes/lighthouse.js';
 import { loadPlayerSpecialBaitState, savePlayerSpecialBaitState } from './specialBait.js';
 import { loadReincarnationRoundMap } from './reincarnationDisplay.js';
 import { resolveAvatarInfo } from './customAvatar.js';
+import { loadEquippedTitleMap } from './titles.js';
 import {
   type AvatarFrameId,
   ensureVoidRiftTables,
@@ -1835,10 +1836,11 @@ export async function getVoidRiftLeaderboard(playerId: string, limit = 50, now: 
   const ids = rows.map((r) => r.playerId);
   if (!ids.includes(playerId)) ids.push(playerId);
 
-  const [players, reincMap, frameMap, myWeeklyRows] = await Promise.all([
+  const [players, reincMap, frameMap, titleMap, myWeeklyRows] = await Promise.all([
     ids.length ? db.select().from(schema.players).where(inArray(schema.players.id, ids)) : Promise.resolve([]),
     loadReincarnationRoundMap(ids),
     loadEquippedAvatarFrameMap(ids, db, now),
+    loadEquippedTitleMap(ids),
     db
       .select()
       .from(schema.playerRiftWeekly)
@@ -1861,7 +1863,7 @@ export async function getVoidRiftLeaderboard(playerId: string, limit = 50, now: 
             level: p.level,
             reincarnationRound: reincMap.get(p.id) ?? 0,
             avatar: resolveAvatarInfo(p.avatarId, null, frameMap.get(p.id) ?? null),
-            equippedTitle: null,
+            equippedTitle: titleMap.get(p.id) ?? null,
             nameStyle: {
               mode: p.nameStyleMode ?? 'default',
               colors: p.nameStyleColors ?? [],

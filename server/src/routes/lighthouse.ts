@@ -11,6 +11,7 @@ import { AppError } from '../util/errors.js';
 import { buildSession } from './auth.js';
 import { withPlayerLock } from '../services/playerLock.js';
 import { extendConvenienceEntitlementsForLighthouseTx } from '../services/lighthouseConvenience.js';
+import { ensureCanonicalTitles, loadOwnedLighthouseAndShopTitleIds } from '../services/titles.js';
 
 const LOTTERY_COST = 1_000_000;
 const LOTTERY_TEN_COST = LOTTERY_COST * 10;
@@ -235,8 +236,7 @@ async function saveLighthouseState(state: LighthouseState, conn: typeof db = db)
 }
 
 async function loadOwnedLighthouseTitleIds(playerId: string, conn: typeof db = db): Promise<string[]> {
-  const row = (await conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `player-lighthouse-titles:${playerId}`)))[0];
-  return Array.isArray(row?.value) ? row.value.filter((item): item is string => typeof item === 'string') : [];
+  return loadOwnedLighthouseAndShopTitleIds(playerId, conn);
 }
 
 async function saveOwnedLighthouseTitleIds(playerId: string, ids: string[], conn: typeof db = db) {
@@ -590,7 +590,10 @@ export async function registerLighthouseRoutes(app: FastifyInstance) {
       );
     }
 
-    if (consumedTitle) await saveOwnedLighthouseTitleIds(player.id, [...ownedTitles], conn);
+    if (consumedTitle) {
+      await ensureCanonicalTitles();
+      await saveOwnedLighthouseTitleIds(player.id, [...ownedTitles], conn);
+    }
       return { rewards, exoticFishSpent, freeDrawsUsed };
     });
     return { state: await currentLotteryState(authPlayer.id), ...outcome };

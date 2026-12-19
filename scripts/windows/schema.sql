@@ -1382,7 +1382,7 @@ CREATE TABLE public.titles (
     text_color character varying(16),
     background_color character varying(16),
     border_color character varying(16),
-    border_effect character varying(16),
+    border_effect character varying(32),
     is_internal boolean DEFAULT false NOT NULL,
     order_index integer DEFAULT 0 NOT NULL
 );

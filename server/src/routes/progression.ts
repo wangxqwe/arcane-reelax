@@ -11,11 +11,13 @@ import { withPlayerLock } from '../services/playerLock.js';
 import { ensureQuestsTx, isArcaneSurgeActive, periodInfoFor, pickDistinctQuests, questSignature, QuestPeriod } from '../services/quests.js';
 import { computeMasteryBonusBasisPoints, ensureNextMasteryTarget, recomputePlayerBiomeMastery } from '../services/mastery.js';
 import { syncAchievementProgress } from '../services/achievements.js';
+import { ensureCanonicalTitles, getPlayerTitlesState } from '../services/titles.js';
 
 let achViewStaticCache: { loadedAt: number; defs: (typeof schema.achievementDefinitions.$inferSelect)[]; titles: (typeof schema.titles.$inferSelect)[] } | null = null;
 async function getAchViewStatic() {
   const now = Date.now();
   if (achViewStaticCache && now - achViewStaticCache.loadedAt < 60_000) return achViewStaticCache;
+  await ensureCanonicalTitles();
   const [defs, titles] = await Promise.all([
     db.select().from(schema.achievementDefinitions).orderBy(asc(schema.achievementDefinitions.orderIndex)),
     db.select().from(schema.titles),
@@ -574,116 +576,8 @@ function questPublic(q: typeof schema.playerQuests.$inferSelect, unlockedSet?: S
   };
 }
 
-async function syncAchievements(playerId: string) {
-  const player = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
-  if (!player) return;
-  const [defs, progress] = await Promise.all([
-    db.select().from(schema.achievementDefinitions),
-    db.select().from(schema.playerAchievements).where(eq(schema.playerAchievements.playerId, playerId)),
-  ]);
-  const progMap = new Map(progress.map((p) => [p.achievementId, p]));
-
-  for (const d of defs) {
-    const rec = progMap.get(d.id);
-    if (rec && rec.status === 'claimed') continue;
-    const value = await achievementValue(playerId, d.id, player);
-    if (!rec && value >= d.threshold) {
-      await db.insert(schema.playerAchievements).values({ playerId, achievementId: d.id, progress: value, status: 'claimable' })
-        .onConflictDoNothing();
-    } else if (rec && value >= d.threshold && rec.status === 'in_progress') {
-      await db.update(schema.playerAchievements).set({ progress: value, status: 'claimable' }).where(and(eq(schema.playerAchievements.playerId, playerId), eq(schema.playerAchievements.achievementId, d.id)));
-    } else if (rec && rec.status === 'in_progress' && value > rec.progress) {
-      await db.update(schema.playerAchievements).set({ progress: value }).where(and(eq(schema.playerAchievements.playerId, playerId), eq(schema.playerAchievements.achievementId, d.id)));
-    }
-  }
-}
-
-async function achievementValue(playerId: string, achievementId: string, player: typeof schema.players.$inferSelect): Promise<number> {
-  const [stats, weatherCasts, baitCasts, biomeCasts, inv, playerBiomes, mastery, rods, fishRows] = await Promise.all([
-    db.select().from(schema.playerStats).where(eq(schema.playerStats.playerId, playerId)),
-    db.select().from(schema.playerWeatherCasts).where(eq(schema.playerWeatherCasts.playerId, playerId)),
-    db.select().from(schema.playerBaitCasts).where(eq(schema.playerBaitCasts.playerId, playerId)),
-    db.select().from(schema.playerBiomeCasts).where(eq(schema.playerBiomeCasts.playerId, playerId)),
-    db.select().from(schema.playerInventoryFish).where(eq(schema.playerInventoryFish.playerId, playerId)),
-    db.select().from(schema.playerBiomes).where(eq(schema.playerBiomes.playerId, playerId)),
-    db.select().from(schema.playerMasteryProgress).where(eq(schema.playerMasteryProgress.playerId, playerId)),
-    db.select().from(schema.playerRods).where(eq(schema.playerRods.playerId, playerId)),
-    db.select().from(schema.fish),
-  ]);
-
-  const s = stats[0];
-  const wMap = new Map(weatherCasts.map((x) => [x.weatherId, x.casts]));
-  const bMap = new Map(baitCasts.map((x) => [x.baitId, x.casts]));
-  const bcMap = new Map(biomeCasts.map((x) => [x.biomeId, x.casts]));
-  const invList = inv.filter((x) => x.totalCaught > 0);
-  const unlocked = playerBiomes.filter((x) => x.isUnlocked).length;
-  const masteryTotal = mastery.reduce((sum, m) => sum + (m.completedLevel ?? 0), 0);
-  const rodTotalLevels = rods.reduce((sum, r) => sum + Math.max(0, r.level - 1), 0);
-  const discoveredByBiome = new Map<string, number>();
-  const fishDefMap = new Map(fishRows.map((f) => [f.id, f]));
-  const biomeFishCount = new Map<string, number>();
-  for (const f of fishRows) biomeFishCount.set(f.biomeId, (biomeFishCount.get(f.biomeId) ?? 0) + 1);
-  for (const i of invList) {
-    const def = fishDefMap.get(i.fishId);
-    if (def) discoveredByBiome.set(def.biomeId, (discoveredByBiome.get(def.biomeId) ?? 0) + 1);
-  }
-
-  let m = achievementId.match(/^casts_(\d+)$/); if (m) return player.totalCasts;
-  m = achievementId.match(/^level_(\d+)$/); if (m) return player.level;
-  m = achievementId.match(/^fish_(\d+)$/); if (m) return player.totalFishCaught;
-  m = achievementId.match(/^login_days_(\d+)$/); if (m) return s?.loginDays ?? 0;
-  m = achievementId.match(/^discover_(\d+)$/); if (m) return invList.length;
-  m = achievementId.match(/^npc_sell_(\d+)$/); if (m) return player.npcFishSoldQuantity;
-  m = achievementId.match(/^online_casts_(\d+)$/); if (m) return s?.onlineCasts ?? 0;
-  m = achievementId.match(/^offline_casts_(\d+)$/); if (m) return s?.offlineCasts ?? 0;
-  m = achievementId.match(/^fishing_relics_(\d+)$/); if (m) return player.totalRelicQuantity;
-  m = achievementId.match(/^chests_dropped_(\d+)$/); if (m) return player.totalChestsDropped;
-  m = achievementId.match(/^gear_dropped_(\d+)$/); if (m) return player.totalGearDropped;
-  m = achievementId.match(/^chests_opened_(\d+)$/); if (m) return player.totalChestsOpened;
-  m = achievementId.match(/^gear_upgrade_(\d+)$/); if (m) return player.totalGearUpgrades;
-  m = achievementId.match(/^market_trade_(\d+)$/); if (m) return s?.marketTrades ?? 0;
-  m = achievementId.match(/^personal_tournaments_(\d+)$/); if (m) return s?.personalTournaments ?? 0;
-  m = achievementId.match(/^guild_tournaments_(\d+)$/); if (m) return s?.guildTournaments ?? 0;
-  m = achievementId.match(/^mastery_(\d+)$/); if (m) return masteryTotal;
-  m = achievementId.match(/^rod_level_(\d+)$/); if (m) return rodTotalLevels;
-  m = achievementId.match(/^biomes_(\d+)$/); if (m) return unlocked;
-  m = achievementId.match(/^weather_(\w+)_casts_(\d+)$/); if (m) return wMap.get(m[1]) ?? 0;
-  m = achievementId.match(/^bait_(\w+)_casts_(\d+)$/); if (m) return bMap.get('bait_' + m[1]) ?? 0;
-  m = achievementId.match(/^biome_b_(\d+)_casts_(\d+)$/); if (m) return bcMap.get('b_' + m[1]) ?? 0;
-  m = achievementId.match(/^biome_b_(\d+)_collection_(\d+)$/); if (m) return discoveredByBiome.get('b_' + m[1]) ?? 0;
-  m = achievementId.match(/^first_(legendary|mythic|exotic|arcane)$/); if (m) {
-    const key = ('first' + m[1][0].toUpperCase() + m[1].slice(1) + 'At') as 'firstLegendaryAt';
-    return s?.[key] ? 1 : 0;
-  }
-  switch (achievementId) {
-    case 'capital_has_entered': return 1;
-    case 'moonfall_complete': return (discoveredByBiome.get('b_001') ?? 0) >= (biomeFishCount.get('b_001') ?? 66) ? 1 : 0;
-    case 'all_biomes_complete': {
-      let complete = true;
-      for (const [biomeId, total] of biomeFishCount) {
-        if ((discoveredByBiome.get(biomeId) ?? 0) < total) { complete = false; break; }
-      }
-      return complete ? 1 : 0;
-    }
-    default: return player.totalCasts;
-  }
-}
-
 async function buildTitles(playerId: string) {
-  const [defs, progress] = await Promise.all([
-    db.select().from(schema.achievementDefinitions),
-    db.select().from(schema.playerAchievements).where(eq(schema.playerAchievements.playerId, playerId)),
-  ]);
-  const claimed = new Set(progress.filter((p) => p.status === 'claimed').map((p) => p.achievementId));
-  const titleIds = defs.filter((d) => d.titleId && claimed.has(d.id)).map((d) => d.titleId!);
-  const titles = await db.select().from(schema.titles);
-  const titleMap = new Map(titles.map((t) => [t.id, t]));
-  return {
-    titles: titleIds.map((id) => {
-      const t = titleMap.get(id);
-      return t ? { id: t.id, name: t.name, description: t.description, imagePath: t.imagePath, isUnlocked: true, isEquipped: false } : null;
-    }).filter(Boolean),
-  };
+  return getPlayerTitlesState(playerId);
 }
 
 async function shortPlayer(playerId: string) {

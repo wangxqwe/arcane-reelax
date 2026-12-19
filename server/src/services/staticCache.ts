@@ -1,6 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
+import { ensureCanonicalTitles } from './titles.js';
 
 type CacheEntry<T> = {
   expiresAt: number;
@@ -74,7 +75,8 @@ export function getCachedAvatars() {
   return getCached('avatars', () => db.select().from(schema.avatars));
 }
 
-export function getCachedTitles() {
+export async function getCachedTitles() {
+  await ensureCanonicalTitles();
   return getCached('titles', () => db.select().from(schema.titles));
 }
 

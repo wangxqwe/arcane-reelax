@@ -352,7 +352,7 @@ export const titles = pgTable('titles', {
   textColor: varchar('text_color', { length: 16 }),
   backgroundColor: varchar('background_color', { length: 16 }),
   borderColor: varchar('border_color', { length: 16 }),
-  borderEffect: varchar('border_effect', { length: 16 }),
+  borderEffect: varchar('border_effect', { length: 32 }),
   isInternal: boolean('is_internal').notNull().default(false),
   orderIndex: integer('order_index').notNull().default(0),
 });

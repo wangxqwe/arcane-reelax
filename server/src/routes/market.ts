@@ -27,6 +27,7 @@ import {
   hasSharedLoginIp,
   loadPlayerLoginIpSets,
 } from '../services/sameIpTradeGuard.js';
+import { formatTitlePublic } from '../services/titles.js';
 
 const FEE_BP = MARKET_CONFIG.sellerFeeBasisPoints;
 
@@ -584,6 +585,7 @@ export async function registerMarketRoutes(app: FastifyInstance) {
         }
       }
       await tx.insert(schema.marketTrades).values({ assetType: locked.assetType, fishId: locked.fishId, buyerId: player.id, sellerId: seller.id, quantity, unitPrice: locked.limitUnitPrice, sellerOrderId: locked.id, assetSnapshot, createdAt: executionAt });
+      await recordMarketTradeStatsTx(tx, player.id, seller.id);
     });
     const updatedOrder = (await db.select().from(schema.marketOrders).where(eq(schema.marketOrders.id, order.id)))[0] ?? order;
     const orderPub = (await orderPublicMany([updatedOrder], player.id))[0];
@@ -1124,13 +1126,7 @@ async function marketPlayer(playerId: string) {
     currentBiomeId: player.currentBiomeId,
     equippedRodId: player.equippedRodId,
     selectedBaitId: player.selectedBaitId,
-    equippedTitle: title ? {
-      id: title.id,
-      name: title.name,
-      description: title.description,
-      imagePath: title.imagePath,
-      style: title.textColor ? { textColor: title.textColor, backgroundColor: title.backgroundColor, borderColor: title.borderColor, borderEffect: title.borderEffect } : undefined,
-    } : null,
+    equippedTitle: title ? formatTitlePublic(title) : null,
     stats: context.stats,
     reincarnation: {
       round: context.reincarnation.round,
@@ -1269,6 +1265,7 @@ async function matchItemBook(itemType: string) {
         sellerId: sellRow.ownerId, buyerId: buyRow.ownerId,
         sellerOrderId: sellRow.id, buyerOrderId: buyRow.id,
       });
+      await recordMarketTradeStatsTx(tx, buyRow.ownerId, sellRow.ownerId);
       return true;
     });
     if (!matched) break;
@@ -1360,6 +1357,7 @@ export async function matchFishBook(fishId: string): Promise<(typeof schema.mark
         sellerId: sell.ownerId, buyerId: buy.ownerId,
         sellerOrderId: sell.id, buyerOrderId: buy.id,
       }).returning();
+      await recordMarketTradeStatsTx(tx, buy.ownerId, sell.ownerId);
       if (tradeRow) executedTrades.push(tradeRow);
 
       await tx.insert(schema.playerInventoryFish).values({ playerId: buy.ownerId, fishId, quantity: qty })
@@ -1413,6 +1411,7 @@ export async function matchFishBook(fishId: string): Promise<(typeof schema.mark
           sellerOrderId: sell.id,
           buyerOrderId: null,
         }).returning();
+        await recordMarketTradeStatsTx(tx, null, sell.ownerId);
         if (tradeRow) executedTrades.push(tradeRow);
       }
     }
@@ -1662,4 +1661,16 @@ async function incompleteMasteryFishIds(playerId: string): Promise<Set<string>> 
     needed.add(target.fishId);
   }
   return needed;
+}
+
+async function recordMarketTradeStatsTx(tx: any, buyerId: string | null, sellerId: string | null) {
+  const playerIds = [...new Set([buyerId, sellerId].filter((id): id is string => typeof id === 'string' && id.length > 0))];
+  for (const pid of playerIds) {
+    await tx.insert(schema.playerStats)
+      .values({ playerId: pid, marketTrades: 1 })
+      .onConflictDoUpdate({
+        target: [schema.playerStats.playerId],
+        set: { marketTrades: sql`${schema.playerStats.marketTrades} + 1` },
+      });
+  }
 }

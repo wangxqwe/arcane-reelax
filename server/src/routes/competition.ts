@@ -28,6 +28,7 @@ import { requireAuth } from '../services/auth.js';
 import { AppError } from '../util/errors.js';
 import { parseOffsetCursor, paginateSlice, finalizePage } from '../util/pagination.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
+import { ensureCanonicalTitles, formatTitlePublic, loadOwnedLighthouseAndShopTitleIds } from '../services/titles.js';
 import { chinaDate } from './auth.js';
 import { withPlayerLock } from '../services/playerLock.js';
 import { ensureNextMasteryTarget, recomputePlayerBiomeMastery } from '../services/mastery.js';
@@ -318,18 +319,7 @@ async function buildWeeklyHistoryItems(
           imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`,
           isActive: true,
         },
-        equippedTitle: title ? {
-          id: title.id,
-          name: title.name,
-          description: title.description,
-          imagePath: title.imagePath,
-          style: title.textColor ? {
-            textColor: title.textColor,
-            backgroundColor: title.backgroundColor,
-            borderColor: title.borderColor,
-            borderEffect: title.borderEffect,
-          } : undefined,
-        } : null,
+        equippedTitle: title ? formatTitlePublic(title) : null,
         nameStyle: {
           mode: p?.nameStyleMode ?? 'default',
           colors: p?.nameStyleColors ?? [],
@@ -814,13 +804,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         level: p?.level ?? 0,
         reincarnationRound: reincMap.get(pid) ?? 0,
         avatar: { id: p?.avatarId ?? 'moonfall-scout', name: p?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${p?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
-        equippedTitle: title ? {
-          id: title.id,
-          name: title.name,
-          description: title.description,
-          imagePath: title.imagePath,
-          style: title.textColor ? { textColor: title.textColor, backgroundColor: title.backgroundColor, borderColor: title.borderColor, borderEffect: title.borderEffect } : undefined,
-        } : null,
+        equippedTitle: title ? formatTitlePublic(title) : null,
         nameStyle: { mode: p?.nameStyleMode ?? 'default', colors: p?.nameStyleColors ?? [], angle: p?.nameStyleAngle ?? undefined },
         score: agg.score,
         fishHitCount: agg.fishHitCount,
@@ -929,8 +913,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
       unlockedAvatarId = product.avatar.id;
     } else if (product.productType === 'title' && product.title) {
       await ensureWeeklyTitles();
-      const row = (await db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `player-lighthouse-titles:${player.id}`)))[0];
-      const ids = Array.isArray(row?.value) ? row.value.filter((item): item is string => typeof item === 'string') : [];
+      const ids = await loadOwnedLighthouseAndShopTitleIds(player.id);
       const next = [...new Set([...ids, product.title.id])];
       await db.insert(schema.globalSettings).values({ key: `player-lighthouse-titles:${player.id}`, value: next })
         .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: next, updatedAt: new Date() } });
@@ -2059,6 +2042,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         const itemQuantity = Math.max(0, Number(payload.itemQuantity ?? payload.giftBoxQuantity ?? 0));
         const chestId = typeof payload.chestId === 'string' && payload.chestId ? payload.chestId : null;
         const chestQuantity = chestId ? Math.max(1, Number(payload.chestQuantity ?? payload.quantity ?? 1)) : 0;
+        const sponsorshipPoints = Math.max(0, Math.floor(Number(payload.sponsorshipPoints ?? 0)));
         const dualRodEarlyAccessGranted = Boolean(payload.dualRodEarlyAccess ?? payload.dualRodEarlyAccessGranted ?? false);
 
         if (gold > 0 || relics > 0 || fragments > 0) {
@@ -2101,6 +2085,14 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
           await tx.insert(schema.globalSettings)
             .values({ key: itemKey, value: prevItems })
             .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: prevItems, updatedAt: new Date() } });
+        }
+
+        if (sponsorshipPoints > 0) {
+          await tx.insert(schema.sponsorshipCredits).values({
+            playerId: authPlayer.id,
+            points: sponsorshipPoints,
+            source: `cdk:${code}`,
+          });
         }
 
         if (dualRodEarlyAccessGranted) {
@@ -2708,7 +2700,7 @@ const WEEKLY_SHOP_AVATARS = [
 ];
 const WEEKLY_SHOP_TITLES = [
   { id: 'weekly_title_cloud_tide_roamer', titleId: 'weekly_shop_cloud_tide_roamer', name: '云汐漫游者', description: '愿每一次出发都有潮声相伴。', price: 450000, style: { textColor: '#0B5E68', backgroundColor: '#E1F7F5', borderColor: '#49B4BE', borderEffect: 'tournament-tide' } },
-  { id: 'weekly_title_deep_blue_dreamer', titleId: 'weekly_shop_deep_blue_dreamer', name: '深蓝异想家', description: '在无人抵达的水色里继续想象。', price: 900000, style: { textColor: '#DCEEFF', backgroundColor: '#0B2A50', borderColor: '#3D8EDB', borderEffect: 'tournament-abyss' } },
+  { id: 'weekly_title_deep_blue_dreamer', titleId: 'weekly_shop_deep_blue_dreamer', name: '深蓝异想家', description: '在无人抵达的水色里继续想象。', price: 900000, style: { textColor: '#F1F7FF', backgroundColor: '#24336E', borderColor: '#74A7FF', borderEffect: 'tournament-prism' } },
   { id: 'weekly_title_stellar_guide', titleId: 'weekly_shop_stellar_guide', name: '星海引路人', description: '以星光标记远方，以潮汐校准归途。', price: 1400000, style: { textColor: '#F6EEFF', backgroundColor: '#211747', borderColor: '#B48AFF', borderEffect: 'tournament-stellar' } },
   { id: 'weekly_title_all_tides_sovereign', titleId: 'weekly_shop_all_tides_sovereign', name: '万象潮主', description: '万千潮汐在此交汇，唯此名回应星海。', price: 2000000, style: { textColor: '#FFE8A3', backgroundColor: '#2E1D32', borderColor: '#F0BA4D', borderEffect: 'tournament-sovereign' } },
 ];
@@ -2752,10 +2744,7 @@ async function ensureWeeklyAvatars() {
 }
 
 async function ensureWeeklyTitles() {
-  for (const item of WEEKLY_SHOP_TITLES) {
-    await db.insert(schema.titles).values({ id: item.titleId, name: item.name, description: item.description, imagePath: '', textColor: item.style.textColor, backgroundColor: item.style.backgroundColor, borderColor: item.style.borderColor, borderEffect: null, isInternal: false })
-      .onConflictDoNothing();
-  }
+  await ensureCanonicalTitles();
 }
 
 async function weeklyShopState(playerId: string) {
