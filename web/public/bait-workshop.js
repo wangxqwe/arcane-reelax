@@ -298,6 +298,9 @@
         state.notice = { type: 'error', text: json?.message || json?.error || '切换失败，请稍后重试。' };
       } else {
         state.data = json;
+        if (typeof window.__REELAX_REFRESH_FISHING_STATE__ === 'function') {
+          try { window.__REELAX_REFRESH_FISHING_STATE__(); } catch {}
+        }
         state.notice = {
           type: 'success',
           text: baitId ? `已启用「${json.equippedBait?.name || '特制鱼饵'}」，每次抛竿自动消耗 1 份。` : '已停用特制鱼饵。',

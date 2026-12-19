@@ -13,6 +13,12 @@ import { withPlayerLock } from '../services/playerLock.js';
 import { isPlayerAllowedForMarket } from '../services/qqWhitelist.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
+  ensureVoidRiftTables,
+  equipPlayerAvatarFrame,
+  getPlayerAvatarFramesOverview,
+  loadEquippedAvatarFrameMap,
+} from '../services/avatarFrames.js';
+import {
   CUSTOM_AVATAR_MAX_BYTES,
   CUSTOM_AVATAR_MAX_DIM,
   CUSTOM_AVATAR_MIN_DIM,
@@ -33,7 +39,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
     const player = (await db.select().from(schema.players).where(eq(schema.players.publicId, publicId)))[0];
     if (!player) throw new AppError('PLAYER_NOT_FOUND', '玩家不存在。', 404);
 
-    const [avatar, title, guildMember, showcaseFish, showcaseAch, inventory, achDefs, allTitles] = await Promise.all([
+    const [avatar, title, guildMember, showcaseFish, showcaseAch, inventory, achDefs, allTitles, avatarFrameMap] = await Promise.all([
       db.select().from(schema.avatars).where(eq(schema.avatars.id, player.avatarId)),
       player.equippedTitleId ? db.select().from(schema.titles).where(eq(schema.titles.id, player.equippedTitleId)) : Promise.resolve([]),
       db.select().from(schema.guildMembers).where(eq(schema.guildMembers.playerId, player.id)),
@@ -42,6 +48,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
       db.select().from(schema.fish),
       db.select().from(schema.achievementDefinitions),
       db.select().from(schema.titles),
+      loadEquippedAvatarFrameMap([player.id]),
     ]);
 
     let guildTag: string | null = null;
@@ -125,7 +132,7 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
         guildName,
         level: player.level,
         reincarnationRound: ctx.reincarnation?.round ?? 0,
-        avatar: resolveAvatarInfo(player.avatarId, avatar[0]),
+        avatar: resolveAvatarInfo(player.avatarId, avatar[0], avatarFrameMap.get(player.id) ?? null),
         equippedTitle: title[0] ? { id: title[0].id, name: title[0].name, imagePath: title[0].imagePath, description: title[0].description } : null,
         nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
         equippedFishShowcaseId: player.equippedFishShowcaseId,
@@ -311,6 +318,23 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
     }
     await db.update(schema.players).set({ avatarId }).where(eq(schema.players.id, player.id));
     return { identity: await publicIdentity(player.id), serverTime: new Date().toISOString() };
+  });
+
+  app.get('/api/player-profile/avatar/frames', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    return getPlayerAvatarFramesOverview(player.id);
+  });
+
+  app.put('/api/player-profile/avatar/frame', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const body = z.object({
+      frameId: z.string().nullable(),
+    }).parse((req.body ?? {}) as any);
+    const overview = await equipPlayerAvatarFrame(player.id, body.frameId);
+    return {
+      ...overview,
+      identity: await publicIdentity(player.id),
+    };
   });
 
   app.get('/api/player-profile/avatar/custom', async (req, reply) => {
@@ -538,12 +562,16 @@ export async function registerPlayerRoutes(app: FastifyInstance) {
 }
 
 async function playerTitles(playerId: string) {
-  const [achievements, titles, playerAch, player, lighthouseSetting] = await Promise.all([
+  await ensureVoidRiftTables();
+  const [achievements, titles, playerAch, player, lighthouseSetting, riftFishRows] = await Promise.all([
     db.select().from(schema.achievementDefinitions),
     db.select().from(schema.titles).orderBy(asc(schema.titles.orderIndex)),
     db.select().from(schema.playerAchievements).where(eq(schema.playerAchievements.playerId, playerId)),
     db.select().from(schema.players).where(eq(schema.players.id, playerId)),
     db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `player-lighthouse-titles:${playerId}`)),
+    db.select({ fishId: schema.playerRiftFish.fishId, totalCaught: schema.playerRiftFish.totalCaught })
+      .from(schema.playerRiftFish)
+      .where(eq(schema.playerRiftFish.playerId, playerId)),
   ]);
   const achMap = new Map(playerAch.map((a) => [a.achievementId, a]));
   const unlocked = new Set<string>();
@@ -553,6 +581,9 @@ async function playerTitles(playerId: string) {
   if (Array.isArray(lighthouseSetting[0]?.value)) {
     for (const id of lighthouseSetting[0].value) if (typeof id === 'string') unlocked.add(id);
   }
+  const riftDiscoveredCount = riftFishRows.filter((r) => Number(r.totalCaught ?? 0) > 0).length;
+  if (riftDiscoveredCount >= 12) unlocked.add('rift_wanderer');
+  if (riftDiscoveredCount >= 21) unlocked.add('rift_sovereign_title');
   return {
     titles: titles.map((title) => ({
       id: title.id,
@@ -663,10 +694,11 @@ async function getNextRenameCost(playerId: string): Promise<number> {
 
 async function publicIdentity(playerId: string) {
   const player = (await db.select().from(schema.players).where(eq(schema.players.id, playerId)))[0];
-  const [avatar, title, reincMap] = await Promise.all([
+  const [avatar, title, reincMap, avatarFrameMap] = await Promise.all([
     db.select().from(schema.avatars).where(eq(schema.avatars.id, player.avatarId)),
     player.equippedTitleId ? db.select().from(schema.titles).where(eq(schema.titles.id, player.equippedTitleId)) : Promise.resolve([]),
     loadReincarnationRoundMap([player.id]),
+    loadEquippedAvatarFrameMap([player.id]),
   ]);
   return {
     publicId: player.publicId,
@@ -674,7 +706,7 @@ async function publicIdentity(playerId: string) {
     guildTag: null,
     level: player.level,
     reincarnationRound: reincMap.get(player.id) ?? 0,
-    avatar: resolveAvatarInfo(player.avatarId, avatar[0]),
+    avatar: resolveAvatarInfo(player.avatarId, avatar[0], avatarFrameMap.get(player.id) ?? null),
     equippedTitle: title[0] ? { id: title[0].id, name: title[0].name, imagePath: title[0].imagePath, description: title[0].description } : null,
     nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
   };

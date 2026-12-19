@@ -25,6 +25,7 @@ import { settleArcaneRound } from '../routes/competition.js';
 import { tickEventBuffSchedules } from './eventBuffs.js';
 import { tickGoldenTideRounds } from './goldenTide.js';
 import { tickTrophyFishWeekly } from './trophyFish.js';
+import { tickVoidRiftWeeklySettlement } from './voidRift.js';
 
 // Scheduled jobs: leaderboard snapshots, tournament finalization, event rotation.
 
@@ -611,6 +612,7 @@ export function startScheduledJobs() {
   };
   const trophyWeeklyTick = async () => {
     try { await tickTrophyFishWeekly(); } catch (e) { console.error('[job] trophy weekly tick error', e); }
+    try { await tickVoidRiftWeeklySettlement(); } catch (e) { console.error('[job] void rift weekly settlement error', e); }
   };
   setInterval(gearExpiryTick, 30 * 1000);
   setTimeout(gearExpiryTick, 5000);

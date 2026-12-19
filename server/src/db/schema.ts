@@ -1156,3 +1156,45 @@ export const announcements = pgTable('announcements', {
   createdAt: timestamp('created_at').notNull().defaultNow(),
   expiresAt: timestamp('expires_at'),
 });
+
+export const playerRiftState = pgTable('player_rift_state', {
+  playerId: uuid('player_id').primaryKey().references(() => players.id, { onDelete: 'cascade' }),
+  activeDepth: integer('active_depth').notNull().default(0), // 0 = outside rift, 1/2/3 = depth I/II/III
+  stardust: bigint('stardust', { mode: 'number' }).notNull().default(0),
+  mythicPity: integer('mythic_pity').notNull().default(0),
+  exoticPity: integer('exotic_pity').notNull().default(0),
+  arcanePity: integer('arcane_pity').notNull().default(0),
+  equippedAvatarFrame: varchar('equipped_avatar_frame', { length: 32 }),
+  unlockedAvatarFrames: jsonb('unlocked_avatar_frames').$type<string[]>().notNull().default([]),
+  sovereignFrameEndsAt: timestamp('sovereign_frame_ends_at'),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const playerRiftFish = pgTable('player_rift_fish', {
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  fishId: varchar('fish_id', { length: 32 }).notNull(),
+  quantity: bigint('quantity', { mode: 'number' }).notNull().default(0),
+  totalCaught: bigint('total_caught', { mode: 'number' }).notNull().default(0),
+  bestWeightGrams: integer('best_weight_grams').notNull().default(0),
+  bestTier: varchar('best_tier', { length: 24 }).notNull().default('normal'),
+  isLocked: boolean('is_locked').notNull().default(false),
+  firstCaughtAt: timestamp('first_caught_at').notNull().defaultNow(),
+  lastCaughtAt: timestamp('last_caught_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.playerId, t.fishId] }),
+  index('player_rift_fish_player_idx').on(t.playerId),
+]);
+
+export const playerRiftWeekly = pgTable('player_rift_weekly', {
+  weekKey: varchar('week_key', { length: 16 }).notNull(),
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  score: bigint('score', { mode: 'number' }).notNull().default(0),
+  casts: integer('casts').notNull().default(0),
+  claimedMilestones: jsonb('claimed_milestones').$type<string[]>().notNull().default([]),
+  shopPurchases: jsonb('shop_purchases').$type<Record<string, number>>().notNull().default({}),
+  rewardSettled: boolean('reward_settled').notNull().default(false),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.weekKey, t.playerId] }),
+  index('player_rift_weekly_rank_idx').on(t.weekKey, t.score),
+]);

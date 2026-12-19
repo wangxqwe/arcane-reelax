@@ -14,6 +14,8 @@ import { settleAllRunsTx, buildFishingState, summarizeSettlement, startFishingRu
 import { buildSession } from './auth.js';
 import { syncAchievementProgress } from '../services/achievements.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
+import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
+import { resolveAvatarInfo } from '../services/customAvatar.js';
 import { CROSS_BIOME_XP_TIERS, getCrossBiomeXpTier, getCrossBiomeXpCost, computeExtendedCrossBiomeEndsAt, computePartyBoatBonusBasisPoints, isPartyBoatJoinablePublic } from '../services/partyBoatCrossBiome.js';
 
 export async function registerSocialRoutes(app: FastifyInstance) {
@@ -385,6 +387,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     ]);
     const pMap = new Map(players.map((p) => [p.id, p]));
     const reincMap = new Map(reincRows.map((r) => [r.playerId, r.round]));
+    const memberFrameMap = await loadEquippedAvatarFrameMap(rows.map((m) => m.playerId));
     const runningRunByPlayer = new Map<string, (typeof runs)[number]>();
     const latestRunByPlayer = new Map<string, (typeof runs)[number]>();
     for (const run of runs) {
@@ -406,7 +409,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
           publicId: p?.publicId ?? 0,
           nickname: p?.nickname ?? '未知',
           level: p?.level ?? 0,
-          identity: p ? guildIdentity(p, reincMap.get(m.playerId) ?? 0) : null,
+          identity: p ? guildIdentity(p, reincMap.get(m.playerId) ?? 0, memberFrameMap.get(m.playerId) ?? null) : null,
           role: m.role,
           joinedAt: m.joinedAt.toISOString(),
           weeklyContribution: 0,
@@ -737,11 +740,12 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const guilds = await db.select().from(schema.guilds);
     const guild = guilds.find((item) => guildNumericId(item.id) === publicId);
     if (!guild) throw new AppError('GUILD_NOT_FOUND', '公会不存在。', 404);
-    const [members, leader, guildTotems, reincMap] = await Promise.all([
+    const [members, leader, guildTotems, reincMap, leaderFrameMap] = await Promise.all([
       db.select().from(schema.guildMembers).where(eq(schema.guildMembers.guildId, guild.id)),
       db.select().from(schema.players).where(eq(schema.players.id, guild.leaderId)),
       db.select().from(schema.guildTotems).where(and(eq(schema.guildTotems.guildId, guild.id), eq(schema.guildTotems.type, 'members'))),
       loadReincarnationRoundMap([guild.leaderId]),
+      loadEquippedAvatarFrameMap([guild.leaderId]),
     ]);
     return {
       ...guildPublic(guild),
@@ -750,7 +754,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
       experienceToNextLevel: levelUpCostFor(guild.level + 1),
       recruitmentMode: 'open',
       minimumApplicationLevel: 0,
-      leader: leader[0] ? guildIdentity(leader[0], reincMap.get(leader[0].id) ?? 0) : null,
+      leader: leader[0] ? guildIdentity(leader[0], reincMap.get(leader[0].id) ?? 0, leaderFrameMap.get(leader[0].id) ?? null) : null,
       isMember: members.some((member) => member.playerId === player.id),
       serverTime: new Date().toISOString(),
     };
@@ -1956,7 +1960,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const member = (await db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.playerId, player.id)))[0];
     const boat = member ? (await db.select().from(schema.partyBoats).where(eq(schema.partyBoats.id, member.boatId)))[0] : null;
     if (!boat) throw new AppError('NOT_IN_PARTY', '你不在船队中。');
-    const [members, players, logs, reincMap] = await Promise.all([
+    const [members, players, logs, reincMap, treasuryFrameMap] = await Promise.all([
       db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.boatId, boat.id)),
       db.select().from(schema.players),
       db.select().from(schema.partyBoatTreasuryLogs)
@@ -1964,7 +1968,10 @@ export async function registerSocialRoutes(app: FastifyInstance) {
         .orderBy(desc(schema.partyBoatTreasuryLogs.createdAt))
         .limit(200),
       loadReincarnationRoundMap(),
+      loadEquippedAvatarFrameMap([]),
     ]);
+    const treasuryIds = Array.from(new Set([...members.map((m) => m.playerId), ...logs.map((l) => l.actorPlayerId)]));
+    const actorFrameMap = treasuryIds.length ? await loadEquippedAvatarFrameMap(treasuryIds) : treasuryFrameMap;
     const playerMap = new Map(players.map((item) => [item.id, item]));
     const toIdentity = (row: typeof schema.players.$inferSelect | undefined) => ({
       publicId: row?.publicId ?? 0,
@@ -1972,7 +1979,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
       guildTag: null,
       level: row?.level ?? 0,
       reincarnationRound: row ? (reincMap.get(row.id) ?? 0) : 0,
-      avatar: { id: row?.avatarId ?? 'moonfall-scout', name: row?.avatarId ?? 'moonfall-scout', imagePath: `/api/avatars/${row?.avatarId ?? 'moonfall-scout'}/image`, isActive: true },
+      avatar: resolveAvatarInfo(row?.avatarId ?? 'moonfall-scout', null, row ? (actorFrameMap.get(row.id) ?? null) : null),
       equippedTitle: null,
       nameStyle: { mode: row?.nameStyleMode ?? 'default', colors: row?.nameStyleColors ?? [], angle: row?.nameStyleAngle ?? undefined },
     });
@@ -2367,7 +2374,7 @@ async function currentCrowdfunding(boatId: string) {
 async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, defs: (typeof schema.boatDefinitions.$inferSelect)[], currentPlayerId: string) {
   const memberRows = await db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.boatId, boat.id));
   const memberIds = memberRows.map((m) => m.playerId);
-  const [allPlayers, titleRows, runningRuns, reincMap] = await Promise.all([
+  const [allPlayers, titleRows, runningRuns, reincMap, crewFrameMap] = await Promise.all([
     memberIds.length ? db.select().from(schema.players).where(inArray(schema.players.id, memberIds)) : Promise.resolve([]),
     db.select().from(schema.titles),
     memberIds.length
@@ -2380,6 +2387,7 @@ async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, de
         ))
       : Promise.resolve([]),
     loadReincarnationRoundMap(memberIds),
+    loadEquippedAvatarFrameMap(memberIds),
   ]);
   const playerMap = new Map(allPlayers.map((player) => [player.id, player]));
   const titleMap = new Map(titleRows.map((title) => [title.id, title]));
@@ -2403,7 +2411,7 @@ async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, de
         guildTag: null,
         level: player.level,
         reincarnationRound: reincMap.get(player.id) ?? 0,
-        avatar: { id: player.avatarId, name: player.avatarId, imagePath: `/api/avatars/${player.avatarId}/image`, isActive: true },
+        avatar: resolveAvatarInfo(player.avatarId, null, crewFrameMap.get(player.id) ?? null),
         equippedTitle: title ? { id: title.id, name: title.name, imagePath: title.imagePath, description: title.description } : null,
         nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
       },
@@ -2547,14 +2555,14 @@ async function logGuildActivity(conn: any, guildId: string, type: string, option
   } catch { /* 动态记录失败不影响主流程 */ }
 }
 
-function guildIdentity(player: typeof schema.players.$inferSelect, reincarnationRound = 0) {
+function guildIdentity(player: typeof schema.players.$inferSelect, reincarnationRound = 0, frameId: string | null = null) {
   return {
     publicId: player.publicId,
     nickname: player.nickname,
     guildTag: null,
     level: player.level,
     reincarnationRound,
-    avatar: { id: player.avatarId, name: player.avatarId, imagePath: `/api/avatars/${player.avatarId}/image`, isActive: true },
+    avatar: resolveAvatarInfo(player.avatarId, null, frameId),
     equippedTitle: null,
     nameStyle: { mode: player.nameStyleMode, colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
   };

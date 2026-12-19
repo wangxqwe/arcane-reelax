@@ -27,8 +27,33 @@ import {
   shouldDropArcaneGuidance,
 } from '../services/arcaneGuidance.js';
 import { tryClaimGoldenTideForCastBatchTx } from '../services/goldenTide.js';
-import { recordTrophyCatchesTx } from '../services/trophyFish.js';
+import { recordTrophyCatchesTx, rollSingleFishWeight } from '../services/trophyFish.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
+import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
+import { resolveAvatarInfo } from '../services/customAvatar.js';
+import {
+  VOID_RIFT_DEPTH_MAP,
+  VOID_RIFT_FISH_MAP,
+  claimVoidRiftMilestone,
+  computeRiftCatchScore,
+  computeRiftCatchStardust,
+  decomposeVoidRiftFish,
+  enterVoidRift,
+  getScaledThemeEffects,
+  getVoidRiftFishpedia,
+  getVoidRiftLeaderboard,
+  getVoidRiftOverview,
+  isIconicDraconicSpeciesName,
+  leaveVoidRift,
+  loadPlayerRiftRuntimeContext,
+  persistRiftBatchTx,
+  redeemVoidRiftShopItem,
+  rollRiftFishMutation,
+  sellVoidRiftFish,
+  toggleVoidRiftFishLock,
+  type PlayerRiftRuntimeContext,
+  type VoidRiftFishDefinition,
+} from '../services/voidRift.js';
 import {
   loadPlayerSpecialBaitState,
   savePlayerSpecialBaitState,
@@ -297,6 +322,70 @@ export async function registerFishingRoutes(app: FastifyInstance) {
       bondSummary,
       serverTime: new Date().toISOString(),
     };
+  });
+
+  app.get('/api/events/void-rift', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    return getVoidRiftOverview(authPlayer.id);
+  });
+
+  app.post('/api/events/void-rift/enter', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const body = z.object({ depth: z.number().int().min(1).max(3) }).parse((req.body ?? {}) as any);
+    return enterVoidRift(authPlayer.id, body.depth);
+  });
+
+  app.post('/api/events/void-rift/leave', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    return leaveVoidRift(authPlayer.id);
+  });
+
+  app.post('/api/events/void-rift/milestones/:milestoneId/claim', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const milestoneId = String((req.params as any)?.milestoneId ?? '');
+    return claimVoidRiftMilestone(authPlayer.id, milestoneId);
+  });
+
+  app.post('/api/events/void-rift/shop/:itemId/redeem', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const itemId = String((req.params as any)?.itemId ?? '');
+    return redeemVoidRiftShopItem(authPlayer.id, itemId);
+  });
+
+  app.get('/api/events/void-rift/fishpedia', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    return getVoidRiftFishpedia(authPlayer.id);
+  });
+
+  app.post('/api/events/void-rift/fish/:fishId/lock', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const fishId = String((req.params as any)?.fishId ?? '');
+    const body = z.object({ isLocked: z.boolean() }).parse((req.body ?? {}) as any);
+    return toggleVoidRiftFishLock(authPlayer.id, fishId, body.isLocked);
+  });
+
+  app.post('/api/events/void-rift/fish/sell', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const body = z.object({
+      fishId: z.string().nullable().optional(),
+      quantity: z.number().int().positive().optional(),
+    }).parse((req.body ?? {}) as any);
+    return sellVoidRiftFish(authPlayer.id, body.fishId ?? null, body.quantity);
+  });
+
+  app.post('/api/events/void-rift/fish/decompose', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const body = z.object({
+      fishId: z.string().nullable().optional(),
+      quantity: z.number().int().positive().optional(),
+    }).parse((req.body ?? {}) as any);
+    return decomposeVoidRiftFish(authPlayer.id, body.fishId ?? null, body.quantity);
+  });
+
+  app.get('/api/events/void-rift/leaderboard', async (req, reply) => {
+    const authPlayer = await requireAuth(req, reply);
+    const limit = Math.max(1, Math.min(100, Number((req.query as any)?.limit ?? 50)));
+    return getVoidRiftLeaderboard(authPlayer.id, limit);
   });
 
   app.get('/api/fishing/state', async (req, reply) => {
@@ -645,7 +734,9 @@ async function settleOnlineDueTx(
     results[results.length - 1].redPacketCount = Number(results[results.length - 1].redPacketCount ?? 0) + redPacketsDropped;
   }
   await applyCastRewardsTx(tx, playerId, results);
-  await tryClaimGoldenTideForCastBatchTx(tx, { playerId, biomeId: run.biomeId, castCount: actualCasts });
+  if (rollCtx.riftCtx.activeDepth === 0) {
+    await tryClaimGoldenTideForCastBatchTx(tx, { playerId, biomeId: run.biomeId, castCount: actualCasts });
+  }
 
   const existingResults = (run.results as any[]) ?? [];
   const prevBatchCasts = Number(snapshot.batchCasts ?? existingResults.length);
@@ -764,7 +855,9 @@ async function settleDueCastsTx(
     results[results.length - 1].redPacketCount = Number(results[results.length - 1].redPacketCount ?? 0) + redPacketsDropped;
   }
   await applyCastRewardsTx(tx, playerId, results);
-  await tryClaimGoldenTideForCastBatchTx(tx, { playerId, biomeId: run.biomeId, castCount: actualCasts });
+  if (rollCtx.riftCtx.activeDepth === 0) {
+    await tryClaimGoldenTideForCastBatchTx(tx, { playerId, biomeId: run.biomeId, castCount: actualCasts });
+  }
 
   const existingResults = (run.results as any[]) ?? [];
   const prevBatchCasts = Number(snapshot.batchCasts ?? existingResults.length);
@@ -922,6 +1015,12 @@ interface BatchRollContext {
   specialBaitDirty: boolean;
   tideCompassState: PlayerTideCompassState;
   bondBonuses: PlayerBondBonusSummary;
+  riftCtx: PlayerRiftRuntimeContext;
+  riftCastsDelta: number;
+  riftScoreDelta: number;
+  riftStardustDelta: number;
+  riftBonusCarbonDelta: number;
+  caughtRiftFish: Array<{ fish: VoidRiftFishDefinition; weightGrams: number; tier: string }>;
   pendingGearInserts: Array<typeof schema.gearItems.$inferInsert>;
   partyBoat: {
     eligible: boolean;
@@ -1062,12 +1161,19 @@ async function loadBatchRollContextTx(
     }
   }
 
-  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses] = await Promise.all([
+  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses, reincRoundMap] = await Promise.all([
     loadArcaneGuidanceCharges(playerId, tx),
     loadPlayerSpecialBaitState(playerId, tx),
     loadPlayerTideCompassState(playerId, tx),
     getPlayerFishpediaBondBonuses(playerId, tx),
+    loadReincarnationRoundMap([playerId], tx),
   ]);
+  const riftCtx = await loadPlayerRiftRuntimeContext(
+    playerId,
+    reincRoundMap.get(playerId) ?? 0,
+    playerLevel,
+    tx,
+  );
 
   return {
     playerId,
@@ -1113,6 +1219,12 @@ async function loadBatchRollContextTx(
     specialBaitDirty: false,
     tideCompassState,
     bondBonuses,
+    riftCtx,
+    riftCastsDelta: 0,
+    riftScoreDelta: 0,
+    riftStardustDelta: 0,
+    riftBonusCarbonDelta: 0,
+    caughtRiftFish: [],
     pendingGearInserts: [],
     partyBoat,
   };
@@ -1213,16 +1325,29 @@ function rollCastInMemory(
   const effectiveLuck = Math.floor(Math.max(0, Number(stats.luck ?? 0)) * (10_000 + Math.max(0, luckBuffBp)) / 10_000);
 
   const compassMods = getTideCompassModifiers(ctx.tideCompassState.stanceId);
-  const activeMigration = getActiveMigrationForBiome(biomeId, nowMs);
+  const activeRiftDepth = ctx.riftCtx.activeDepth === 0 ? null : ctx.riftCtx.activeDepth;
+  const riftTheme = ctx.riftCtx.weekWindow.theme;
+  const riftEffects = activeRiftDepth ? getScaledThemeEffects(riftTheme, activeRiftDepth) : null;
+  const riftDepthCfg = activeRiftDepth ? VOID_RIFT_DEPTH_MAP.get(activeRiftDepth)! : null;
+  const activeMigration = !activeRiftDepth ? getActiveMigrationForBiome(biomeId, nowMs) : null;
   const migPhen = activeMigration?.phenomenon ?? null;
+  const voidResonance = ctx.riftCtx.resonance;
   const bondTreasureMult = 1 + (ctx.bondBonuses.treasureBonusPct ?? 0) / 100;
   const bondHighRarityMult = 1 + (ctx.bondBonuses.highRarityBonusPct ?? 0) / 100;
   const bondGoldMult = 1 + (ctx.bondBonuses.goldBonusPct ?? 0) / 100;
   const bondXpMult = 1 + (ctx.bondBonuses.xpBonusPct ?? 0) / 100;
   const bondWeightMult = 1 + (ctx.bondBonuses.weightBonusPct ?? 0) / 100;
+  const riftTreasureMult = riftEffects ? 1 + riftEffects.treasureWeightBp / 10_000 : 1;
+  const voidResonanceHighRarityMult = 1 + voidResonance.globalHighRarityWeightBp / 10_000;
+  const voidResonanceXpMult = 1 + voidResonance.globalXpBonusBp / 10_000;
+  const voidResonanceWeightMult = 1 + voidResonance.globalWeightBonusBp / 10_000;
 
   const rodEffect = rod?.specialEffect ?? null;
-  const gearRodMultiplier = (rodEffect?.kind === 'gear_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) * compassMods.gearWeightMult * bondTreasureMult;
+  const gearRodMultiplier =
+    (rodEffect?.kind === 'gear_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) *
+    compassMods.gearWeightMult *
+    bondTreasureMult *
+    riftTreasureMult;
   const fortuneBaitDropMult = activeSpecialBaitId === 'fortune_bait' ? 1.25 : 1;
   const chestRodMultiplier =
     (rodEffect?.kind === 'chest_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) *
@@ -1230,6 +1355,7 @@ function rollCastInMemory(
     fortuneBaitDropMult *
     compassMods.chestWeightMult *
     bondTreasureMult *
+    riftTreasureMult *
     (migPhen?.chestWeightMult ?? 1);
 
   const category = rollFishingCategory({
@@ -1239,7 +1365,7 @@ function rollCastInMemory(
     gearRodMultiplier,
     chestRodMultiplier,
     weatherGearMultiplier: w?.gearCategoryMultiplier ?? 1,
-    weatherRelicMultiplier: (w?.relicCategoryMultiplier ?? 1) * fortuneBaitDropMult * compassMods.relicWeightMult * bondTreasureMult * (migPhen?.relicWeightMult ?? 1),
+    weatherRelicMultiplier: (w?.relicCategoryMultiplier ?? 1) * fortuneBaitDropMult * compassMods.relicWeightMult * bondTreasureMult * riftTreasureMult * (migPhen?.relicWeightMult ?? 1),
     adminMultipliers: playerProbability.categoryMultipliers,
   });
 
@@ -1247,10 +1373,22 @@ function rollCastInMemory(
   if (weatherId !== 'arcane_surge' && Number(reincEffects.quiet_mystery_weight ?? 0) > 0) {
     weatherMultipliers.arcane = (weatherMultipliers.arcane ?? 1) * (1 + Number(reincEffects.quiet_mystery_weight) / 100);
   }
-  const highRarityEcoMult = (activeSpecialBaitId === 'arcane_bait' ? 1.2 : 1) * compassMods.highRarityWeightMult * bondHighRarityMult;
+  const rarityExtraMultipliers: Record<string, number> = {};
+  if (riftEffects) {
+    // Inside Void Rift: common & uncommon weight -20%
+    rarityExtraMultipliers.common = 0.8;
+    rarityExtraMultipliers.uncommon = 0.8;
+  }
+  const riftHighRarityMult = riftEffects ? 1 + riftEffects.highRarityWeightBp / 10_000 : 1;
+  const highRarityEcoMult =
+    (activeSpecialBaitId === 'arcane_bait' ? 1.2 : 1) *
+    compassMods.highRarityWeightMult *
+    bondHighRarityMult *
+    voidResonanceHighRarityMult *
+    riftHighRarityMult;
   if (highRarityEcoMult !== 1) {
     for (const rKey of ['legendary', 'mythic', 'exotic', 'arcane'] as const) {
-      weatherMultipliers[rKey] = (weatherMultipliers[rKey] ?? 1) * highRarityEcoMult;
+      rarityExtraMultipliers[rKey] = highRarityEcoMult;
     }
   }
 
@@ -1262,6 +1400,7 @@ function rollCastInMemory(
     baitMultipliers: bait?.fishRarityMultipliers ?? {},
     weatherMultipliers,
     adminMultipliers: playerProbability.rarityMultipliers,
+    extraMultipliers: rarityExtraMultipliers,
   });
 
   // Reincarnation talent: 择优重随 (best_roll_luck_step + best_roll_chance_step)
@@ -1278,6 +1417,7 @@ function rollCastInMemory(
         baitMultipliers: bait?.fishRarityMultipliers ?? {},
         weatherMultipliers,
         adminMultipliers: playerProbability.rarityMultipliers,
+        extraMultipliers: rarityExtraMultipliers,
       });
       if (RARITY_ORDER.indexOf(rerolled as any) > RARITY_ORDER.indexOf(rarity as any)) {
         rarity = rerolled;
@@ -1348,11 +1488,20 @@ function rollCastInMemory(
     ctx.furnaceCarbonDelta += 1;
   }
 
+  // Void Rift (ember_forge): chance to dredge 1~2 furnace carbon per cast
+  if (riftEffects && riftEffects.carbonDropChance > 0 && Math.random() < riftEffects.carbonDropChance) {
+    const emberCarbon = Math.random() < 0.35 ? 2 : 1;
+    furnaceCarbon += emberCarbon;
+    ctx.riftBonusCarbonDelta += emberCarbon;
+  }
+
   const effectiveLuckForArtifact = Math.min(90_000, effectiveLuck + Math.max(0, Number(bait?.luck ?? 0)));
   const artifactDropChance = (1 + effectiveLuckForArtifact / 10_000) / 10_000;
   if (!forcedByGuidance && !forcedPityRarity && Math.random() < artifactDropChance) {
     const unmaxed = ctx.artifactDefs.filter((def: any) => (ctx.ownedArtifactMap.get(def.id) ?? 0) < Number(def.maxLevel ?? 500));
-    const carbonAmount = biomeId === 'b_016' ? 10 : biomeId === 'b_017' ? 12 : 0;
+    const carbonAmount = riftEffects
+      ? riftEffects.carbonOnArtifact
+      : (biomeId === 'b_016' ? 10 : biomeId === 'b_017' ? 12 : 0);
 
     if (carbonAmount > 0) {
       furnaceCarbon = carbonAmount;
@@ -1380,15 +1529,56 @@ function rollCastInMemory(
   }
 
   let extraFish: { fishId: string; name: string; rarity: string; quantity: number; titanMultiplierUnits?: number } | undefined;
+  let bonusExtraFishCount = 0;
+  const bonusExtraFishSources: string[] = [];
   let xpRarity = rarity;
   let titanMultiplierUnits = TITAN_MULTIPLIER_SCALE;
+  let mutatedRiftFish: VoidRiftFishDefinition | null = null;
+  let riftFishWeightGrams = 0;
+  let riftFishTier: string | null = null;
+
+  const ecologyWeightMult =
+    compassMods.weightMult *
+    bondWeightMult *
+    voidResonanceWeightMult *
+    (migPhen?.weightMult ?? 1) *
+    (riftEffects ? 1 + riftEffects.weightBonusBp / 10_000 : 1);
+  const ecologyTrophyRateMult =
+    compassMods.trophyRateMult *
+    (migPhen?.trophyRateMult ?? 1) *
+    (riftEffects ? 1 + riftEffects.trophyRateMultBonus : 1);
 
   if (resultKind === 'fish') {
-    const rawFishOfRarity = cache.fishByBiomeRarity.get(`${biomeId}:${rarity}`) ?? [];
+    let rawFishOfRarity: Array<typeof schema.fish.$inferSelect>;
+    if (riftEffects && activeRiftDepth) {
+      // Void Rift mixed high-tier biome fish pool
+      const mixedPool: Array<typeof schema.fish.$inferSelect> = [];
+      for (const srcBiome of riftTheme.sourceBiomeIds) {
+        const list = cache.fishByBiomeRarity.get(`${srcBiome}:${rarity}`) ?? [];
+        for (const item of list) mixedPool.push(item);
+      }
+      if (riftEffects.iconicSpeciesBias && Math.random() < 0.75) {
+        const iconicPool: Array<typeof schema.fish.$inferSelect> = [];
+        for (const [key, list] of cache.fishByBiomeRarity.entries()) {
+          if (!key.endsWith(`:${rarity}`)) continue;
+          for (const item of list) {
+            if (isIconicDraconicSpeciesName(item.name)) iconicPool.push(item);
+          }
+        }
+        rawFishOfRarity = iconicPool.length > 0 ? iconicPool : mixedPool;
+      } else {
+        rawFishOfRarity = mixedPool;
+      }
+      if (!rawFishOfRarity.length) {
+        rawFishOfRarity = cache.fishByBiomeRarity.get(`${biomeId}:${rarity}`) ?? [];
+      }
+    } else {
+      rawFishOfRarity = cache.fishByBiomeRarity.get(`${biomeId}:${rarity}`) ?? [];
+    }
     if (!rawFishOfRarity.length) return null;
     // 官服 v0.17.6：个人赛或公会赛期间触发奇异/奥秘保底时，保底鱼避开当前比赛目标鱼
     let fishPool = rawFishOfRarity;
-    if (forcedPityRarity && cache.activeTournamentTargetFishIds.size > 0) {
+    if (!riftEffects && forcedPityRarity && cache.activeTournamentTargetFishIds.size > 0) {
       const nonTarget = rawFishOfRarity.filter((f) => !cache.activeTournamentTargetFishIds.has(f.id));
       if (nonTarget.length > 0) fishPool = nonTarget;
     }
@@ -1396,12 +1586,52 @@ function rollCastInMemory(
     quantity = rollQuantityForRarity(rarity, effectiveStrength, reincEffects as Record<string, any>);
     if (migPhen && migPhen.extraFishChance > 0 && Math.random() < migPhen.extraFishChance) {
       quantity += 1;
+      bonusExtraFishCount += 1;
+      bonusExtraFishSources.push(migPhen.name);
+    }
+    if (riftEffects && riftEffects.extraFishChance > 0 && Math.random() < riftEffects.extraFishChance) {
+      quantity += 1;
+      bonusExtraFishCount += 1;
+      bonusExtraFishSources.push(riftTheme.name);
     }
     titanMultiplierUnits = titanMultiplierUnitsFor(rarity, effectiveStrength);
+
+    // Void Rift Special Fish mutation + anti-bad-luck pity (mythic/exotic/arcane)
+    if (riftEffects && activeRiftDepth && (rarity === 'mythic' || rarity === 'exotic' || rarity === 'arcane')) {
+      const mutRes = rollRiftFishMutation({
+        rarity,
+        depth: activeRiftDepth,
+        themeId: riftTheme.id,
+        pity: ctx.riftCtx.pity,
+        discoveredFishIds: ctx.riftCtx.discoveredFishIds,
+        pityExtraAdvanceChance: riftEffects.pityExtraAdvanceChance,
+      });
+      ctx.riftCtx.pity = mutRes.nextPity;
+      if (mutRes.mutatedFish) {
+        mutatedRiftFish = mutRes.mutatedFish;
+        ctx.riftCtx.discoveredFishIds.add(mutatedRiftFish.id);
+        quantity = 1;
+        titanMultiplierUnits = TITAN_MULTIPLIER_SCALE;
+        const rolledWeight = rollSingleFishWeight(
+          mutatedRiftFish.rarity,
+          17 + activeRiftDepth,
+          ecologyWeightMult * mutatedRiftFish.weightMultiplier,
+          ecologyTrophyRateMult,
+        );
+        riftFishWeightGrams = rolledWeight.weightGrams;
+        riftFishTier = rolledWeight.tier;
+        ctx.caughtRiftFish.push({
+          fish: mutatedRiftFish,
+          weightGrams: riftFishWeightGrams,
+          tier: riftFishTier,
+        });
+      }
+    }
 
     // 官服 v0.25.0：「赛场逆潮」在个人赛/公会赛钓到非目标鱼时，有概率额外获得一份鱼；经验按较高稀有度计算一次
     const contestIntStep = Number(reincEffects.contest_intelligence_step ?? 0);
     if (
+      !riftEffects &&
       contestIntStep > 0 &&
       cache.activeTournamentTargetFishIds.size > 0 &&
       fishRow &&
@@ -1419,6 +1649,7 @@ function rollCastInMemory(
           baitMultipliers: bait?.fishRarityMultipliers ?? {},
           weatherMultipliers,
           adminMultipliers: playerProbability.rarityMultipliers,
+          extraMultipliers: rarityExtraMultipliers,
         });
         const extraPool = cache.fishByBiomeRarity.get(`${biomeId}:${extraRarity}`) ?? [];
         if (extraPool.length > 0) {
@@ -1477,15 +1708,21 @@ function rollCastInMemory(
   const intelligenceGoldBonus = Math.floor(Math.max(0, Number(stats.intelligence ?? 0)) / 150) * 5;
   const weatherGoldMin = w?.directGoldRangeBonus ? Number(w.directGoldRangeBonus[0] ?? 0) : 0;
   const weatherGoldMax = w?.directGoldRangeBonus ? Number(w.directGoldRangeBonus[1] ?? 0) : 0;
+  const baseGoldMinRaw = riftEffects
+    ? Math.floor(Math.max(b.directGoldMin, 580) * riftEffects.directGoldMult)
+    : Math.floor(b.directGoldMin * b.valueMultiplier);
+  const baseGoldMaxRaw = riftEffects
+    ? Math.floor(Math.max(b.directGoldMax, 880) * riftEffects.directGoldMult)
+    : Math.floor(b.directGoldMax * b.valueMultiplier);
   const directGoldMin =
-    Math.floor(b.directGoldMin * b.valueMultiplier) +
+    baseGoldMinRaw +
     enduranceGoldBonus +
     Number(effects.directGoldMinBonus ?? 0) +
     Number(reincEffects.gold_floor ?? 0) +
     weatherGoldMin +
     (isGildedWeather ? Number(effects.gildedGoldMinBonus ?? 0) : 0);
   const directGoldMax =
-    Math.floor(b.directGoldMax * b.valueMultiplier) +
+    baseGoldMaxRaw +
     intelligenceGoldBonus +
     Number(effects.directGoldMaxBonus ?? 0) +
     Number(reincEffects.gold_ceiling ?? 0) +
@@ -1541,7 +1778,18 @@ function rollCastInMemory(
     ? 1 + Math.min(fishXpCap, fishCountForXp * fishXpPerFish) / 100
     : 1;
   const specialBaitXpMult = activeSpecialBaitId === 'insight_bait' ? 1.2 : 1;
-  const ecologyXpMult = compassMods.xpMult * bondXpMult * (migPhen?.xpMult ?? 1);
+  const riftXpBaseMult = riftEffects ? 1 + riftEffects.xpBonusBp / 10_000 : 1;
+  const riftEpicBurstMult =
+    riftEffects && riftEffects.epicXpBurstBp > 0 && resultKind === 'fish' && rarityIndex >= RARITY_ORDER.indexOf('epic')
+      ? 1 + riftEffects.epicXpBurstBp / 10_000
+      : 1;
+  const ecologyXpMult =
+    compassMods.xpMult *
+    bondXpMult *
+    voidResonanceXpMult *
+    (migPhen?.xpMult ?? 1) *
+    riftXpBaseMult *
+    riftEpicBurstMult;
   const baseExp = Math.floor(
     (6.5 + Math.random() * 0.5) *
     levelMultiplier(playerLevel) *
@@ -1588,14 +1836,25 @@ function rollCastInMemory(
     }
   }
 
-  const ecologyWeightMult = compassMods.weightMult * bondWeightMult * (migPhen?.weightMult ?? 1);
-  const ecologyTrophyRateMult = compassMods.trophyRateMult * (migPhen?.trophyRateMult ?? 1);
+  if (riftEffects && activeRiftDepth) {
+    ctx.riftCastsDelta += 1;
+    if (resultKind === 'fish') {
+      ctx.riftScoreDelta += computeRiftCatchScore(rarity, activeRiftDepth, voidResonance, mutatedRiftFish);
+      ctx.riftStardustDelta += computeRiftCatchStardust(rarity, activeRiftDepth, voidResonance, mutatedRiftFish);
+    } else {
+      ctx.riftScoreDelta += Math.max(2, Math.round(4 * riftEffects.scoreMult));
+      ctx.riftStardustDelta += Math.max(1, Math.round(1 * riftEffects.stardustMult));
+    }
+  }
 
   return {
     id: randomUUID(),
     kind: resultKind,
-    fishId: fishRow?.id ?? null,
-    name: fishRow?.name ?? (resultKind === 'artifact' ? (artifactName ?? '神器') : resultKind === 'carbon' ? '炉岩碳' : resultKind === 'relic' ? '遗物' : resultKind === 'chest' ? '金币宝箱' : '装备'),
+    fishId: mutatedRiftFish ? null : (fishRow?.id ?? null),
+    ...(mutatedRiftFish ? { isRiftFish: true, riftFishId: mutatedRiftFish.id, riftFishWeightGrams, riftFishTier } : {}),
+    name: mutatedRiftFish
+      ? `【裂隙】${mutatedRiftFish.name}`
+      : (fishRow?.name ?? (resultKind === 'artifact' ? (artifactName ?? '神器') : resultKind === 'carbon' ? '炉岩碳' : resultKind === 'relic' ? '遗物' : resultKind === 'chest' ? '金币宝箱' : '装备')),
     goldMultiplier: chestGoldMultiplier > 0 ? Math.round(chestGoldMultiplier * 10) / 10 : undefined,
     gearId,
     artifactId,
@@ -1606,7 +1865,8 @@ function rollCastInMemory(
     rarity,
     quantity,
     ...(titanMultiplierUnits > TITAN_MULTIPLIER_SCALE ? { titanMultiplierUnits } : {}),
-    ...(extraFish ? { extraFish } : {}),
+    ...(extraFish ? { extraFish, additionalFish: extraFish } : {}),
+    ...(bonusExtraFishCount > 0 ? { bonusExtraFishCount, bonusExtraFishSource: bonusExtraFishSources.join('·') } : {}),
     gold: directGold,
     experience: exp,
     partyBonusExperience,
@@ -1620,10 +1880,11 @@ function rollCastInMemory(
     ...(activeSpecialBaitId ? { specialBaitId: activeSpecialBaitId } : {}),
     ...(ecologyWeightMult !== 1 ? { ecologyWeightMult } : {}),
     ...(ecologyTrophyRateMult !== 1 ? { ecologyTrophyRateMult } : {}),
+    ...(activeRiftDepth ? { riftDepth: activeRiftDepth, riftThemeId: riftTheme.id } : {}),
     baitAutoRefill,
     baitFallback,
     biomeId,
-    biomeName: b.name,
+    biomeName: activeRiftDepth && riftDepthCfg ? `${riftTheme.name}·${riftDepthCfg.shortName}` : b.name,
     mode,
     weatherId,
     caughtAt: castTime.toISOString(),
@@ -1712,6 +1973,32 @@ async function flushBatchRollContextTx(tx: any, ctx: BatchRollContext): Promise<
           target: [schema.playerArtifacts.playerId, schema.playerArtifacts.artifactId],
           set: { level: upd.level },
         });
+    }
+  }
+
+  if (ctx.riftCastsDelta > 0 || ctx.caughtRiftFish.length > 0 || ctx.riftBonusCarbonDelta > 0) {
+    const now = new Date();
+    const riftSummary = await persistRiftBatchTx(tx, {
+      playerId: ctx.playerId,
+      weekKey: ctx.riftCtx.weekWindow.weekKey,
+      castsDelta: ctx.riftCastsDelta,
+      scoreDelta: ctx.riftScoreDelta,
+      stardustDelta: ctx.riftStardustDelta,
+      nextPity: ctx.riftCtx.pity,
+      caughtRiftFish: ctx.caughtRiftFish,
+      bonusCarbonDelta: ctx.riftBonusCarbonDelta,
+      now,
+    });
+    if (riftSummary.caughtTrueGods.length > 0) {
+      const god = riftSummary.caughtTrueGods[riftSummary.caughtTrueGods.length - 1]!;
+      await tx.insert(schema.globalNotifications).values({
+        kind: 'void_rift_true_god',
+        playerId: ctx.playerId,
+        fishId: god.id,
+        quantity: 1,
+        startsAt: now,
+        endsAt: new Date(now.getTime() + 60_000),
+      });
     }
   }
 }
@@ -2054,8 +2341,11 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
   }
 
   await broadcastRareCatchTx(tx, playerId, results);
-  await scoreTournamentCatchesTx(tx, playerId, results);
-  await recordWeeklyTournamentScoresTx(tx, playerId, results);
+  const nonRiftResults = results.filter((r) => !(Number(r.riftDepth ?? 0) > 0));
+  if (nonRiftResults.length > 0) {
+    await scoreTournamentCatchesTx(tx, playerId, nonRiftResults);
+    await recordWeeklyTournamentScoresTx(tx, playerId, nonRiftResults);
+  }
   await grantGuildFishingExpTx(tx, playerId, results);
 
   const first = results[0];
@@ -2510,14 +2800,15 @@ export async function fishingExtras(playerId: string, conn: any = db) {
     conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, 'lighthouse-lottery-state')),
   ]);
   const member = membership[0];
-  const [boat, pendingGuildApplicationCount, activeBuffs, arcaneSacrifice, globalNotification, guildBiomeBoosts] = await Promise.all([
+  const [boat, pendingGuildApplicationCount, buffsAndOdds, arcaneSacrifice, globalNotification, guildBiomeBoosts] = await Promise.all([
     member ? conn.select().from(schema.partyBoats).where(eq(schema.partyBoats.id, member.boatId)).then((r: any[]) => r[0] ?? null) : Promise.resolve(null),
     countPendingGuildApps(playerId, conn),
-    activeBuffsFor(playerId, conn),
+    activeBuffsAndOddsFor(playerId, conn),
     arcaneSacrificeState(conn),
     currentGlobalNotification(conn),
     activeGuildBiomeBoostsFor(playerId, conn),
   ]);
+  const { activeBuffs, rarityWeightMultipliers } = buffsAndOdds;
   const lightUntil = typeof (lighthouseSetting[0]?.value as any)?.litUntil === 'string' ? new Date((lighthouseSetting[0].value as any).litUntil) : null;
   const lighthouseLit = !!lightUntil && lightUntil > new Date();
   const fishingEntitlement = entitlements.find((item: any) => item.productId === 'unlimited-online-fishing' && item.isActive && !!item.endsAt && item.endsAt > new Date());
@@ -2534,6 +2825,7 @@ export async function fishingExtras(playerId: string, conn: any = db) {
     onlinePlayerCount: Number(onlineCount[0]?.count ?? 0),
     nextDailyHarvestResetAt: nextChinaMidnight().toISOString(),
     activeBuffs,
+    rarityWeightMultipliers,
     nextBuffBoundaryAt: null,
     arcaneSacrifice,
     globalNotification,
@@ -2592,16 +2884,17 @@ async function countPendingGuildApps(playerId: string, conn: any = db) {
   return count;
 }
 
-async function activeBuffsFor(playerId: string, conn: any = db) {
+async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<{ activeBuffs: any[]; rarityWeightMultipliers: Record<string, number> }> {
   const now = new Date();
-  const [playerBuffs, globalBuffs, shopCatalog, specialBait, tideCompass, bondBonuses, playerBiomeRow]: [
+  const [playerBuffs, globalBuffs, shopCatalog, specialBait, tideCompass, bondBonuses, playerBiomeRow, reincRoundMap]: [
     (typeof schema.playerBuffs.$inferSelect)[],
     (typeof schema.globalBuffs.$inferSelect)[],
     (typeof schema.shopBuffs.$inferSelect)[],
     PlayerSpecialBaitState,
     PlayerTideCompassState,
     PlayerBondBonusSummary,
-    Array<{ currentBiomeId: string }>,
+    Array<{ currentBiomeId: string; level: number }>,
+    Map<string, number>,
   ] = await Promise.all([
     conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, now))),
     conn.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, now)),
@@ -2609,8 +2902,16 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
     loadPlayerSpecialBaitState(playerId, conn),
     loadPlayerTideCompassState(playerId, conn),
     getPlayerFishpediaBondBonuses(playerId, conn),
-    conn.select({ currentBiomeId: schema.players.currentBiomeId }).from(schema.players).where(eq(schema.players.id, playerId)).limit(1),
+    conn.select({ currentBiomeId: schema.players.currentBiomeId, level: schema.players.level }).from(schema.players).where(eq(schema.players.id, playerId)).limit(1),
+    loadReincarnationRoundMap([playerId], conn),
   ]);
+  const riftCtx = await loadPlayerRiftRuntimeContext(
+    playerId,
+    reincRoundMap.get(playerId) ?? 0,
+    playerBiomeRow[0]?.level ?? 1,
+    conn,
+    now,
+  );
   const out: any[] = [];
   for (const b of collapsePlayerBuffs(playerBuffs)) {
     const isPersonalShop = b.source === 'personal_shop' || b.source === 'player_shop';
@@ -2644,7 +2945,12 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
       purchaser: null,
     });
   }
-  if (specialBait.equippedBaitId === 'insight_bait' && (specialBait.inventory.insight_bait ?? 0) > 0) {
+  const activeSpecialBaitId =
+    specialBait.equippedBaitId && (specialBait.inventory[specialBait.equippedBaitId] ?? 0) > 0
+      ? specialBait.equippedBaitId
+      : null;
+
+  if (activeSpecialBaitId === 'insight_bait') {
     out.push({
       id: 'special-bait:insight_bait',
       source: 'special_bait',
@@ -2657,14 +2963,64 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
       status: 'active',
       purchaser: null,
     });
-  } else if (specialBait.equippedBaitId === 'fortune_bait' && (specialBait.inventory.fortune_bait ?? 0) > 0) {
+  } else if (activeSpecialBaitId === 'fortune_bait') {
     out.push({
-      id: 'special-bait:fortune_bait',
+      id: 'special-bait:fortune_bait:gold',
       source: 'special_bait',
       buffType: 'gold',
       displayTag: '聚宝诱饵',
-      displayDescription: `特制鱼饵金币加成（剩余 ${specialBait.inventory.fortune_bait} 份）`,
+      displayDescription: `特制鱼饵直接金币加成（剩余 ${specialBait.inventory.fortune_bait} 份）`,
       bonusBasisPoints: 2000,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+    out.push({
+      id: 'special-bait:fortune_bait:treasure',
+      source: 'special_bait',
+      buffType: 'treasure',
+      displayTag: '聚宝诱饵',
+      displayDescription: `特制鱼饵宝箱与遗物权重加成（剩余 ${specialBait.inventory.fortune_bait} 份）`,
+      bonusBasisPoints: 2500,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  } else if (activeSpecialBaitId === 'arcane_bait') {
+    out.push({
+      id: 'special-bait:arcane_bait:high_rarity',
+      source: 'special_bait',
+      buffType: 'high_rarity',
+      displayTag: '寻秘诱饵',
+      displayDescription: `特制鱼饵高阶鱼权重加成：传说/神话/奇异/奥秘权重 +20%（剩余 ${specialBait.inventory.arcane_bait} 份）`,
+      bonusBasisPoints: 2000,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  } else if (activeSpecialBaitId === 'giant_bait') {
+    out.push({
+      id: 'special-bait:giant_bait:weight',
+      source: 'special_bait',
+      buffType: 'weight',
+      displayTag: '巨物诱饵',
+      displayDescription: `特制鱼饵鱼体重加成（剩余 ${specialBait.inventory.giant_bait} 份）`,
+      bonusBasisPoints: 1200,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+    out.push({
+      id: 'special-bait:giant_bait:trophy',
+      source: 'special_bait',
+      buffType: 'trophy_rate',
+      displayTag: '巨物诱饵',
+      displayDescription: `特制鱼饵巨物与传奇巨物触发概率翻倍（剩余 ${specialBait.inventory.giant_bait} 份）`,
+      bonusBasisPoints: 10000,
       startsAt: now.toISOString(),
       endsAt: null,
       status: 'active',
@@ -2672,7 +3028,7 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
     });
   }
 
-  // 潮汐罗盘流派（经验 / 金币修正）
+  // 潮汐罗盘流派（经验 / 金币 / 高阶爆率 / 寻宝 / 体重 / 巨物率）
   const compassStance = getTideCompassStance(tideCompass.stanceId);
   const compassXpBp = Math.round((compassStance.modifiers.xpMult - 1) * 10_000);
   if (compassXpBp !== 0) {
@@ -2704,8 +3060,68 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
       purchaser: null,
     });
   }
+  const compassHighRarityBp = Math.round((compassStance.modifiers.highRarityWeightMult - 1) * 10_000);
+  if (compassHighRarityBp !== 0) {
+    out.push({
+      id: `tide-compass:${compassStance.id}:high_rarity`,
+      source: 'tide_compass',
+      buffType: 'high_rarity',
+      displayTag: `罗盘·${compassStance.name}`,
+      displayDescription: `潮汐罗盘流派（${compassStance.benefitText}）`,
+      bonusBasisPoints: compassHighRarityBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  const compassTreasureBp = Math.round((compassStance.modifiers.chestWeightMult - 1) * 10_000);
+  if (compassTreasureBp !== 0) {
+    out.push({
+      id: `tide-compass:${compassStance.id}:treasure`,
+      source: 'tide_compass',
+      buffType: 'treasure',
+      displayTag: `罗盘·${compassStance.name}`,
+      displayDescription: `潮汐罗盘流派（${compassStance.benefitText}）`,
+      bonusBasisPoints: compassTreasureBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  const compassWeightBp = Math.round((compassStance.modifiers.weightMult - 1) * 10_000);
+  if (compassWeightBp !== 0) {
+    out.push({
+      id: `tide-compass:${compassStance.id}:weight`,
+      source: 'tide_compass',
+      buffType: 'weight',
+      displayTag: `罗盘·${compassStance.name}`,
+      displayDescription: `潮汐罗盘流派（${compassStance.benefitText}）`,
+      bonusBasisPoints: compassWeightBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  const compassTrophyBp = Math.round((compassStance.modifiers.trophyRateMult - 1) * 10_000);
+  if (compassTrophyBp !== 0) {
+    out.push({
+      id: `tide-compass:${compassStance.id}:trophy`,
+      source: 'tide_compass',
+      buffType: 'trophy_rate',
+      displayTag: `罗盘·${compassStance.name}`,
+      displayDescription: `潮汐罗盘流派（${compassStance.benefitText}）`,
+      bonusBasisPoints: compassTrophyBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
 
-  // 生态图鉴羁绊永久加成（经验 / 金币）
+  // 生态图鉴羁绊永久加成（经验 / 金币 / 高阶爆率 / 寻宝 / 体重）
   if (bondBonuses.xpBonusPct > 0) {
     out.push({
       id: 'fishpedia-bonds:xp',
@@ -2734,24 +3150,284 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
       purchaser: null,
     });
   }
-
-  // 自然鱼群迁徙（当前海域若生效「灵汐涌动」经验 +12%）
-  const currentBiomeId = playerBiomeRow[0]?.currentBiomeId ?? 'b_001';
-  const activeMigration = getActiveMigrationForBiome(currentBiomeId, now.getTime());
-  if (activeMigration && activeMigration.phenomenon.xpMult > 1) {
-    const slot = migrationSlotForTime(now.getTime());
+  if (bondBonuses.highRarityBonusPct > 0) {
     out.push({
-      id: `fish-migration:${activeMigration.biomeId}:xp`,
-      source: 'fish_migration',
-      buffType: 'experience',
-      displayTag: `迁徙·${activeMigration.phenomenon.name}`,
-      displayDescription: activeMigration.phenomenon.description,
-      bonusBasisPoints: Math.round((activeMigration.phenomenon.xpMult - 1) * 10_000),
-      startsAt: new Date(slot.startsAtMs).toISOString(),
-      endsAt: new Date(slot.endsAtMs).toISOString(),
+      id: 'fishpedia-bonds:high_rarity',
+      source: 'fishpedia_bonds',
+      buffType: 'high_rarity',
+      displayTag: '生态图鉴羁绊',
+      displayDescription: `已激活 ${bondBonuses.unlockedTier1Count} 组图鉴羁绊（传说~奥秘权重加成）`,
+      bonusBasisPoints: Math.round(bondBonuses.highRarityBonusPct * 100),
+      startsAt: now.toISOString(),
+      endsAt: null,
       status: 'active',
       purchaser: null,
     });
+  }
+  if (bondBonuses.treasureBonusPct > 0) {
+    out.push({
+      id: 'fishpedia-bonds:treasure',
+      source: 'fishpedia_bonds',
+      buffType: 'treasure',
+      displayTag: '生态图鉴羁绊',
+      displayDescription: `已激活 ${bondBonuses.unlockedTier1Count} 组图鉴羁绊（宝箱/遗物/装备权重加成）`,
+      bonusBasisPoints: Math.round(bondBonuses.treasureBonusPct * 100),
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  if (bondBonuses.weightBonusPct > 0) {
+    out.push({
+      id: 'fishpedia-bonds:weight',
+      source: 'fishpedia_bonds',
+      buffType: 'weight',
+      displayTag: '生态图鉴羁绊',
+      displayDescription: `已激活 ${bondBonuses.unlockedTier1Count} 组图鉴羁绊（鱼体重加成）`,
+      bonusBasisPoints: Math.round(bondBonuses.weightBonusPct * 100),
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+
+  // 自然鱼群迁徙（当前海域生效的全部异象加成）
+  const currentBiomeId = playerBiomeRow[0]?.currentBiomeId ?? 'b_001';
+  const activeMigration = riftCtx.activeDepth === 0 ? getActiveMigrationForBiome(currentBiomeId, now.getTime()) : null;
+  if (activeMigration) {
+    const slot = migrationSlotForTime(now.getTime());
+    const phen = activeMigration.phenomenon;
+    if (phen.xpMult > 1) {
+      out.push({
+        id: `fish-migration:${activeMigration.biomeId}:xp`,
+        source: 'fish_migration',
+        buffType: 'experience',
+        displayTag: `迁徙·${phen.name}`,
+        displayDescription: phen.description,
+        bonusBasisPoints: Math.round((phen.xpMult - 1) * 10_000),
+        startsAt: new Date(slot.startsAtMs).toISOString(),
+        endsAt: new Date(slot.endsAtMs).toISOString(),
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (phen.extraFishChance > 0) {
+      out.push({
+        id: `fish-migration:${activeMigration.biomeId}:extra_fish`,
+        source: 'fish_migration',
+        buffType: 'extra_fish',
+        displayTag: `迁徙·${phen.name}`,
+        displayDescription: phen.description,
+        bonusBasisPoints: Math.round(phen.extraFishChance * 10_000),
+        startsAt: new Date(slot.startsAtMs).toISOString(),
+        endsAt: new Date(slot.endsAtMs).toISOString(),
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (phen.weightMult > 1) {
+      out.push({
+        id: `fish-migration:${activeMigration.biomeId}:weight`,
+        source: 'fish_migration',
+        buffType: 'weight',
+        displayTag: `迁徙·${phen.name}`,
+        displayDescription: phen.description,
+        bonusBasisPoints: Math.round((phen.weightMult - 1) * 10_000),
+        startsAt: new Date(slot.startsAtMs).toISOString(),
+        endsAt: new Date(slot.endsAtMs).toISOString(),
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (phen.trophyRateMult > 1) {
+      out.push({
+        id: `fish-migration:${activeMigration.biomeId}:trophy`,
+        source: 'fish_migration',
+        buffType: 'trophy_rate',
+        displayTag: `迁徙·${phen.name}`,
+        displayDescription: phen.description,
+        bonusBasisPoints: Math.round((phen.trophyRateMult - 1) * 10_000),
+        startsAt: new Date(slot.startsAtMs).toISOString(),
+        endsAt: new Date(slot.endsAtMs).toISOString(),
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (phen.chestWeightMult > 1) {
+      out.push({
+        id: `fish-migration:${activeMigration.biomeId}:treasure`,
+        source: 'fish_migration',
+        buffType: 'treasure',
+        displayTag: `迁徙·${phen.name}`,
+        displayDescription: phen.description,
+        bonusBasisPoints: Math.round((phen.chestWeightMult - 1) * 10_000),
+        startsAt: new Date(slot.startsAtMs).toISOString(),
+        endsAt: new Date(slot.endsAtMs).toISOString(),
+        status: 'active',
+        purchaser: null,
+      });
+    }
+  }
+
+  // 虚空潮汐裂隙词缀加成（经验 / 高阶爆率 / 寻宝 / 体重 / 巨物率 / 双生额外鱼）
+  const riftScaledActive = riftCtx.activeDepth !== 0
+    ? getScaledThemeEffects(riftCtx.weekWindow.theme, riftCtx.activeDepth)
+    : null;
+  if (riftCtx.activeDepth !== 0 && riftScaledActive) {
+    const activeDepth = riftCtx.activeDepth;
+    const depthTag = VOID_RIFT_DEPTH_MAP.get(activeDepth)!.shortName;
+    const wStart = riftCtx.weekWindow.weekStartsAt.toISOString();
+    const wEnd = riftCtx.weekWindow.weekEndsAt.toISOString();
+    if (riftScaledActive.xpBonusBp > 0) {
+      out.push({
+        id: `void-rift:${riftCtx.weekWindow.theme.id}:xp`,
+        source: 'void_rift',
+        buffType: 'experience',
+        displayTag: `裂隙·${riftCtx.weekWindow.theme.name}`,
+        displayDescription: `${depthTag}本周词缀独立经验分区`,
+        bonusBasisPoints: riftScaledActive.xpBonusBp,
+        startsAt: wStart,
+        endsAt: wEnd,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (riftScaledActive.highRarityWeightBp > 0) {
+      out.push({
+        id: `void-rift:${riftCtx.weekWindow.theme.id}:high_rarity`,
+        source: 'void_rift',
+        buffType: 'high_rarity',
+        displayTag: `裂隙·${riftCtx.weekWindow.theme.name}`,
+        displayDescription: `${depthTag}传说~奥秘鱼权重加成`,
+        bonusBasisPoints: riftScaledActive.highRarityWeightBp,
+        startsAt: wStart,
+        endsAt: wEnd,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (riftScaledActive.treasureWeightBp > 0) {
+      out.push({
+        id: `void-rift:${riftCtx.weekWindow.theme.id}:treasure`,
+        source: 'void_rift',
+        buffType: 'treasure',
+        displayTag: `裂隙·${riftCtx.weekWindow.theme.name}`,
+        displayDescription: `${depthTag}宝箱/遗物/装备权重加成`,
+        bonusBasisPoints: riftScaledActive.treasureWeightBp,
+        startsAt: wStart,
+        endsAt: wEnd,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (riftScaledActive.weightBonusBp > 0) {
+      out.push({
+        id: `void-rift:${riftCtx.weekWindow.theme.id}:weight`,
+        source: 'void_rift',
+        buffType: 'weight',
+        displayTag: `裂隙·${riftCtx.weekWindow.theme.name}`,
+        displayDescription: `${depthTag}鱼体重加成`,
+        bonusBasisPoints: riftScaledActive.weightBonusBp,
+        startsAt: wStart,
+        endsAt: wEnd,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (riftScaledActive.trophyRateMultBonus > 0) {
+      out.push({
+        id: `void-rift:${riftCtx.weekWindow.theme.id}:trophy`,
+        source: 'void_rift',
+        buffType: 'trophy_rate',
+        displayTag: `裂隙·${riftCtx.weekWindow.theme.name}`,
+        displayDescription: `${depthTag}巨物与传奇巨物概率加成`,
+        bonusBasisPoints: Math.round(riftScaledActive.trophyRateMultBonus * 10_000),
+        startsAt: wStart,
+        endsAt: wEnd,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (riftScaledActive.extraFishChance > 0) {
+      out.push({
+        id: `void-rift:${riftCtx.weekWindow.theme.id}:extra_fish`,
+        source: 'void_rift',
+        buffType: 'extra_fish',
+        displayTag: `裂隙·${riftCtx.weekWindow.theme.name}`,
+        displayDescription: `${depthTag}镜界折射额外 +1 条鱼概率`,
+        bonusBasisPoints: Math.round(riftScaledActive.extraFishChance * 10_000),
+        startsAt: wStart,
+        endsAt: wEnd,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+  }
+
+  // 虚空图鉴共鸣（18/21 全海图经验 +3%、体重 +3%；21/21 传说~奥秘 +3%）
+  if (riftCtx.resonance.globalXpBonusBp > 0) {
+    out.push({
+      id: 'void-fishpedia:xp',
+      source: 'void_fishpedia',
+      buffType: 'experience',
+      displayTag: '虚空图鉴共鸣',
+      displayDescription: `已收集 ${riftCtx.resonance.discoveredCount}/${riftCtx.resonance.totalCount} 种裂隙特殊鱼`,
+      bonusBasisPoints: riftCtx.resonance.globalXpBonusBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  if (riftCtx.resonance.globalWeightBonusBp > 0) {
+    out.push({
+      id: 'void-fishpedia:weight',
+      source: 'void_fishpedia',
+      buffType: 'weight',
+      displayTag: '虚空图鉴共鸣',
+      displayDescription: `已收集 ${riftCtx.resonance.discoveredCount}/${riftCtx.resonance.totalCount} 种裂隙特殊鱼（鱼体重加成）`,
+      bonusBasisPoints: riftCtx.resonance.globalWeightBonusBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  if (riftCtx.resonance.globalHighRarityWeightBp > 0) {
+    out.push({
+      id: 'void-fishpedia:high_rarity',
+      source: 'void_fishpedia',
+      buffType: 'high_rarity',
+      displayTag: '虚空图鉴共鸣',
+      displayDescription: `已收集 ${riftCtx.resonance.discoveredCount}/${riftCtx.resonance.totalCount} 种裂隙特殊鱼（传说~奥秘权重加成）`,
+      bonusBasisPoints: riftCtx.resonance.globalHighRarityWeightBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+
+  // 汇总与服务端 rollCastInMemory 完全一致的稀有度权重乘数，供前端「当前鱼获稀有度概率」实时展示
+  const rarityWeightMultipliers: Record<string, number> = {};
+  if (riftScaledActive) {
+    rarityWeightMultipliers.common = 0.8;
+    rarityWeightMultipliers.uncommon = 0.8;
+  }
+  const highRarityDisplayMult =
+    (activeSpecialBaitId === 'arcane_bait' ? 1.2 : 1) *
+    compassStance.modifiers.highRarityWeightMult *
+    (1 + (bondBonuses.highRarityBonusPct ?? 0) / 100) *
+    (1 + riftCtx.resonance.globalHighRarityWeightBp / 10_000) *
+    (riftScaledActive ? 1 + riftScaledActive.highRarityWeightBp / 10_000 : 1);
+  if (highRarityDisplayMult !== 1) {
+    const rounded = Number(highRarityDisplayMult.toFixed(6));
+    rarityWeightMultipliers.legendary = rounded;
+    rarityWeightMultipliers.mythic = rounded;
+    rarityWeightMultipliers.exotic = rounded;
+    rarityWeightMultipliers.arcane = rounded;
   }
   const eventMetaMap = globalBuffs.some((b) => !b.purchaserId) ? await loadEventBuffMetaMap(conn) : {};
   for (const b of globalBuffs) {
@@ -2772,7 +3448,7 @@ async function activeBuffsFor(playerId: string, conn: any = db) {
       purchaser: null,
     });
   }
-  return out;
+  return { activeBuffs: out, rarityWeightMultipliers };
 }
 
 function displayTag(buffType: string, bp: number): string {
@@ -2840,6 +3516,9 @@ async function currentGlobalNotification(conn: any = db) {
   const fishDefs = await conn.select().from(schema.fish);
   const fishMap = new Map<string, typeof schema.fish.$inferSelect>(fishDefs.map((fish: any) => [fish.id, fish]));
   const n = rows.find((row: any) => {
+    if (row.kind === 'void_rift_true_god' && row.fishId && VOID_RIFT_FISH_MAP.has(row.fishId)) {
+      return true;
+    }
     if (row.kind !== 'rare_catch' || !row.fishId) {
       return row.kind === 'arcane_surge_gift_box' || row.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
     }
@@ -2847,12 +3526,16 @@ async function currentGlobalNotification(conn: any = db) {
   });
   if (!n) return null;
   const player = (await conn.select().from(schema.players).where(eq(schema.players.id, n.playerId)))[0];
-  const reincMap = player ? await loadReincarnationRoundMap([player.id], conn) : new Map<string, number>();
-  const fishRow = n.fishId ? fishMap.get(n.fishId) : null;
+  const [reincMap, avatarFrameMap] = player
+    ? await Promise.all([loadReincarnationRoundMap([player.id], conn), loadEquippedAvatarFrameMap([player.id], conn)])
+    : [new Map<string, number>(), new Map<string, any>()];
+  const isRiftTrueGod = n.kind === 'void_rift_true_god';
+  const riftFishDef = isRiftTrueGod && n.fishId ? VOID_RIFT_FISH_MAP.get(n.fishId) ?? null : null;
+  const fishRow = !isRiftTrueGod && n.fishId ? fishMap.get(n.fishId) : null;
   const isGuidance = n.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
   return {
     id: n.id,
-    kind: isGuidance ? 'arcane_surge_gift_box' : n.kind,
+    kind: isGuidance ? 'arcane_surge_gift_box' : isRiftTrueGod ? 'rare_catch' : n.kind,
     startsAt: n.startsAt.toISOString(),
     endsAt: n.endsAt.toISOString(),
     identity: player ? {
@@ -2861,11 +3544,15 @@ async function currentGlobalNotification(conn: any = db) {
       guildTag: null,
       level: player.level,
       reincarnationRound: reincMap.get(player.id) ?? 0,
-      avatar: { id: player.avatarId || 'moonfall-scout', name: player.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${player.avatarId || 'moonfall-scout'}/image`, isActive: true },
+      avatar: resolveAvatarInfo(player.avatarId, null, avatarFrameMap.get(player.id) ?? null),
       equippedTitle: null,
       nameStyle: { mode: player.nameStyleMode ?? 'default', colors: player.nameStyleColors ?? [], angle: player.nameStyleAngle ?? undefined },
     } : null,
-    fish: fishRow ? { id: fishRow.id, name: fishRow.name, biomeId: fishRow.biomeId, biomeName: await biomeNameOf(fishRow.biomeId, conn), rarity: fishRow.rarity } : null,
+    fish: riftFishDef
+      ? { id: riftFishDef.id, name: `【虚空真神】${riftFishDef.name}`, biomeId: 'void_rift', biomeName: '虚空潮汐裂隙 · Ⅲ 阶', rarity: 'arcane' }
+      : fishRow
+        ? { id: fishRow.id, name: fishRow.name, biomeId: fishRow.biomeId, biomeName: await biomeNameOf(fishRow.biomeId, conn), rarity: fishRow.rarity }
+        : null,
     item: isGuidance
       ? { id: ARCANE_GUIDANCE_ITEM_ID, name: ARCANE_GUIDANCE_ITEM_META.name, imagePath: ARCANE_GUIDANCE_ITEM_META.imagePath }
       : n.kind === 'arcane_surge_gift_box'

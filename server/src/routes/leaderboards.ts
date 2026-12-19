@@ -10,6 +10,8 @@ import { SYSTEM_ACCOUNT_EMAIL_DOMAIN } from '../services/officialFishBuyback.js'
 import { chinaDate } from './auth.js';
 import { loadLeaderboardExcluded } from '../services/leaderboardExclusion.js';
 import { getCachedAvatars, getCachedTitles } from '../services/staticCache.js';
+import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
+import { resolveAvatarInfo } from '../services/customAvatar.js';
 
 const nonSystemPlayerCond = sql`NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ${schema.players.accountId} AND a.email LIKE ${'%' + SYSTEM_ACCOUNT_EMAIL_DOMAIN})`;
 
@@ -102,6 +104,9 @@ export async function registerLeaderboardsRoutes(app: FastifyInstance) {
         round: schema.playerReincarnations.round,
       }).from(schema.playerReincarnations),
     ]);
+    const topIds = entries.slice(0, limit).map((e) => e.playerId);
+    if (!topIds.includes(player.id)) topIds.push(player.id);
+    const avatarFrameMap = await loadEquippedAvatarFrameMap(topIds);
     const pMap = new Map(players.map((p) => [p.id, p]));
     const avatarMap = new Map(avatars.map((a) => [a.id, a]));
     const titleMap = new Map(titles.map((t) => [t.id, t]));
@@ -124,7 +129,7 @@ export async function registerLeaderboardsRoutes(app: FastifyInstance) {
         guildTag: guildTagByPlayer.get(pid) ?? null,
         level: p.level,
         reincarnationRound: reincMap.get(pid) ?? 0,
-        avatar: avatar ? { id: avatar.id, name: avatar.name, imagePath: avatar.imagePath, isActive: true } : { id: p.avatarId || 'moonfall-scout', name: p.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${p.avatarId || 'moonfall-scout'}/image`, isActive: true },
+        avatar: resolveAvatarInfo(p.avatarId, avatar, avatarFrameMap.get(pid) ?? null),
         equippedTitle: title ? {
           id: title.id,
           name: title.name,

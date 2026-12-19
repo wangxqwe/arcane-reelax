@@ -10,6 +10,7 @@ import { USER_AGREEMENT_VERSION } from '../constants.js';
 import { loadPlayerContext } from '../services/playerState.js';
 import { normalizeReincarnationRound } from '../services/reincarnationDisplay.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
+import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
 import { sendVerificationCode } from '../services/mail.js';
 import { loadMailConfig, loadRegistrationPolicy } from '../services/siteConfig.js';
 import { assertEmailAllowedByQqWhitelist, isPlayerAllowedForMarket } from '../services/qqWhitelist.js';
@@ -380,12 +381,13 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
         identityVersion: null,
       };
 
-  const [title, qqMarketAllowed, reincSettingRow] = await Promise.all([
+  const [title, qqMarketAllowed, reincSettingRow, avatarFrameMap] = await Promise.all([
     player.equippedTitleId
       ? db.select().from(schema.titles).where(eq(schema.titles.id, player.equippedTitleId)).then((r) => r[0] ?? null)
       : Promise.resolve(null),
     isPlayerAllowedForMarket(player.accountId),
     db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `reincarnation:${player.id}`)).then((r) => r[0] ?? null),
+    loadEquippedAvatarFrameMap([player.id]),
   ]);
   const reincRanks = ((reincSettingRow?.value as any)?.ranks && typeof (reincSettingRow?.value as any).ranks === 'object')
     ? (reincSettingRow!.value as any).ranks
@@ -448,7 +450,7 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
       guildTag,
       level: player.level,
       reincarnationRound: normalizeReincarnationRound(context.reincarnation.round),
-      avatar: resolveAvatarInfo(player.avatarId, avatar[0]),
+      avatar: resolveAvatarInfo(player.avatarId, avatar[0], avatarFrameMap.get(player.id) ?? null),
       equippedTitle: title
         ? { id: title.id, name: title.name, imagePath: title.imagePath, description: title.description }
         : null,

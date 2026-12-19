@@ -69,20 +69,22 @@ export function isCustomAvatarId(avatarId: string | null | undefined): avatarId 
 export function resolveAvatarInfo(
   avatarId: string | null | undefined,
   catalogRow?: { id: string; name: string; imagePath: string } | null,
+  frameId?: string | null,
 ) {
-  if (catalogRow) {
-    return { id: catalogRow.id, name: catalogRow.name, imagePath: catalogRow.imagePath, isActive: true };
-  }
-  if (isCustomAvatarId(avatarId)) {
-    return { id: avatarId, name: '自定义头像', imagePath: `/api/avatars/${avatarId}/image`, isActive: true };
-  }
-  const fallbackId = avatarId || 'moonfall-scout';
-  return {
-    id: fallbackId,
-    name: fallbackId === 'moonfall-scout' ? '溪谷巡游者' : fallbackId,
-    imagePath: `/api/avatars/${fallbackId}/image`,
-    isActive: true,
-  };
+  const base = catalogRow
+    ? { id: catalogRow.id, name: catalogRow.name, imagePath: catalogRow.imagePath, isActive: true }
+    : isCustomAvatarId(avatarId)
+      ? { id: avatarId, name: '自定义头像', imagePath: `/api/avatars/${avatarId}/image`, isActive: true }
+      : (() => {
+          const fallbackId = avatarId || 'moonfall-scout';
+          return {
+            id: fallbackId,
+            name: fallbackId === 'moonfall-scout' ? '溪谷巡游者' : fallbackId,
+            imagePath: `/api/avatars/${fallbackId}/image`,
+            isActive: true,
+          };
+        })();
+  return frameId ? { ...base, frameId } : base;
 }
 
 export interface ProcessedCustomAvatar {

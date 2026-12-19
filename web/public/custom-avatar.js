@@ -3,6 +3,7 @@
   window.__REELAX_CUSTOM_AVATAR_LOADED__ = true;
 
   const PANEL_ID = 'reelax-custom-avatar-panel';
+  const FRAME_PANEL_ID = 'reelax-avatar-frame-panel';
   const STYLE_ID = 'reelax-custom-avatar-styles';
 
   const DEFAULT_LIMITS = {
@@ -506,6 +507,127 @@
     return root;
   }
 
+  function createFramePanel() {
+    const root = document.createElement('div');
+    root.id = FRAME_PANEL_ID;
+    root.className = 'vr-frame-panel';
+
+    const fState = {
+      loading: true,
+      busy: false,
+      equippedFrameId: null,
+      frames: [],
+      status: null,
+      statusKind: 'info',
+    };
+
+    function escHtml(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function currentAvatarSrc() {
+      const headerImg = document.querySelector('.account-button img');
+      if (headerImg && headerImg.getAttribute('src')) return headerImg.getAttribute('src');
+      const customImg = document.querySelector(`#${PANEL_ID} [data-role="preview"] img`);
+      if (customImg && customImg.getAttribute('src')) return customImg.getAttribute('src');
+      return '/api/avatars/moonfall-scout/image';
+    }
+
+    function renderFrames() {
+      if (fState.loading) {
+        root.innerHTML = `<div class="vr-fp-head"><strong>头像光环边框</strong><span class="vr-muted">加载中…</span></div>`;
+        return;
+      }
+      const imgSrc = currentAvatarSrc();
+      const cards = fState.frames.map((f) => {
+        const expText = f.expiresAt
+          ? `到期：${new Date(f.expiresAt).toLocaleString('zh-CN', { hour12: false })}`
+          : f.sourceLabel;
+        return `
+          <div class="vr-fp-item ${f.equipped ? 'is-equipped' : ''} ${!f.unlocked ? 'is-locked' : ''}">
+            <span class="vr-frame-preview" data-avatar-frame="${escHtml(f.id)}">
+              <img src="${escHtml(imgSrc)}" alt="" />
+            </span>
+            <div class="vr-fp-info">
+              <div class="vr-fp-name">
+                <strong>${escHtml(f.name)}</strong>
+                ${f.equipped ? '<span class="vr-fp-tag is-active">佩戴中</span>' : f.unlocked ? '<span class="vr-fp-tag is-ok">已解锁</span>' : '<span class="vr-fp-tag">未解锁</span>'}
+              </div>
+              <div class="vr-fp-desc">${escHtml(f.description)}</div>
+              <div class="vr-fp-src">${escHtml(expText)}</div>
+            </div>
+            <div class="vr-fp-act">
+              ${f.equipped
+                ? `<button type="button" class="vr-fp-btn" data-vr-equip-frame="" ${fState.busy ? 'disabled' : ''}>卸下</button>`
+                : f.unlocked
+                  ? `<button type="button" class="vr-fp-btn vr-fp-btn--primary" data-vr-equip-frame="${escHtml(f.id)}" ${fState.busy ? 'disabled' : ''}>佩戴</button>`
+                  : `<button type="button" class="vr-fp-btn" disabled>未解锁</button>`}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      root.innerHTML = `
+        <div class="vr-fp-head">
+          <div>
+            <strong>头像光环边框</strong>
+            <span class="vr-fp-sub">在「虚空潮汐裂隙」解锁或兑换后可自由切换，全服头像与排行榜实时可见</span>
+          </div>
+          ${fState.equippedFrameId ? `<button type="button" class="vr-fp-btn" data-vr-equip-frame="" ${fState.busy ? 'disabled' : ''}>卸下当前光环</button>` : ''}
+        </div>
+        ${fState.status ? `<div class="vr-fp-status vr-fp-status--${escHtml(fState.statusKind)}">${escHtml(fState.status)}</div>` : ''}
+        <div class="vr-fp-grid">${cards}</div>
+      `;
+    }
+
+    async function loadFrames() {
+      fState.loading = true;
+      renderFrames();
+      try {
+        const res = await apiJson('/api/player-profile/avatar/frames', { method: 'GET' });
+        fState.equippedFrameId = res.equippedFrameId || null;
+        fState.frames = Array.isArray(res.frames) ? res.frames : [];
+      } catch (err) {
+        fState.statusKind = 'error';
+        fState.status = err instanceof Error ? err.message : '加载头像光环失败';
+      } finally {
+        fState.loading = false;
+        renderFrames();
+      }
+    }
+
+    root.addEventListener('click', async (ev) => {
+      const btn = ev.target instanceof Element ? ev.target.closest('[data-vr-equip-frame]') : null;
+      if (!btn || fState.busy) return;
+      const targetId = btn.getAttribute('data-vr-equip-frame') || null;
+      fState.busy = true;
+      fState.status = null;
+      renderFrames();
+      try {
+        const res = await apiJson('/api/player-profile/avatar/frame', {
+          method: 'PUT',
+          body: JSON.stringify({ frameId: targetId }),
+        });
+        fState.equippedFrameId = res.equippedFrameId || null;
+        fState.frames = Array.isArray(res.frames) ? res.frames : fState.frames;
+        if (typeof window.__REELAX_SYNC_AVATAR_IDENTITY__ === 'function' && res.identity) {
+          try { window.__REELAX_SYNC_AVATAR_IDENTITY__(res); } catch {}
+        }
+        fState.statusKind = 'success';
+        fState.status = targetId ? '头像光环边框已更新并全局生效！' : '已卸下头像光环边框。';
+      } catch (err) {
+        fState.statusKind = 'error';
+        fState.status = err instanceof Error ? err.message : '切换失败，请重试。';
+      } finally {
+        fState.busy = false;
+        renderFrames();
+      }
+    });
+
+    void loadFrames();
+    return root;
+  }
+
   let mountScheduled = false;
 
   function ensureMounted() {
@@ -514,15 +636,24 @@
     if (!titleEl) return;
     const section = titleEl.closest('section.profile-editor-section');
     if (!section) return;
-    if (section.querySelector(`#${PANEL_ID}`)) return;
+    if (section.querySelector(`#${PANEL_ID}`)) {
+      if (!section.querySelector(`#${FRAME_PANEL_ID}`)) {
+        const existingPanel = section.querySelector(`#${PANEL_ID}`);
+        existingPanel.insertAdjacentElement('afterend', createFramePanel());
+      }
+      return;
+    }
 
     injectStyles();
     const panel = createPanel();
+    const framePanel = createFramePanel();
     const heading = section.querySelector('.profile-editor-section-heading');
     if (heading && heading.parentNode === section) {
       heading.insertAdjacentElement('afterend', panel);
+      panel.insertAdjacentElement('afterend', framePanel);
     } else {
-      section.insertBefore(panel, section.firstChild);
+      section.insertBefore(framePanel, section.firstChild);
+      section.insertBefore(panel, framePanel);
     }
 
     // When user saves a built-in avatar in the same section, refresh our active badge cleanly
@@ -546,10 +677,10 @@
 
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
-      if (m.target instanceof Element && m.target.closest(`#${PANEL_ID}`)) {
+      if (m.target instanceof Element && (m.target.closest(`#${PANEL_ID}`) || m.target.closest(`#${FRAME_PANEL_ID}`))) {
         continue;
       }
-      if (document.getElementById('avatar-editor-title') && !document.getElementById(PANEL_ID)) {
+      if (document.getElementById('avatar-editor-title') && (!document.getElementById(PANEL_ID) || !document.getElementById(FRAME_PANEL_ID))) {
         scheduleMount();
         return;
       }

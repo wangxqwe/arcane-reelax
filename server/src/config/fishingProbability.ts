@@ -85,6 +85,7 @@ export function fishRarityProbabilities(args: {
   baitMultipliers?: Record<string, number>;
   weatherMultipliers?: Record<string, number>;
   adminMultipliers?: Record<string, number>;
+  extraMultipliers?: Record<string, number>;
 }) {
   const minIndex = Math.max(0, args.minRarityIndex);
   const maxIndex = Math.min(RARITY_ORDER.length - 1, args.maxRarityIndex);
@@ -95,7 +96,8 @@ export function fishRarityProbabilities(args: {
     const baitMultiplier = args.baitMultipliers?.[rarity] ?? 1;
     const weatherMultiplier = args.weatherMultipliers?.[rarity] ?? 1;
     const adminMultiplier = args.adminMultipliers?.[rarity] ?? 1;
-    const combinedMultiplier = Math.max(0, baitMultiplier + weatherMultiplier + adminMultiplier - 2);
+    const extraMultiplier = Math.max(0, Number(args.extraMultipliers?.[rarity] ?? 1));
+    const combinedMultiplier = Math.max(0, baitMultiplier + weatherMultiplier + adminMultiplier - 2) * extraMultiplier;
     const sensitivity = definition.luckSensitivity + (sensitivityBonuses[rarity] ?? 0);
     return { rarity, weight: definition.baseWeight * (1 + (effectiveLuck / 100) * sensitivity) * combinedMultiplier };
   });

@@ -3637,3 +3637,53 @@ CREATE TABLE IF NOT EXISTS public.player_custom_avatars (
 );
 
 CREATE INDEX IF NOT EXISTS player_custom_avatars_player_idx ON public.player_custom_avatars USING btree (player_id);
+
+--
+-- Void Tidal Rift & Avatar Halo Frames tables
+--
+
+CREATE TABLE IF NOT EXISTS public.player_rift_state (
+    player_id uuid NOT NULL,
+    active_depth integer DEFAULT 0 NOT NULL,
+    stardust bigint DEFAULT 0 NOT NULL,
+    mythic_pity integer DEFAULT 0 NOT NULL,
+    exotic_pity integer DEFAULT 0 NOT NULL,
+    arcane_pity integer DEFAULT 0 NOT NULL,
+    equipped_avatar_frame character varying(32),
+    unlocked_avatar_frames jsonb DEFAULT '[]'::jsonb NOT NULL,
+    sovereign_frame_ends_at timestamp without time zone,
+    updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    CONSTRAINT player_rift_state_pkey PRIMARY KEY (player_id),
+    CONSTRAINT player_rift_state_player_id_players_id_fk FOREIGN KEY (player_id) REFERENCES public.players(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS public.player_rift_fish (
+    player_id uuid NOT NULL,
+    fish_id character varying(32) NOT NULL,
+    quantity bigint DEFAULT 0 NOT NULL,
+    total_caught bigint DEFAULT 0 NOT NULL,
+    best_weight_grams integer DEFAULT 0 NOT NULL,
+    best_tier character varying(24) DEFAULT 'normal'::character varying NOT NULL,
+    is_locked boolean DEFAULT false NOT NULL,
+    first_caught_at timestamp without time zone DEFAULT now() NOT NULL,
+    last_caught_at timestamp without time zone DEFAULT now() NOT NULL,
+    CONSTRAINT player_rift_fish_player_id_fish_id_pk PRIMARY KEY (player_id, fish_id),
+    CONSTRAINT player_rift_fish_player_id_players_id_fk FOREIGN KEY (player_id) REFERENCES public.players(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS player_rift_fish_player_idx ON public.player_rift_fish USING btree (player_id);
+
+CREATE TABLE IF NOT EXISTS public.player_rift_weekly (
+    week_key character varying(16) NOT NULL,
+    player_id uuid NOT NULL,
+    score bigint DEFAULT 0 NOT NULL,
+    casts integer DEFAULT 0 NOT NULL,
+    claimed_milestones jsonb DEFAULT '[]'::jsonb NOT NULL,
+    shop_purchases jsonb DEFAULT '{}'::jsonb NOT NULL,
+    reward_settled boolean DEFAULT false NOT NULL,
+    updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    CONSTRAINT player_rift_weekly_week_key_player_id_pk PRIMARY KEY (week_key, player_id),
+    CONSTRAINT player_rift_weekly_player_id_players_id_fk FOREIGN KEY (player_id) REFERENCES public.players(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS player_rift_weekly_rank_idx ON public.player_rift_weekly USING btree (week_key, score DESC);

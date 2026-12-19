@@ -37,4 +37,31 @@ describe('live fishing probability parity', () => {
     expect(rollFishQuantity('common', 5_807)).toBeGreaterThanOrEqual(1);
     expect(rollFishQuantity('common', 5_807)).toBeLessThanOrEqual(14);
   });
+
+  it('multiplies extraMultipliers cleanly on top of bait+weather multipliers for high rarities', () => {
+    const base = fishRarityProbabilities({
+      minRarityIndex: 1,
+      maxRarityIndex: 8,
+      selectedLuck: 10_000,
+      baitLuck: 1_000,
+      baitMultipliers: { mythic: 1.5, exotic: 1.5, arcane: 1.5 },
+    });
+    const boosted = fishRarityProbabilities({
+      minRarityIndex: 1,
+      maxRarityIndex: 8,
+      selectedLuck: 10_000,
+      baitLuck: 1_000,
+      baitMultipliers: { mythic: 1.5, exotic: 1.5, arcane: 1.5 },
+      extraMultipliers: { legendary: 1.2, mythic: 1.2, exotic: 1.2, arcane: 1.2 },
+    });
+    const baseExotic = base.find((x) => x.rarity === 'exotic')!.probability;
+    const boostedExotic = boosted.find((x) => x.rarity === 'exotic')!.probability;
+    const baseArcane = base.find((x) => x.rarity === 'arcane')!.probability;
+    const boostedArcane = boosted.find((x) => x.rarity === 'arcane')!.probability;
+    // Since high rarities are a small share of total weight, +20% weight should yield ~+19-20% actual probability
+    expect(boostedExotic / baseExotic).toBeGreaterThan(1.18);
+    expect(boostedExotic / baseExotic).toBeLessThan(1.21);
+    expect(boostedArcane / baseArcane).toBeGreaterThan(1.18);
+    expect(boostedArcane / baseArcane).toBeLessThan(1.21);
+  });
 });
