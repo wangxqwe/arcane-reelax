@@ -453,8 +453,9 @@ export async function registerContentRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get('/api/meta/frontend-release', async () => {
+  app.get('/api/meta/frontend-release', async (_req, reply) => {
     const cfg = await loadReleaseNoticeConfig();
+    reply.header('Cache-Control', 'no-store');
     return {
       version: cfg.version,
       latestVersion: cfg.version,

@@ -402,6 +402,7 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   const [sameIpWhitelistText, setSameIpWhitelistText] = useState('');
   const [levelStatPtsInput, setLevelStatPtsInput] = useState<string>('3');
   const [appVersionInput, setAppVersionInput] = useState<string>('0.26.1');
+  const [savedAppVersion, setSavedAppVersion] = useState<string>('0.26.1');
   const [qqEnabled, setQqEnabled] = useState(true);
   const [qqText, setQqText] = useState('');
   const [qqCount, setQqCount] = useState(0);
@@ -419,7 +420,13 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   useEffect(() => {
     loadQq();
     apiGet<any>('/api/admin/release-notice')
-      .then((rn) => { if (rn?.config?.version) setAppVersionInput(String(rn.config.version)); })
+      .then((rn) => {
+        if (rn?.config?.version) {
+          const ver = String(rn.config.version);
+          setAppVersionInput(ver);
+          setSavedAppVersion(ver);
+        }
+      })
       .catch(() => {});
   }, []);
   const saveQq = async (mode: 'replace' | 'append' | 'remove', overrideText?: string, overrideEnabled?: boolean) => {
@@ -522,9 +529,10 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
           <button className="primary-button" type="button" onClick={async () => {
             await saveStructured('site.branding', { appName: branding.appName ?? '' });
             const ver = appVersionInput.trim();
-            if (ver) {
+            if (ver && ver !== savedAppVersion) {
               await apiPut('/api/admin/release-notice', { version: ver });
-              toast(`站点配置与版本号（${ver}）已保存`);
+              setSavedAppVersion(ver);
+              toast(`站点配置与版本号（${ver}）已保存（如需推送新版内容请在「公告」页同步更新日志）`);
             }
           }}>保存站点配置</button>
         </div>

@@ -917,6 +917,101 @@
     }
   }
 
+  const RN_SEEN_KEY = 'reelax:seen-release-notice';
+  const RN_DISMISSED_KEY = 'reelax:dismissed-release-toast';
+  const RN_MODAL_ID = 'rn-release-modal';
+  const RN_TOAST_ID = 'rn-update-toast';
+  const seenReleaseVersions = new Set();
+  const dismissedToastKeys = new Set();
+  let initialReleaseVersion = null;
+  let initialReleaseUpdatedAt = null;
+  let initialReleaseUpdatedAtMs = 0;
+  let currentReleaseData = null;
+  let pendingRemoteUpdate = false;
+  let releaseFetchInFlight = false;
+
+  function parseReleaseTimeMs(value) {
+    if (!value) return 0;
+    const ms = Date.parse(String(value));
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function makeReleaseToastKey(data) {
+    return `${String(data?.version || '')}:${String(data?.updatedAt || '')}`;
+  }
+
+  function isNoticeSeen(version) {
+    const ver = String(version || '').trim();
+    if (!ver) return true;
+    if (seenReleaseVersions.has(ver)) return true;
+    try {
+      const stored = window.localStorage.getItem(RN_SEEN_KEY) || '';
+      if (stored === ver) {
+        seenReleaseVersions.add(ver);
+        return true;
+      }
+    } catch {
+      // ignore storage errors (private mode / webview restrictions)
+    }
+    return false;
+  }
+
+  function markNoticeSeen(version) {
+    const ver = String(version || '').trim();
+    if (!ver) return;
+    seenReleaseVersions.add(ver);
+    try { window.localStorage.setItem(RN_SEEN_KEY, ver); } catch {}
+  }
+
+  function isToastDismissed(key) {
+    if (!key) return true;
+    if (dismissedToastKeys.has(key)) return true;
+    try {
+      const stored = window.localStorage.getItem(RN_DISMISSED_KEY) || '';
+      if (stored === key) {
+        dismissedToastKeys.add(key);
+        return true;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return false;
+  }
+
+  function markToastDismissed(key) {
+    if (!key) return;
+    dismissedToastKeys.add(key);
+    try { window.localStorage.setItem(RN_DISMISSED_KEY, key); } catch {}
+  }
+
+  function isAuthPathname() {
+    return /^\/(login|register|forgot-password|reset-password)/i.test(window.location.pathname);
+  }
+
+  function shouldShowReleaseNoticeModal(data) {
+    if (!data || !data.popupEnabled || !data.version) return false;
+    if (pendingRemoteUpdate) return false;
+    if (isAuthPathname()) return false;
+    if (document.getElementById(RN_MODAL_ID)) return false;
+    return !isNoticeSeen(data.version);
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === RN_SEEN_KEY && e.newValue) {
+      seenReleaseVersions.add(e.newValue);
+      const modal = document.getElementById(RN_MODAL_ID);
+      if (modal && modal.getAttribute('data-rn-mode') === 'notice' && modal.getAttribute('data-rn-ver') === e.newValue) {
+        modal.remove();
+      }
+    } else if (e.key === RN_DISMISSED_KEY && e.newValue) {
+      dismissedToastKeys.add(e.newValue);
+      const toast = document.getElementById(RN_TOAST_ID);
+      if (toast && toast.getAttribute('data-rn-key') === e.newValue) {
+        toast.remove();
+      }
+    }
+  });
+
   let ensureScheduled = false;
   function scheduleEnsureEventsTab() {
     if (ensureScheduled) return;
@@ -934,10 +1029,8 @@
       if (currentReleaseData?.version) {
         syncDisplayedAppVersion(currentReleaseData.version);
       }
-      if (currentReleaseData?.popupEnabled && !document.getElementById(RN_MODAL_ID) && !/^\/(login|register|forgot-password|reset-password)/i.test(window.location.pathname)) {
-        let seen = '';
-        try { seen = window.localStorage.getItem(RN_SEEN_KEY) || ''; } catch {}
-        if (seen !== currentReleaseData.version) showReleaseModal(currentReleaseData, false);
+      if (shouldShowReleaseNoticeModal(currentReleaseData)) {
+        showReleaseModal(currentReleaseData, false);
       }
     });
   }
@@ -1089,14 +1182,6 @@
   fetchReleaseNotice(true);
 
   // ============ Release Notice Popup & Online Update Prompt ============
-  const RN_SEEN_KEY = 'reelax:seen-release-notice';
-  const RN_MODAL_ID = 'rn-release-modal';
-  const RN_TOAST_ID = 'rn-update-toast';
-  let initialReleaseVersion = null;
-  let initialReleaseUpdatedAt = null;
-  let dismissedOptionalKey = null;
-  let currentReleaseData = null;
-
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       fetchReleaseNotice(false);
@@ -1160,11 +1245,15 @@
 
     if (isRequiredUpdate) {
       backdrop.querySelector('[data-rn-reload]')?.addEventListener('click', () => {
+        markToastDismissed(makeReleaseToastKey(data));
         window.location.reload();
       });
     } else {
       const closeAndMarkSeen = () => {
-        try { window.localStorage.setItem(RN_SEEN_KEY, String(data.version || '')); } catch {}
+        markNoticeSeen(data.version);
+        markToastDismissed(makeReleaseToastKey(data));
+        const toast = document.getElementById(RN_TOAST_ID);
+        if (toast) toast.remove();
         backdrop.remove();
       };
       backdrop.querySelector('[data-rn-ack]')?.addEventListener('click', closeAndMarkSeen);
@@ -1176,8 +1265,10 @@
   }
 
   function showOptionalUpdateToast(data) {
-    const key = `${data.version || ''}:${data.updatedAt || ''}`;
-    if (dismissedOptionalKey === key) return;
+    const key = makeReleaseToastKey(data);
+    if (isToastDismissed(key)) return;
+    const modal = document.getElementById(RN_MODAL_ID);
+    if (modal && modal.getAttribute('data-rn-ver') === String(data.version || '')) return;
     let el = document.getElementById(RN_TOAST_ID);
     if (el && el.getAttribute('data-rn-key') === key) return;
     if (el) el.remove();
@@ -1205,11 +1296,12 @@
     document.body.appendChild(el);
     el.querySelectorAll('[data-rn-dismiss]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        dismissedOptionalKey = key;
+        markToastDismissed(key);
         el.remove();
       });
     });
     el.querySelector('[data-rn-reload]')?.addEventListener('click', () => {
+      markToastDismissed(key);
       window.location.reload();
     });
   }
@@ -1230,6 +1322,8 @@
   }
 
   async function fetchReleaseNotice(isInitial) {
+    if (releaseFetchInFlight) return;
+    releaseFetchInFlight = true;
     try {
       const res = await fetch('/api/meta/frontend-release', { cache: 'no-store', credentials: 'include' });
       if (!res.ok) return;
@@ -1238,38 +1332,45 @@
       currentReleaseData = data;
       syncDisplayedAppVersion(data.version);
 
+      const remoteUpdatedAt = String(data.updatedAt || '');
+      const remoteUpdatedAtMs = parseReleaseTimeMs(remoteUpdatedAt);
+
       if (initialReleaseVersion === null) {
         initialReleaseVersion = data.version;
-        initialReleaseUpdatedAt = String(data.updatedAt || '');
+        initialReleaseUpdatedAt = remoteUpdatedAt;
+        initialReleaseUpdatedAtMs = remoteUpdatedAtMs;
       }
 
-      const isAuthPage = /^\/(login|register|forgot-password|reset-password)/i.test(window.location.pathname);
+      // 1. Online update prompt when server version changes or updatedAt strictly advances
+      const versionChanged = data.version !== initialReleaseVersion;
+      const updatedAtAdvanced = remoteUpdatedAtMs > 0
+        ? (initialReleaseUpdatedAtMs > 0 ? remoteUpdatedAtMs > initialReleaseUpdatedAtMs : true)
+        : (initialReleaseUpdatedAt !== null && remoteUpdatedAt !== '' && remoteUpdatedAt !== initialReleaseUpdatedAt);
+      const hasRemoteChange = versionChanged || updatedAtAdvanced;
 
-      // 1. Online update prompt when server version or updatedAt changes while player is already online
-      const hasRemoteChange = (data.version !== initialReleaseVersion)
-        || (initialReleaseUpdatedAt !== null && String(data.updatedAt || '') !== initialReleaseUpdatedAt);
       if (!isInitial && hasRemoteChange) {
         if (data.updatePolicy === 'required') {
+          pendingRemoteUpdate = true;
           const toast = document.getElementById(RN_TOAST_ID);
           if (toast) toast.remove();
           showReleaseModal(data, true);
           return;
         }
         if (data.updatePolicy === 'optional') {
+          pendingRemoteUpdate = true;
           showOptionalUpdateToast(data);
+          return;
         }
       }
 
-      // 2. Post-login update announcement popup (once per version per browser)
-      if (!isAuthPage && data.popupEnabled) {
-        let seen = '';
-        try { seen = window.localStorage.getItem(RN_SEEN_KEY) || ''; } catch {}
-        if (seen !== data.version) {
-          showReleaseModal(data, false);
-        }
+      // 2. Post-login update announcement popup (once per version per browser, with in-memory fallback)
+      if (shouldShowReleaseNoticeModal(data)) {
+        showReleaseModal(data, false);
       }
     } catch {
       // ignore
+    } finally {
+      releaseFetchInFlight = false;
     }
   }
 })();

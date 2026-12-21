@@ -10,7 +10,7 @@ index = index.replace(/<link rel="canonical"[^>]*>/i, '');
 index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', 'index-barter-lock-82627974d0c8.js?v=20261219-2');
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261215-1"></script>\n</body>');
 if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261219-3" />\n</head>');
-if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261219-1"></script>\n</body>');
+if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261221-1"></script>\n</body>');
 if (!index.includes('/crystal-exchange.js')) index = index.replace('</body>', '  <script src="/crystal-exchange.js?v=20261214-1"></script>\n</body>');
 if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/bait-workshop.js')) index = index.replace('</body>', '  <script src="/bait-workshop.js?v=20261219-1"></script>\n</body>');

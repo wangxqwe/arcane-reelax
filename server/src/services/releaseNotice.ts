@@ -37,11 +37,29 @@ export const DEFAULT_RELEASE_NOTICE_CONFIG: ReleaseNoticeConfig = {
   updatedAt: '2026-12-11T00:00:00.000Z',
 };
 
-let cachedConfig: { value: ReleaseNoticeConfig; expiresAt: number } | null = null;
-const CACHE_TTL_MS = 10_000;
-
 export function invalidateReleaseNoticeCache() {
-  cachedConfig = null;
+  // No-op: release notice is read directly from global_settings by primary key
+  // so multi-worker deployments never serve stale/flapping updatedAt values.
+}
+
+function isSameReleaseNoticeContent(a: ReleaseNoticeConfig, b: ReleaseNoticeConfig): boolean {
+  if (
+    a.version !== b.version
+    || a.releasedAt !== b.releasedAt
+    || a.title !== b.title
+    || a.summary !== b.summary
+    || a.updatePolicy !== b.updatePolicy
+    || a.popupEnabled !== b.popupEnabled
+    || a.changes.length !== b.changes.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.changes.length; i += 1) {
+    if (a.changes[i]!.kind !== b.changes[i]!.kind || a.changes[i]!.description !== b.changes[i]!.description) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function normalizeReleaseNoticeConfig(raw: any): ReleaseNoticeConfig {
@@ -92,28 +110,27 @@ export function normalizeReleaseNoticeConfig(raw: any): ReleaseNoticeConfig {
 }
 
 export async function loadReleaseNoticeConfig(conn: any = db): Promise<ReleaseNoticeConfig> {
-  const now = Date.now();
-  if (conn === db && cachedConfig && cachedConfig.expiresAt > now) {
-    return cachedConfig.value;
-  }
   const row = (await conn
     .select()
     .from(schema.globalSettings)
     .where(eq(schema.globalSettings.key, RELEASE_NOTICE_CONFIG_KEY)))[0];
-  const cfg = normalizeReleaseNoticeConfig(row?.value);
-  if (conn === db) {
-    cachedConfig = { value: cfg, expiresAt: now + CACHE_TTL_MS };
-  }
-  return cfg;
+  return normalizeReleaseNoticeConfig(row?.value);
 }
 
 export async function saveReleaseNoticeConfig(patch: any, conn: any = db): Promise<ReleaseNoticeConfig> {
   const prev = await loadReleaseNoticeConfig(conn);
-  const next = normalizeReleaseNoticeConfig({
+  const candidate = normalizeReleaseNoticeConfig({
     ...prev,
     ...(patch && typeof patch === 'object' ? patch : {}),
-    updatedAt: new Date().toISOString(),
+    updatedAt: prev.updatedAt,
   });
+  if (isSameReleaseNoticeContent(prev, candidate)) {
+    return prev;
+  }
+  const next: ReleaseNoticeConfig = {
+    ...candidate,
+    updatedAt: new Date().toISOString(),
+  };
   await conn
     .insert(schema.globalSettings)
     .values({ key: RELEASE_NOTICE_CONFIG_KEY, value: next })
