@@ -20,6 +20,11 @@ import {
 import { activeGlobalBuff, describeGlobalBuff, globalBuffSelection } from '../services/eventBuffs.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
+  loadPlayerReincarnationEffects,
+  rollDailyCheckInTalentArtifacts,
+  rollDailyCheckInTalentFish,
+} from '../services/reincarnationTalents.js';
+import {
   breakdownFishToEssence,
   craftSpecialBait,
   equipSpecialBait,
@@ -1115,7 +1120,7 @@ export async function registerShopRoutes(app: FastifyInstance) {
 
   app.post('/api/daily-check-in/claim', async (req, reply) => {
     const player = await requireAuth(req, reply);
-    const { claim, chestBalance } = await withPlayerLock(player.id, async (tx) => {
+    const { claim, chestBalance, talentRewards } = await withPlayerLock(player.id, async (tx) => {
     const today = chinaDate();
     const rows = await tx.select().from(schema.dailyCheckIns).where(eq(schema.dailyCheckIns.playerId, player.id)).orderBy(desc(schema.dailyCheckIns.claimedAt));
     const last = rows[0];
@@ -1148,18 +1153,84 @@ export async function registerShopRoutes(app: FastifyInstance) {
         .onConflictDoUpdate({ target: [schema.playerChests.playerId, schema.playerChests.chestId], set: { quantity: sql`${schema.playerChests.quantity} + ${reward.chest.quantity}` } });
       chestBalance = (await tx.select().from(schema.playerChests).where(and(eq(schema.playerChests.playerId, player.id), eq(schema.playerChests.chestId, reward.chest.definitionId))))[0];
     }
-    await tx.update(schema.players).set({
+    const [updatedPlayer] = await tx.update(schema.players).set({
       gold: sql`${schema.players.gold} + ${reward.gold}`,
       relics: sql`${schema.players.relics} + ${reward.relics}`,
       fragments: sql`${schema.players.fragments} + ${reward.fragments}`,
-    }).where(eq(schema.players.id, player.id));
-    return { claim, chestBalance };
+    }).where(eq(schema.players.id, player.id)).returning({ currentBiomeId: schema.players.currentBiomeId });
+
+    // Reincarnation talents: 每日鱼礼 (signin_fish) & 每日祈愿 (signin_artifact)
+    const reincEffects = await loadPlayerReincarnationEffects(player.id, tx);
+    const signinFishDraws = Math.max(0, Math.floor(Number(reincEffects.signin_fish ?? 0)));
+    const signinArtifactDraws = Math.max(0, Math.floor(Number(reincEffects.signin_artifact ?? 0)));
+    const bonusFish: Array<{ fishId: string; name: string; rarity: string; quantity: number }> = [];
+    const bonusArtifacts: Array<{ artifactId: string; name: string; levelsGained: number; newLevel: number }> = [];
+
+    if (signinFishDraws > 0) {
+      const currentBiomeId = updatedPlayer?.currentBiomeId ?? player.currentBiomeId ?? 'b_001';
+      const biomeFish: Array<typeof schema.fish.$inferSelect> = await tx.select().from(schema.fish).where(eq(schema.fish.biomeId, currentBiomeId));
+      const rolledFish = rollDailyCheckInTalentFish(biomeFish, signinFishDraws);
+      const countByFish = new Map<string, { fish: typeof schema.fish.$inferSelect; qty: number }>();
+      for (const f of rolledFish) {
+        const entry = countByFish.get(f.id) ?? { fish: f, qty: 0 };
+        entry.qty += 1;
+        countByFish.set(f.id, entry);
+      }
+      for (const { fish: f, qty } of countByFish.values()) {
+        // 赠鱼不计入亲自钓获数量（totalCaught 保持 0 / 不自增）
+        await tx.insert(schema.playerInventoryFish).values({
+          playerId: player.id,
+          fishId: f.id,
+          quantity: qty,
+          totalCaught: 0,
+        }).onConflictDoUpdate({
+          target: [schema.playerInventoryFish.playerId, schema.playerInventoryFish.fishId],
+          set: { quantity: sql`${schema.playerInventoryFish.quantity} + ${qty}` },
+        });
+        bonusFish.push({ fishId: f.id, name: f.name, rarity: f.rarity, quantity: qty });
+      }
+    }
+
+    if (signinArtifactDraws > 0) {
+      const [artifactDefs, ownedArtifacts]: [
+        Array<typeof schema.lighthouseArtifacts.$inferSelect>,
+        Array<typeof schema.playerArtifacts.$inferSelect>,
+      ] = await Promise.all([
+        tx.select().from(schema.lighthouseArtifacts).where(eq(schema.lighthouseArtifacts.isActive, true)),
+        tx.select().from(schema.playerArtifacts).where(eq(schema.playerArtifacts.playerId, player.id)),
+      ]);
+      const ownedMap = new Map<string, number>(ownedArtifacts.map((row) => [row.artifactId, Number(row.level ?? 0)]));
+      const rolledArtifacts = rollDailyCheckInTalentArtifacts(artifactDefs, ownedMap, signinArtifactDraws);
+      const gainedByArtifact = new Map<string, { artifact: typeof schema.lighthouseArtifacts.$inferSelect; levelsGained: number; newLevel: number }>();
+      for (const item of rolledArtifacts) {
+        const prev = gainedByArtifact.get(item.artifact.id);
+        gainedByArtifact.set(item.artifact.id, {
+          artifact: item.artifact,
+          levelsGained: (prev?.levelsGained ?? 0) + 1,
+          newLevel: item.newLevel,
+        });
+      }
+      for (const { artifact, levelsGained, newLevel } of gainedByArtifact.values()) {
+        await tx.insert(schema.playerArtifacts).values({
+          playerId: player.id,
+          artifactId: artifact.id,
+          level: newLevel,
+        }).onConflictDoUpdate({
+          target: [schema.playerArtifacts.playerId, schema.playerArtifacts.artifactId],
+          set: { level: newLevel },
+        });
+        bonusArtifacts.push({ artifactId: artifact.id, name: artifact.name, levelsGained, newLevel });
+      }
+    }
+
+    return { claim, chestBalance, talentRewards: { fish: bonusFish, artifacts: bonusArtifacts } };
     });
 
     return {
       claim,
       balances: await balancesOf(player.id),
       chestBalance: chestBalance ? { chestId: chestBalance.chestId, quantity: chestBalance.quantity } : null,
+      talentRewards,
       state: await dailyCheckInState(player.id),
       serverTime: new Date().toISOString(),
     };

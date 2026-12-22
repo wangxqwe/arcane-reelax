@@ -18,6 +18,7 @@ import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
 import { formatTitlePublic } from '../services/titles.js';
 import { CROSS_BIOME_XP_TIERS, getCrossBiomeXpTier, getCrossBiomeXpCost, computeExtendedCrossBiomeEndsAt, computePartyBoatBonusBasisPoints, isPartyBoatJoinablePublic } from '../services/partyBoatCrossBiome.js';
+import { computePartyFleetXpBonusBasisPoints, loadPlayersReincarnationEffectsMap } from '../services/reincarnationTalents.js';
 
 export async function registerSocialRoutes(app: FastifyInstance) {
   // ============ GUILDS ============
@@ -2370,7 +2371,7 @@ async function currentCrowdfunding(boatId: string) {
 async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, defs: (typeof schema.boatDefinitions.$inferSelect)[], currentPlayerId: string) {
   const memberRows = await db.select().from(schema.partyBoatMembers).where(eq(schema.partyBoatMembers.boatId, boat.id));
   const memberIds = memberRows.map((m) => m.playerId);
-  const [allPlayers, titleRows, runningRuns, reincMap, crewFrameMap] = await Promise.all([
+  const [allPlayers, titleRows, runningRuns, reincMap, crewFrameMap, crewEffectsMap] = await Promise.all([
     memberIds.length ? db.select().from(schema.players).where(inArray(schema.players.id, memberIds)) : Promise.resolve([]),
     db.select().from(schema.titles),
     memberIds.length
@@ -2384,6 +2385,7 @@ async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, de
       : Promise.resolve([]),
     loadReincarnationRoundMap(memberIds),
     loadEquippedAvatarFrameMap(memberIds),
+    loadPlayersReincarnationEffectsMap(memberIds),
   ]);
   const playerMap = new Map(allPlayers.map((player) => [player.id, player]));
   const titleMap = new Map(titleRows.map((title) => [title.id, title]));
@@ -2419,13 +2421,19 @@ async function buildCrewSnapshot(boat: typeof schema.partyBoats.$inferSelect, de
     };
   }).filter(Boolean).sort((a: any, b: any) => (a.role === 'captain' ? -1 : b.role === 'captain' ? 1 : a.identity.publicId - b.identity.publicId));
   const isCrossBiomeXpActive = status === 'active' && !!boat.crossBiomeXpEndsAt && boat.crossBiomeXpEndsAt > new Date();
+  const effectiveMembers = status === 'active'
+    ? (isCrossBiomeXpActive ? allPlayers : allPlayers.filter((p) => p.currentBiomeId === boat.biomeId))
+    : [];
   const effectiveCrewCount = status === 'active'
-    ? (isCrossBiomeXpActive ? members.length : members.filter((m: any) => m.currentBiomeId === boat.biomeId).length)
+    ? effectiveMembers.length
     : 1;
   const capacity = def?.capacity ?? 3;
   const maxBonusBp = def?.crewExperienceBonusBasisPoints ?? (Math.max(1, capacity - 1) * 500);
+  const fleetXpBonusBp = status === 'active'
+    ? computePartyFleetXpBonusBasisPoints(effectiveMembers.map((p) => crewEffectsMap.get(p.id)))
+    : 0;
   const partyBonusBasisPoints = status === 'active'
-    ? computePartyBoatBonusBasisPoints(effectiveCrewCount, capacity, maxBonusBp)
+    ? computePartyBoatBonusBasisPoints(effectiveCrewCount, capacity, maxBonusBp) + fleetXpBonusBp
     : 0;
   return {
     id: boat.id,

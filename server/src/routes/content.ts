@@ -17,6 +17,7 @@ import { withPlayerLock } from '../services/playerLock.js';
 import { settleAllRunsTx, buildFishingState, summarizeSettlement, startFishingRunTx } from './fishing.js';
 import { syncAchievementProgress } from '../services/achievements.js';
 import { computeRareFishHardPity, loadPityReductionPercent, loadPlayerPityState } from '../services/rareFishPity.js';
+import { loadPlayerReincarnationEffects } from '../services/reincarnationTalents.js';
 import { getCustomAvatarImage, isCustomAvatarId } from '../services/customAvatar.js';
 
 let bootstrapCache: { expiresAt: number; json: string; gz: Buffer; etag: string } | null = null;
@@ -670,12 +671,13 @@ export async function registerContentRoutes(app: FastifyInstance) {
       byMode.set(mode, entry);
     }
 
-    const [playerCtx, biomeWeather, baitRows, storedPity, pityReductionPercent] = await Promise.all([
+    const [playerCtx, biomeWeather, baitRows, storedPity, pityReductionPercent, reincEffects] = await Promise.all([
       loadPlayerContext(player.id),
       getWeatherForBiome(player.currentBiomeId),
       db.select().from(schema.baits).where(eq(schema.baits.id, player.selectedBaitId)),
       loadPlayerPityState(player.id),
       loadPityReductionPercent(player.id),
+      loadPlayerReincarnationEffects(player.id),
     ]);
     const activeWeatherDef = weatherDefs.find((w) => w.id === biomeWeather.weather.id) ?? null;
     const pityCalc = computeRareFishHardPity({
@@ -683,6 +685,8 @@ export async function registerContentRoutes(app: FastifyInstance) {
       bait: baitRows[0] ?? null,
       weather: activeWeatherDef,
       pityReductionPercent,
+      exoticLuckCap: Number(reincEffects.strange_luck_cap ?? 50_000) || 50_000,
+      arcaneLuckCap: Number(reincEffects.mystery_luck_cap ?? 50_000) || 50_000,
     });
     const finalExoticDry = storedPity.exoticCurrentDryCasts;
     const finalExoticMax = Math.max(storedPity.exoticMaxDryCasts, finalExoticDry);

@@ -26,7 +26,7 @@ import { parseOffsetCursor, finalizePage } from '../util/pagination.js';
 import { ARCANE_CHEST_HARD_PITY, RARITY_ORDER } from '../constants.js';
 import { randomUUID } from 'node:crypto';
 import { gearSellValue, gearStatsAtLevel, gearUpgradeCost, gearStatBudget, qualityStarsFor, rollGearStats } from '../services/gearGeneration.js';
-import { reincarnationTalentEffects } from '../services/reincarnationTalents.js';
+import { loadPlayerReincarnationEffects } from '../services/reincarnationTalents.js';
 import { reconcileTitanTiers, planTitanSale, isTitanRarity } from '../services/titanFish.js';
 import {
   extractMagicStoneBonuses,
@@ -61,12 +61,12 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
     }
 
     const { goldEarned, soldQuantity, soldItems } = await withPlayerLock(player.id, async (tx: typeof db) => {
-    const [inventoryRows, titanRows, fishDefs, masteryProtection, reincSettingRow] = await Promise.all([
+    const [inventoryRows, titanRows, fishDefs, masteryProtection, reincEffects] = await Promise.all([
       tx.select().from(schema.playerInventoryFish).where(eq(schema.playerInventoryFish.playerId, player.id)),
       tx.select().from(schema.playerInventoryFishTitanValues).where(eq(schema.playerInventoryFishTitanValues.playerId, player.id)),
       tx.select().from(schema.fish),
       loadFishMasteryProtection(player.id, tx),
-      tx.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `reincarnation:${player.id}`)),
+      loadPlayerReincarnationEffects(player.id, tx),
     ]);
     const titanRowsByFish = new Map<string, Array<{ titanMultiplierUnits: number; quantity: number }>>();
     for (const row of titanRows) {
@@ -74,7 +74,6 @@ export async function registerInventoryRoutes(app: FastifyInstance) {
       list.push({ titanMultiplierUnits: Number(row.titanMultiplierUnits), quantity: Number(row.quantity ?? 0) });
       titanRowsByFish.set(row.fishId, list);
     }
-    const reincEffects = reincarnationTalentEffects(((reincSettingRow[0]?.value as any)?.ranks) ?? { origin: 1 });
     const npcFishPriceMult = 1 + Math.max(0, Number(reincEffects.npc_fish_price ?? 0)) / 100;
     const inventoryMap = new Map(inventoryRows.map((row) => [row.fishId, row]));
     const fishDefMap = new Map(fishDefs.map((fish) => [fish.id, fish]));
@@ -1400,12 +1399,14 @@ export async function loadFishMasteryProtection(playerId: string, conn: typeof d
 }
 
 async function fishInventory(playerId: string) {
-  const [rows, titanRows, fishDefs, masteryProtection] = await Promise.all([
+  const [rows, titanRows, fishDefs, masteryProtection, reincEffects] = await Promise.all([
     db.select().from(schema.playerInventoryFish).where(eq(schema.playerInventoryFish.playerId, playerId)),
     db.select().from(schema.playerInventoryFishTitanValues).where(eq(schema.playerInventoryFishTitanValues.playerId, playerId)),
     db.select().from(schema.fish),
     loadFishMasteryProtection(playerId),
+    loadPlayerReincarnationEffects(playerId),
   ]);
+  const npcFishPriceMult = 1 + Math.max(0, Number(reincEffects.npc_fish_price ?? 0)) / 100;
   const titanRowsByFish = new Map<string, Array<{ titanMultiplierUnits: number; quantity: number }>>();
   for (const row of titanRows) {
     const list = titanRowsByFish.get(row.fishId) ?? [];
@@ -1417,9 +1418,11 @@ async function fishInventory(playerId: string) {
     .filter((row) => row.quantity > 0)
     .map((row) => {
       const def = defMap.get(row.fishId);
-      const sellPrice = def?.sellPrice ?? 0;
+      const baseSellPrice = def?.sellPrice ?? 0;
+      const sellPrice = Math.round(baseSellPrice * npcFishPriceMult);
       const rarity = def?.rarity ?? 'common';
-      const reconciled = reconcileTitanTiers(rarity, row.quantity, titanRowsByFish.get(row.fishId) ?? [], sellPrice);
+      const reconciled = reconcileTitanTiers(rarity, row.quantity, titanRowsByFish.get(row.fishId) ?? [], baseSellPrice);
+      const totalSellValue = Math.round(reconciled.totalSellValue * npcFishPriceMult);
       const isManuallyLocked = Boolean(row.isLocked);
       const isMasteryLocked = masteryProtection.isMasteryLocked(row.fishId);
       return {
@@ -1432,7 +1435,7 @@ async function fishInventory(playerId: string) {
         quantity: row.quantity,
         totalCaught: row.totalCaught,
         sellPrice,
-        totalSellValue: reconciled.totalSellValue,
+        totalSellValue,
         titanValueSummary: reconciled.titanValueSummary,
         isLocked: isManuallyLocked || isMasteryLocked,
         isManuallyLocked,

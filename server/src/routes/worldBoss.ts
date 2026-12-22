@@ -13,6 +13,7 @@ import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
 import { ensureCanonicalTitles, loadEquippedTitleMap } from '../services/titles.js';
+import { loadPlayersReincarnationEffectsMap } from '../services/reincarnationTalents.js';
 
 const ATTACK_COST_GOLD = 5000;
 const ATTACK_COOLDOWN_MS = 30_000;
@@ -637,6 +638,75 @@ export async function joinWorldBossAsBot(
     return true;
   });
   return joined;
+}
+
+export async function tickOfflineWorldBossParticipants(nowMs = Date.now()): Promise<number> {
+  const { session } = await loadOrCreateSession(nowMs);
+  if (!session || (session.status !== 'preparing' && session.status !== 'active')) return 0;
+
+  const offlineRuns = await db.select({ playerId: schema.fishingRuns.playerId })
+    .from(schema.fishingRuns)
+    .where(and(
+      eq(schema.fishingRuns.status, 'running'),
+      eq(schema.fishingRuns.mode, 'offline'),
+    ));
+  const candidateIds = [...new Set(offlineRuns.map((r) => r.playerId))]
+    .filter((pid) => !session.participants[pid]);
+  if (candidateIds.length === 0) return 0;
+
+  const effectsMap = await loadPlayersReincarnationEffectsMap(candidateIds);
+  const eligibleIds = candidateIds.filter((pid) => Number(effectsMap.get(pid)?.offline_boss ?? 0) >= 1);
+  if (eligibleIds.length === 0) return 0;
+
+  const boss = bossForSession(session);
+  const nowDate = new Date(nowMs);
+  const readyEntries: Array<{ playerId: string; selectedStat: StatKey; statValue: number }> = [];
+  for (const pid of eligibleIds) {
+    try {
+      const ctx = await loadPlayerContext(pid);
+      const effectiveStats = worldBossEffectiveStats(ctx, nowDate);
+      if (effectiveStats.endurance < 4_000) continue;
+      let bestStat: StatKey = boss.weaknessStat;
+      let bestScore = -1;
+      for (const stat of ['strength', 'intelligence', 'luck', 'endurance'] as StatKey[]) {
+        const mult = stat === boss.weaknessStat ? 2.0 : stat === boss.defenseStat ? 0.5 : 1.0;
+        const score = Math.max(100, effectiveStats[stat]) * mult;
+        if (score > bestScore) {
+          bestScore = score;
+          bestStat = stat;
+        }
+      }
+      readyEntries.push({
+        playerId: pid,
+        selectedStat: bestStat,
+        statValue: Math.max(100, effectiveStats[bestStat]),
+      });
+    } catch {
+      // skip invalid/deleted players
+    }
+  }
+  if (readyEntries.length === 0) return 0;
+
+  let addedCount = 0;
+  await loadOrCreateSession(nowMs, (state) => {
+    if (state.status !== 'preparing' && state.status !== 'active') return false;
+    let changed = false;
+    for (const entry of readyEntries) {
+      if (state.participants[entry.playerId]) continue;
+      state.participants[entry.playerId] = {
+        selectedStat: entry.selectedStat,
+        statValue: entry.statValue,
+        damage: 0,
+        recentDamage: 0,
+        lastTickMs: Math.max(Date.parse(state.battleAt), nowMs),
+        rewarded: false,
+      };
+      addedCount += 1;
+      changed = true;
+    }
+    return changed;
+  });
+  return addedCount;
 }
 
 export async function registerWorldBossRoutes(app: FastifyInstance) {

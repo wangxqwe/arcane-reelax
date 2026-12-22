@@ -98,7 +98,14 @@ import {
 } from '../services/rareFishPity.js';
 import { isLeaderboardExcluded } from '../services/leaderboardExclusion.js';
 import { recordWeeklyTournamentScoresTx, resolveGroupConfigs, GUILD_TOP_MEMBERS_CAP } from '../services/tournamentScoring.js';
-import { reincarnationTalentEffects } from '../services/reincarnationTalents.js';
+import { computeBiomeNextMasteryTargetFishByRarity } from '../services/mastery.js';
+import {
+  computePartyFleetXpBonusBasisPoints,
+  loadPlayerReincarnationEffects,
+  loadPlayersReincarnationEffectsMap,
+  maybeRerollMasteryTargetFish,
+  reincarnationTalentEffects,
+} from '../services/reincarnationTalents.js';
 import { extractMagicStoneBonuses } from '../services/magicStone.js';
 import { titanMultiplierUnitsFor, titanUnitSellPrice, TITAN_MULTIPLIER_SCALE, toTitanValueEntry } from '../services/titanFish.js';
 
@@ -1016,6 +1023,7 @@ interface BatchRollContext {
   treasureTotemLevel: number;
   guildTotemXpBp: number;
   reincEffects: Record<string, any>;
+  masteryTargetFishByRarity: Map<string, string>;
   artifactDefs: Array<typeof schema.lighthouseArtifacts.$inferSelect>;
   ownedArtifactMap: Map<string, number>;
   existingArtifactIds: Set<string>;
@@ -1161,16 +1169,27 @@ async function loadBatchRollContextTx(
         const boatDef = (await tx.select().from(schema.boatDefinitions).where(eq(schema.boatDefinitions.id, boatRow.boatDefinitionId)))[0];
         const cap = boatDef?.capacity ?? 3;
         const maxBp = boatDef?.crewExperienceBonusBasisPoints ?? (Math.max(1, cap - 1) * 500);
-        const sameBiomeCrewCount = Math.max(1, crewMembers.filter((m: any) => m.currentBiomeId === biomeId).length);
+        const sameBiomeCrew = crewMembers.filter((m: any) => m.currentBiomeId === biomeId);
+        const sameBiomeCrewCount = Math.max(1, sameBiomeCrew.length);
         const crossBiomeCrewCount = Math.max(1, crewMembers.length);
+        const crewEffectsMap = await loadPlayersReincarnationEffectsMap(
+          crewMembers.map((m: any) => m.playerId),
+          tx,
+        );
+        const sameBiomeFleetXpBp = computePartyFleetXpBonusBasisPoints(
+          sameBiomeCrew.map((m: any) => crewEffectsMap.get(m.playerId)),
+        );
+        const crossBiomeFleetXpBp = computePartyFleetXpBonusBasisPoints(
+          crewMembers.map((m: any) => crewEffectsMap.get(m.playerId)),
+        );
         partyBoat = {
           eligible: sameBiome,
           expiresAtMs,
           effectiveCrewCount: sameBiomeCrewCount,
-          partyBonusBasisPoints: computePartyBoatBonusBasisPoints(sameBiomeCrewCount, cap, maxBp),
+          partyBonusBasisPoints: computePartyBoatBonusBasisPoints(sameBiomeCrewCount, cap, maxBp) + sameBiomeFleetXpBp,
           crossBiomeExpiresAtMs,
           crossBiomeCrewCount,
-          crossBiomeBonusBasisPoints: computePartyBoatBonusBasisPoints(crossBiomeCrewCount, cap, maxBp),
+          crossBiomeBonusBasisPoints: computePartyBoatBonusBasisPoints(crossBiomeCrewCount, cap, maxBp) + crossBiomeFleetXpBp,
         };
       }
     }
@@ -1190,6 +1209,30 @@ async function loadBatchRollContextTx(
     playerLevel,
     tx,
   );
+
+  const masteryTargetFishByRarity = new Map<string, string>();
+  if (Number(reincEffects.strange_mastery_reroll ?? 0) > 0 || Number(reincEffects.mystery_mastery_reroll ?? 0) > 0) {
+    const [biomeMasteryTargets, playerMasteryRows] = await Promise.all([
+      tx.select().from(schema.masteryTargets).where(eq(schema.masteryTargets.biomeId, biomeId)),
+      tx.select().from(schema.playerMasteryProgress).where(eq(schema.playerMasteryProgress.playerId, playerId)),
+    ]);
+    const completedTargetIds = new Set<string>(
+      playerMasteryRows.filter((row: any) => Number(row.completedLevel ?? 0) >= 1).map((row: any) => row.targetId),
+    );
+    const fishByRarity = new Map<string, Array<{ id: string }>>([
+      ['exotic', cache.fishByBiomeRarity.get(`${biomeId}:exotic`) ?? []],
+      ['arcane', cache.fishByBiomeRarity.get(`${biomeId}:arcane`) ?? []],
+    ]);
+    for (const [rKey, fid] of computeBiomeNextMasteryTargetFishByRarity({
+      biomeId,
+      targets: biomeMasteryTargets,
+      completedTargetIds,
+      fishByRarity,
+      rarities: ['exotic', 'arcane'],
+    })) {
+      masteryTargetFishByRarity.set(rKey, fid);
+    }
+  }
 
   return {
     playerId,
@@ -1222,6 +1265,7 @@ async function loadBatchRollContextTx(
     treasureTotemLevel,
     guildTotemXpBp,
     reincEffects,
+    masteryTargetFishByRarity,
     artifactDefs,
     ownedArtifactMap,
     existingArtifactIds,
@@ -1585,6 +1629,18 @@ function rollCastInMemory(
       if (nonTarget.length > 0) fishPool = nonTarget;
     }
     fishRow = fishPool[Math.floor(Math.random() * fishPool.length)];
+    // Reincarnation talents: 奇异寻踪 (strange_mastery_reroll) & 奥秘寻踪 (mystery_mastery_reroll)
+    if (!riftEffects && fishRow && (rarity === 'exotic' || rarity === 'arcane')) {
+      const rerolled = maybeRerollMasteryTargetFish({
+        rarity,
+        rolledFish: fishRow,
+        fishPool,
+        masteryTargetFishId: ctx.masteryTargetFishByRarity.get(rarity) ?? null,
+        strangeMasteryRerollPct: Number(reincEffects.strange_mastery_reroll ?? 0),
+        mysteryMasteryRerollPct: Number(reincEffects.mystery_mastery_reroll ?? 0),
+      });
+      fishRow = rerolled.fish;
+    }
     quantity = rollQuantityForRarity(rarity, effectiveStrength, reincEffects as Record<string, any>);
     if (migPhen && migPhen.extraFishChance > 0 && Math.random() < migPhen.extraFishChance) {
       quantity += 1;
@@ -3488,6 +3544,15 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     }
   }
 
+  const [reincEffectsForDisplay, currentWeatherInfo] = await Promise.all([
+    loadPlayerReincarnationEffects(playerId, conn),
+    getWeatherForBiome(playerBiomeRow[0]?.currentBiomeId ?? 'b_001'),
+  ]);
+  const quietMysteryWeightPct =
+    currentWeatherInfo.weather.id !== 'arcane_surge'
+      ? Math.max(0, Number(reincEffectsForDisplay.quiet_mystery_weight ?? 0))
+      : 0;
+
   // 汇总与服务端 rollCastInMemory 完全一致的稀有度权重乘数，供前端「当前鱼获稀有度概率」实时展示
   const rarityWeightMultipliers: Record<string, number> = {};
   if (riftScaledActive) {
@@ -3507,6 +3572,10 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     rarityWeightMultipliers.mythic = rounded;
     rarityWeightMultipliers.exotic = rounded;
     rarityWeightMultipliers.arcane = rounded;
+  }
+  if (quietMysteryWeightPct > 0) {
+    const arcaneMult = (rarityWeightMultipliers.arcane ?? 1) * (1 + quietMysteryWeightPct / 100);
+    rarityWeightMultipliers.arcane = Number(arcaneMult.toFixed(6));
   }
   for (const b of globalBuffs) {
     const { source, displayTag: label } = describeGlobalBuff(b);

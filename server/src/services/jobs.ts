@@ -26,6 +26,7 @@ import { tickEventBuffSchedules } from './eventBuffs.js';
 import { tickGoldenTideRounds } from './goldenTide.js';
 import { tickTrophyFishWeekly } from './trophyFish.js';
 import { tickVoidRiftWeeklySettlement } from './voidRift.js';
+import { tickOfflineWorldBossParticipants } from '../routes/worldBoss.js';
 
 // Scheduled jobs: leaderboard snapshots, tournament finalization, event rotation.
 
@@ -602,6 +603,9 @@ export function startScheduledJobs() {
     try {
       await autoFillSacrificeBeforePersonalTournament(settleArcaneRound);
     } catch (e) { console.error('[job] sacrifice pre-tournament autofill error', e); }
+    try {
+      await tickOfflineWorldBossParticipants();
+    } catch (e) { console.error('[job] offline world boss enroll error', e); }
   };
   startBotSimulation();
   const gearExpiryTick = async () => {

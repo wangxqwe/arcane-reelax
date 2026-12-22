@@ -98,6 +98,37 @@ export function computeCurrentStageMasteryFishIds(input: {
 }
 
 /**
+ * Resolve the current (next incomplete) mastery target fishId for each requested rarity in a single biome.
+ * Falls back to the deterministic uncapped target formula when all seeded rows for that rarity are completed.
+ */
+export function computeBiomeNextMasteryTargetFishByRarity(input: {
+  biomeId: string;
+  targets: MasteryLockTargetInput[];
+  completedTargetIds: Set<string>;
+  fishByRarity: Map<string, Array<{ id: string }>>;
+  rarities?: readonly string[];
+}): Map<string, string> {
+  const out = new Map<string, string>();
+  const targetRarities = input.rarities ?? MASTERY_RARITIES;
+  for (const rarity of targetRarities) {
+    const rows = input.targets
+      .filter((t) => t.biomeId === input.biomeId && t.rarity === rarity)
+      .sort((a, b) => a.levelIndex - b.levelIndex);
+    const nextIncomplete = rows.find((t) => !input.completedTargetIds.has(t.id));
+    if (nextIncomplete) {
+      out.set(rarity, nextIncomplete.fishId);
+      continue;
+    }
+    const fishList = [...(input.fishByRarity.get(rarity) ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+    if (fishList.length > 0) {
+      const completedCount = rows.filter((t) => input.completedTargetIds.has(t.id)).length;
+      out.set(rarity, fishList[completedCount % fishList.length]!.id);
+    }
+  }
+  return out;
+}
+
+/**
  * Return permanent XP and direct gold bonus (in basis points) per completed rarity level.
  * common..legendary grant 50 bp (+0.5%); mythic..arcane grant 100 bp (+1%).
  */
