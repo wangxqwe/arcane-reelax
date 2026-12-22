@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import AdminPlayerAssets from './AdminPlayerAssets';
 import { useEffect, useRef, useState } from 'react';
 import { apiGet, apiPut } from '../lib/api';
 import './admin-player-inspector.css';
@@ -35,11 +37,15 @@ function Breakdown({ value }: { value: unknown }) {
   return <div className="admin-table-wrap"><table className="admin-table inspector-breakdown"><caption>属性组成</caption><thead><tr><th scope="col">来源</th>{STATS.map(([key, name]) => <th scope="col" key={key}>{name}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}><th scope="row">{row.name}</th>{STATS.map(([key]) => <td key={key}>{display(typeof row.values === 'number' ? row.values : row.values?.[key])}</td>)}</tr>)}</tbody></table></div>;
 }
 
-export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: { p: { id: string }; onClose: () => void; onChanged: () => void; toast: (s: string) => void }) {
+type InspectorTab = 'attributes' | 'gear' | 'backpack' | 'titles';
+export default function AdminPlayerInspector({ p, initialTab, onClose, onChanged, toast }: {
+  p: Snapshot['player']; initialTab: InspectorTab; onClose: () => void; onChanged: () => void; toast: (s: string) => void }) {
   const playerId = p.id;
   const dialog = useRef<HTMLDialogElement>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [tab, setTab] = useState<'attributes' | 'gear'>('attributes');
+  const [tab, setTab] = useState<InspectorTab>(initialTab);
+  const assets = tab === 'backpack' || tab === 'titles';
+  const player = assets ? p : snapshot?.player ?? p;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [localToasts, setLocalToasts] = useState<Array<{ id: number; text: string; kind: 'success' | 'error' }>>([]);
@@ -57,7 +63,7 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
   const [filter, setFilter] = useState('all');
   const [reason, setReason] = useState('');
   const generation = useRef(0);
-  const dirty = !!snapshot && (tab === 'attributes' ? JSON.stringify(values) !== JSON.stringify(snapshot.attributes.values) : !!draft && JSON.stringify(draft) !== JSON.stringify(snapshot.gear.items.find(item => item.id === selectedId)));
+  const dirty = !assets && !!snapshot && (tab === 'attributes' ? JSON.stringify(values) !== JSON.stringify(snapshot.attributes.values) : !!draft && JSON.stringify(draft) !== JSON.stringify(snapshot.gear.items.find(item => item.id === selectedId)));
   const close = () => { if (!saving && (!dirty || confirm('有尚未保存的修改，确认关闭？'))) onClose(); };
   const load = async (preferredId = selectedId) => {
     const requestId = ++generation.current;
@@ -72,8 +78,8 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
     } catch (e) { if (requestId === generation.current) { pushLocalToast(message(e), 'error'); setSnapshot(null); setValues(null); setDraft(null); } return false; }
     finally { if (requestId === generation.current) setLoading(false); }
   };
-  useEffect(() => { const previous = document.activeElement as HTMLElement | null; dialog.current?.showModal(); const original = document.body.style.overflow; document.body.style.overflow = 'hidden'; void load(''); return () => { generation.current++; document.body.style.overflow = original; previous?.focus(); }; }, [playerId]);
-  const changeTab = (next: typeof tab) => { if (next === tab || saving) return; if (dirty && !confirm('切换会放弃尚未保存的修改，是否继续？')) return; if (snapshot) { setValues({ ...snapshot.attributes.values }); const original = snapshot.gear.items.find(item => item.id === selectedId); setDraft(original ? structuredClone(original) : null); } setReason(''); setTab(next); };
+  useEffect(() => { const previous = document.activeElement as HTMLElement | null; dialog.current?.showModal(); const original = document.body.style.overflow; document.body.style.overflow = 'hidden'; if (initialTab === 'attributes' || initialTab === 'gear') void load(''); return () => { generation.current++; document.body.style.overflow = original; previous?.focus(); }; }, [playerId]);
+  const changeTab = (next: typeof tab) => { if (next === tab || saving) return; if (dirty && !confirm('切换会放弃尚未保存的修改，是否继续？')) return; if (snapshot) { setValues({ ...snapshot.attributes.values }); const original = snapshot.gear.items.find(item => item.id === selectedId); setDraft(original ? structuredClone(original) : null); } if (assets && (next === 'attributes' || next === 'gear')) void load(); setReason(''); setTab(next); };
   const selectGear = (item: Gear) => { if (saving || item.id === selectedId) return; if (dirty && !confirm('切换装备会放弃尚未保存的修改，是否继续？')) return; setSelectedId(item.id); setDraft(structuredClone(item)); setReason(''); };
   const refresh = () => { if (!saving && (!dirty || confirm('重新读取会放弃尚未保存的修改，是否继续？'))) { void load(); } };
   const save = async () => {
@@ -101,10 +107,23 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
   const blocked = !!draft?.blockedReason;
   const magicStone = draft?.slot === 'magic_stone';
   const availableSlots = (snapshot?.gear.slots || []).filter(slot => draft?.slot === 'ring' ? slot === 'ring_1' || slot === 'ring_2' : slot === draft?.slot);
-  return <dialog className="admin-inspector" ref={dialog} aria-labelledby="inspector-title" onCancel={e => { e.preventDefault(); close(); }}>
+  return createPortal(<dialog className="admin-inspector" ref={dialog} aria-labelledby="inspector-title" onCancel={e => { e.preventDefault(); close(); }}>
     <div className="admin-page inspector-shell">
-      <header className="inspector-header"><div><p className="inspector-eyebrow">玩家详情</p><h2 id="inspector-title">{snapshot ? <>{snapshot.player.nickname} <span className="muted">#{snapshot.player.publicId} · Lv.{snapshot.player.level}{(snapshot.player.reincarnationRound ?? 0) > 0 ? ` (${snapshot.player.reincarnationRound}转)` : ''}</span></> : '装备 / 属性'}</h2><p className="muted">查看属性来源与装备明细，修改后即时重新计算。</p></div><button type="button" className="secondary-button" disabled={saving} onClick={close} aria-label="关闭玩家详情">关闭</button></header>
-      <div className="inspector-navigation"><div className="segmented-control" aria-label="玩家详情分类"><button type="button" aria-pressed={tab === 'attributes'} onClick={() => changeTab('attributes')}>属性</button><button type="button" aria-pressed={tab === 'gear'} onClick={() => changeTab('gear')}>装备{snapshot ? ` (${snapshot.gear.items.length})` : ''}</button></div><button className="secondary-button" type="button" onClick={refresh} disabled={loading || saving}>重新读取</button></div>
+      <header className="inspector-header">
+        <div><p className="inspector-eyebrow">玩家详情</p>
+          <h2 id="inspector-title">{player.nickname} <span className="muted">#{player.publicId} · Lv.{player.level}{player.reincarnationRound ? ` (${player.reincarnationRound}转)` : ''}</span></h2>
+        </div>
+        <button type="button" className="secondary-button" disabled={saving} onClick={close} aria-label="关闭玩家详情">关闭</button>
+      </header>
+      <div className="inspector-navigation">
+        <div className="segmented-control" aria-label="玩家详情分类">
+          {(['attributes', 'gear', 'backpack', 'titles'] as const).map((key, index) =>
+            <button type="button" key={key} disabled={saving} aria-pressed={tab === key} onClick={() => changeTab(key)}>
+              {['属性', '装备', '背包道具', '称号发放'][index]}
+            </button>)}
+        </div>
+        {!assets && <button className="secondary-button" type="button" onClick={refresh} disabled={loading || saving}>重新读取</button>}
+      </div>
       {localToasts.length > 0 && (
         <div className="admin-toast-stack" aria-live="polite">
           {localToasts.map((item) => (
@@ -116,14 +135,15 @@ export default function AdminPlayerInspector({ p, onClose, onChanged, toast }: {
           ))}
         </div>
       )}
-      <div className="inspector-content" aria-busy={loading || saving}>
-        {loading ? <p className="inspector-empty" role="status">正在读取玩家详情…</p> : !snapshot ? <p className="inspector-empty">读取失败，请点击「重新读取」。</p> : tab === 'attributes' ? <>
+      <div className="inspector-content" aria-busy={!assets && loading || saving}>
+        {assets ? <AdminPlayerAssets key={tab} player={p} tab={tab} saving={saving} setSaving={setSaving} notify={pushLocalToast} />
+          : loading ? <p className="inspector-empty" role="status">正在读取玩家详情…</p> : !snapshot ? <p className="inspector-empty">读取失败，请点击「重新读取」。</p> : tab === 'attributes' ? <>
           <section aria-labelledby="effective-heading"><h3 id="effective-heading">当前生效属性</h3><div className="inspector-stat-grid">{STATS.map(([key, label]) => <div className="admin-stat" key={key}><span>{label}</span><b>{display(snapshot.attributes.effective[key])}</b></div>)}</div><p className="muted inspector-help">最终属性包含装备、鱼竿、天赋及增益等效果；百分比加成和取整会影响合计。</p><Breakdown value={snapshot.attributes.breakdown} /></section>
           <section className="inspector-edit-section" aria-labelledby="attributes-heading"><h3 id="attributes-heading">修改基础属性</h3><p className="muted inspector-help">这里设置基础值；装备等加成由游戏自动计算。剩余属性点为修改后的绝对值。</p><fieldset disabled={saving}><legend className="inspector-sr-only">基础属性与剩余属性点</legend><div className="inspector-field-grid">{STATS.map(([key, label]) => <NumberField key={key} label={`基础${label}`} value={values?.[key] ?? 0} max={1_000_000_000} onChange={n => setValues(v => v ? { ...v, [key]: n } : v)} />)}<NumberField label="剩余属性点" value={values?.statPoints ?? 0} max={1_000_000_000} onChange={n => setValues(v => v ? { ...v, statPoints: n } : v)} /></div></fieldset></section>
         </> : <div className="inspector-gear-layout"><section className="inspector-gear-list" aria-label="装备列表"><label className="inspector-field"><span>搜索装备</span><input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="名称、部位或装备 ID" /></label><label className="inspector-field"><span>装备状态</span><select value={filter} onChange={e => setFilter(e.target.value)}><option value="all">全部装备</option><option value="equipped">已穿戴</option><option value="bag">背包中</option><option value="blocked">交易锁定中</option></select></label><p className="muted inspector-help">共 {items.length} 件，点击查看与修改</p><div className="inspector-gear-items">{items.length ? items.map(item => <button type="button" className="inspector-gear-item" key={item.id} disabled={saving} aria-pressed={item.id === selectedId} onClick={() => selectGear(item)}><span><b>{item.name}</b><strong>+{item.upgradeLevel}</strong></span><small>{RARITIES[item.rarity] || item.rarity} · {SLOTS[item.slot] || item.slot} · 品质 {item.quality}</small><small>{item.isEquipped ? '已穿戴' : '背包中'}{item.isLocked ? ' · 已锁定' : ''}{item.isFrozen ? ' · 已固化' : ''}{item.blockedReason ? ' · 交易锁定' : ''}</small></button>) : <p className="inspector-empty">没有符合条件的装备。</p>}</div></section><section className="inspector-gear-editor" aria-labelledby="gear-heading">{draft ? <><h3 id="gear-heading">{draft.name}</h3><p className="muted inspector-id">装备 ID：{draft.id}</p>{blocked && <p className="inspector-message inspector-error" role="status">{draft.blockedReason}</p>}<div className="inspector-stat-grid">{STATS.map(([key, label]) => <div className="admin-stat" key={key}><span>生效{label}</span><b>{display(draft.effectiveStats[key])}</b></div>)}</div><p className="muted inspector-help">生效属性为当前保存值，修改后的结果将在保存后刷新。</p><fieldset disabled={saving || blocked}><legend className="inspector-sr-only">装备修改</legend><div className="inspector-field-grid"><label className="inspector-field inspector-wide"><span>装备名称</span><input maxLength={64} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label><label className="inspector-field"><span>稀有度</span><select value={draft.rarity} onChange={e => setDraft({ ...draft, rarity: e.target.value })}>{snapshot.gear.rarities.map(rarity => <option key={rarity} value={rarity}>{RARITIES[rarity] || rarity}</option>)}</select></label><NumberField label="品质 (0–100)" value={draft.quality} max={100} onChange={n => setDraft({ ...draft, quality: n })} /><NumberField label="强化等级 (0–10)" value={draft.upgradeLevel} max={10} onChange={n => setDraft({ ...draft, upgradeLevel: n })} /><NumberField label="破限百分比 (0–20)" value={draft.limitBreakPercent} max={20} onChange={n => setDraft({ ...draft, limitBreakPercent: n })} />{STATS.map(([key, label]) => <NumberField key={key} label={`装备基础${label}（可负）`} value={draft.baseStats?.[key] ?? 0} min={-1_000_000_000} max={1_000_000_000} onChange={n => setDraft({ ...draft, baseStats: { ...draft.baseStats, [key]: n } })} />)}<label className="inspector-checkbox"><input type="checkbox" checked={draft.isLocked} onChange={e => setDraft({ ...draft, isLocked: e.target.checked })} />锁定装备</label><label className="inspector-checkbox"><input type="checkbox" checked={Boolean(draft.isFrozen)} onChange={e => setDraft({ ...draft, isFrozen: e.target.checked })} />属性固化（禁止强化/重铸/破限/出售/分解，可上架交易）</label><label className="inspector-checkbox"><input type="checkbox" checked={draft.isEquipped} disabled={magicStone} onChange={e => setDraft({ ...draft, isEquipped: e.target.checked, equippedSlot: e.target.checked ? availableSlots[0] || draft.slot : null })} />穿戴装备</label>{draft.isEquipped && <label className="inspector-field"><span>穿戴位置</span><select disabled={magicStone} value={draft.equippedSlot || ''} onChange={e => setDraft({ ...draft, equippedSlot: e.target.value })}>{availableSlots.map(slot => <option key={slot} value={slot}>{SLOTS[slot] || slot}</option>)}</select></label>}</div></fieldset><p className="muted inspector-help">破限仅适用于奇异、奥术装备与神话魔法石。魔法石保持专属槽位。目标槽位已有装备时，请先卸下原装备。</p>{!!draft.specialAffixes?.length && <details className="inspector-affixes"><summary>查看特殊词条</summary><pre>{JSON.stringify(draft.specialAffixes, null, 2)}</pre></details>}</> : <p className="inspector-empty">该玩家暂无装备。</p>}</section></div>}
       </div>
-      {snapshot && !loading && <footer className="inspector-footer"><label className="inspector-field"><span>修改原因</span><input value={reason} maxLength={120} disabled={saving} placeholder="必填，将记录在管理审计中" onChange={e => setReason(e.target.value)} /></label><div className="inspector-save-actions"><span className="muted" role="status">{dirty ? '有未保存的修改' : '当前内容已同步'}</span><button className="primary-button" type="button" disabled={saving || !dirty || tab === 'gear' && (blocked || !draft)} onClick={() => void save()}>{saving ? '正在保存…' : tab === 'attributes' ? '保存属性' : '保存装备'}</button></div></footer>}
+      {!assets && snapshot && !loading && <footer className="inspector-footer"><label className="inspector-field"><span>修改原因</span><input value={reason} maxLength={120} disabled={saving} placeholder="必填，将记录在管理审计中" onChange={e => setReason(e.target.value)} /></label><div className="inspector-save-actions"><span className="muted" role="status">{dirty ? '有未保存的修改' : '当前内容已同步'}</span><button className="primary-button" type="button" disabled={saving || !dirty || tab === 'gear' && (blocked || !draft)} onClick={() => void save()}>{saving ? '正在保存…' : tab === 'attributes' ? '保存属性' : '保存装备'}</button></div></footer>}
     </div>
-  </dialog>;
+  </dialog>, document.body);
 }
 

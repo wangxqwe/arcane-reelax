@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_SPECIAL_CANONICAL_TITLES,
   formatTitlePublic,
+  GM_TITLE,
   LIGHTHOUSE_TITLE_DEFS,
   resolveCanonicalTitleVisual,
   resolveUnlockedWorldBossTitleIds,
@@ -10,6 +11,16 @@ import {
 } from './titles.js';
 
 describe('titles canonical metadata & formatting', () => {
+  it('registers a grant-only GM badge and resolves its artwork for public profiles', () => {
+    expect(ALL_SPECIAL_CANONICAL_TITLES.filter(t => t.id === GM_TITLE.id)).toEqual([GM_TITLE]);
+    expect(GM_TITLE.isInternal).toBe(false);
+    const badge = formatTitlePublic({
+      ...GM_TITLE, imagePath: '', textColor: null, backgroundColor: null, borderColor: null, borderEffect: null,
+    });
+    expect(badge.name).toBe('土皇帝');
+    expect(badge.imagePath).toBe('/titles/gm-tuhuangdi.svg');
+  });
+
   it('registers all lighthouse, world boss, weekly shop, and void rift titles', () => {
     const ids = new Set(ALL_SPECIAL_CANONICAL_TITLES.map((t) => t.id));
     for (const def of LIGHTHOUSE_TITLE_DEFS) {

@@ -17,7 +17,7 @@ import {
   planFishContribution,
   targetContributionForSetting,
 } from '../services/routeAssistantSacrifice.js';
-import { defaultEventBuffTag, loadEventBuffMetaMap } from '../services/eventBuffs.js';
+import { activeGlobalBuff, describeGlobalBuff, globalBuffSelection } from '../services/eventBuffs.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
   breakdownFishToEssence,
@@ -73,7 +73,7 @@ export async function registerShopRoutes(app: FastifyInstance) {
     const personalBuffs = await db.select().from(schema.playerBuffs).where(and(
       eq(schema.playerBuffs.playerId, player.id), gt(schema.playerBuffs.endsAt, now),
     ));
-    const globalBuffs = await db.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, now));
+    const globalBuffs = await db.select(globalBuffSelection).from(schema.globalBuffs).where(activeGlobalBuff(now)).orderBy(schema.globalBuffs.startsAt);
 
     const exchangeQuotes = {
       goldToRelic: await exchangeQuote('goldToRelic'),
@@ -81,7 +81,7 @@ export async function registerShopRoutes(app: FastifyInstance) {
     };
 
     const pageCount = Math.max(1, Math.ceil(totalItems / limit));
-    const queue = await db.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, now)).orderBy(schema.globalBuffs.startsAt);
+    const queue = globalBuffs.filter(b => b.purchaserId).map(({ eventMeta, ...b }) => b);
 
     return {
       tab,
@@ -92,7 +92,7 @@ export async function registerShopRoutes(app: FastifyInstance) {
       totalItems,
       balances,
       personalBuffs: collapsePlayerBuffs(personalBuffs).map((b) => buffPublic(b, shop)),
-      globalBuffs: globalBuffs.map((b) => buffPublic(b, shop)),
+      globalBuffs: globalBuffs.map(b => b.purchaserId ? buffPublic(b, shop) : { ...buffPublic(b, shop), ...describeGlobalBuff(b) }),
       exchangeQuotes,
       nextStateChangeAt: null,
       queue: queue.slice((queuePage - 1) * queueLimit, queuePage * queueLimit),
@@ -116,7 +116,7 @@ export async function registerShopRoutes(app: FastifyInstance) {
       db.select().from(schema.shopBuffs).where(eq(schema.shopBuffs.shop, tab)).orderBy(schema.shopBuffs.orderIndex),
       tab === 'relic' ? db.select().from(schema.avatars).where(eq(schema.avatars.source, 'shop')).orderBy(schema.avatars.orderIndex) : Promise.resolve([]),
       db.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, player.id), gt(schema.playerBuffs.endsAt, now))),
-      tab === 'fragment' ? db.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, now)).orderBy(schema.globalBuffs.startsAt) : Promise.resolve([]),
+      tab === 'fragment' ? db.select(globalBuffSelection).from(schema.globalBuffs).where(activeGlobalBuff(now)).orderBy(schema.globalBuffs.startsAt) : Promise.resolve([]),
       tab === 'exchange' ? weeklyExchangeState(player.id) : Promise.resolve(null),
     ]);
     const buffProducts = buffs.map((item: any) => ({
@@ -156,7 +156,6 @@ export async function registerShopRoutes(app: FastifyInstance) {
     const start = (page - 1) * limit;
     const playerGlobalBuffs = activeGlobalBuffs.filter((b) => Boolean(b.purchaserId));
     const adminGlobalBuffs = activeGlobalBuffs.filter((b) => !b.purchaserId);
-    const eventMetaMap = adminGlobalBuffs.length ? await loadEventBuffMetaMap() : {};
     const purchaserIds = [...new Set(playerGlobalBuffs.map((b) => b.purchaserId).filter((id): id is string => !!id))];
     const [purchaserRows, purchaserReincMap] = await Promise.all([
       purchaserIds.length
@@ -184,13 +183,11 @@ export async function registerShopRoutes(app: FastifyInstance) {
       };
     });
     const mappedAdminBuffs = adminGlobalBuffs.map((b) => {
-      const meta = eventMetaMap[b.id];
       return {
         id: b.id,
-        source: 'admin_event',
+        ...describeGlobalBuff(b),
         buffType: b.buffType,
         category: b.buffType,
-        displayTag: meta?.displayTag || defaultEventBuffTag(b.buffType),
         bonusBasisPoints: b.bonusBasisPoints,
         startsAt: b.startsAt.toISOString(),
         endsAt: b.endsAt.toISOString(),

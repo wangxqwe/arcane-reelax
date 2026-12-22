@@ -97,3 +97,42 @@ export function collapsePlayerBuffs<T extends { source?: string | null; buffType
   }
   return [...grouped.values()];
 }
+
+type TimedBuff = Pick<typeof schema.playerBuffs.$inferSelect, 'startsAt' | 'endsAt' | 'buffType' | 'bonusBasisPoints'>;
+type BuffContext = {
+  playerBuffs: (TimedBuff & { source: string })[];
+  globalBuffs: (TimedBuff & { eventMeta: object | null })[];
+};
+
+function emptyBonuses() {
+  return { experience: 0, gold: 0, strength: 0, intelligence: 0, luck: 0, endurance: 0 };
+}
+type Bonuses = ReturnType<typeof emptyBonuses>;
+
+function addBonus(target: Bonuses, buff: TimedBuff) {
+  if (Object.hasOwn(target, buff.buffType)) target[buff.buffType as keyof Bonuses] += buff.bonusBasisPoints;
+}
+
+// Personal and ordinary global bonuses add together. Events form a separate
+// additive group. Multiply once across the groups, never once per row.
+export function stackedBuffs(ctx: BuffContext, nowMs: number, blessing?: { xpBonusBp?: number; goldBonusBp?: number } | null) {
+  const regular = emptyBonuses();
+  const event = emptyBonuses();
+  const active = (b: TimedBuff) => b.startsAt.getTime() <= nowMs && nowMs < b.endsAt.getTime();
+  for (const b of collapsePlayerBuffs(ctx.playerBuffs.filter(active))) addBonus(regular, b);
+  for (const b of ctx.globalBuffs) {
+    if (active(b)) addBonus(b.eventMeta ? event : regular, b);
+  }
+  // Preserve the Christmas blessing's existing XP and direct-gold groups.
+  event.experience += blessing?.xpBonusBp ?? 0;
+  regular.gold += blessing?.goldBonusBp ?? 0;
+  const multiplier = (key: 'experience' | 'gold') =>
+    (10000 + regular[key]) * (10000 + event[key]) / 100_000_000;
+  return {
+    experience: multiplier('experience'),
+    gold: multiplier('gold'),
+    stat(key: Exclude<keyof Bonuses, 'experience' | 'gold'>, value: number) {
+      return Math.floor(Math.max(0, value) * (10000 + Math.max(0, regular[key])) * (10000 + event[key]) / 100_000_000);
+    },
+  };
+}

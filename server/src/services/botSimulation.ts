@@ -8,7 +8,7 @@ import { levelMultiplier } from './playerState.js';
 import { GUILD_TOP_MEMBERS_CAP, PERSONAL_UPPER_GROUP_IDS, personalGroupForPlayer, recordWeeklyTournamentScoresTx, resolveGroupConfigs } from './tournamentScoring.js';
 import { getWeatherForBiome } from './weather.js';
 import { listBotCaughtFishOnMarket } from './botFishMarket.js';
-import { assignBalancedBotBiomes, ensureAllBiomesHaveBotCoverage, pickBotBaitForLevel, resolveBotTickTarget } from './botStrategy.js';
+import { assignBalancedBotBiomes, computeBotBenchmark, ensureAllBiomesHaveBotCoverage, pickBotBaitForLevel, planBotGrowth, resolveBotTickTarget } from './botStrategy.js';
 
 const MAX_PLAYER_LEVEL = 20_000;
 const BOT_EMAIL_DOMAIN = '@bot.reelax.local';
@@ -250,30 +250,23 @@ function pickRodForLevel(level: number, build: BuildProfile, allRods: (typeof sc
   return eligible.sort((a, b) => b.requiredLevel - a.requiredLevel)[0] ?? null;
 }
 
-async function computeMainstreamBenchmark(): Promise<{ anchorLevel: number; medianLevel: number; topLevel: number; maxBotLevel: number }> {
+async function computeMainstreamBenchmark() {
   const rows = await db.select({
+    publicId: schema.players.publicId,
     level: schema.players.level,
+    round: schema.playerReincarnations.round,
     totalCasts: schema.players.totalCasts,
     email: schema.accounts.email,
   })
     .from(schema.players)
-    .innerJoin(schema.accounts, eq(schema.players.accountId, schema.accounts.id));
+    .innerJoin(schema.accounts, eq(schema.players.accountId, schema.accounts.id))
+    .leftJoin(schema.playerReincarnations, eq(schema.players.id, schema.playerReincarnations.playerId));
 
-  const realLevels = rows
-    .filter((r) => !r.email.endsWith(BOT_EMAIL_DOMAIN) && !r.email.endsWith(SYSTEM_EMAIL_DOMAIN) && Number(r.totalCasts ?? 0) > 0 && Number(r.level ?? 1) < 50_000)
-    .map((r) => Number(r.level ?? 1))
-    .sort((a, b) => a - b);
-
-  if (!realLevels.length) {
-    return { anchorLevel: 1, medianLevel: 1, topLevel: 1, maxBotLevel: 1 };
-  }
-  const pct = (p: number) => realLevels[Math.min(realLevels.length - 1, Math.floor((realLevels.length - 1) * p))]!;
-  const medianLevel = pct(0.5);
-  const p75 = pct(0.75);
-  const topLevel = realLevels[realLevels.length - 1]!;
-  const maxBotLevel = Math.max(1, Math.floor(topLevel * 0.85));
-  const anchorLevel = Math.max(1, Math.min(maxBotLevel, Math.round(medianLevel * 0.50 + p75 * 0.50)));
-  return { anchorLevel, medianLevel, topLevel, maxBotLevel };
+  const botRounds = new Map(rows
+    .filter(r => r.email.endsWith(BOT_EMAIL_DOMAIN) && r.round !== null)
+    .map(r => [r.email, r.round!]));
+  const candidates = rows.filter(r => !r.email.endsWith(BOT_EMAIL_DOMAIN) && !r.email.endsWith(SYSTEM_EMAIL_DOMAIN));
+  return { ...computeBotBenchmark(candidates), botRounds };
 }
 
 interface BotRuntimeEntry {
@@ -337,6 +330,13 @@ async function syncBotPopulation(initialBootstrap = false): Promise<Map<string, 
     }
   }
 
+  const growth = planBotGrowth(
+    BOT_PROFILES.map(({ code, tierFactor }) => ({
+      code, tierFactor, currentRound: benchmark.botRounds.get(code + BOT_EMAIL_DOMAIN) ?? 0,
+    })),
+    benchmark.realPlayers, benchmark.anchorLevel, Math.min(MAX_PLAYER_LEVEL, benchmark.maxBotLevel),
+  );
+
   // 2. Create or update all 400 bot players
   const playersToInsert: Array<typeof schema.players.$inferInsert> = [];
   const playerStatsToInsert: Array<{ playerId: string; onlineCasts: number; offlineCasts: number }> = [];
@@ -358,12 +358,17 @@ async function syncBotPopulation(initialBootstrap = false): Promise<Map<string, 
     const account = accountByEmail.get(email);
     if (!account) continue;
 
-    const targetLevel = Math.min(MAX_PLAYER_LEVEL, benchmark.maxBotLevel, Math.max(1, Math.round(benchmark.anchorLevel * spec.tierFactor)));
+    const { level: targetLevel, round } = growth.get(spec.code)!;
+    const previousRound = benchmark.botRounds.get(email);
     const maxBiomeCount = Math.max(1, Math.min(realUnlockedBiomes.length, Math.ceil(realUnlockedBiomes.length * Math.min(1, spec.tierFactor / 0.85))));
     const existing = playerByAccount.get(account.id);
 
     let nextLevel = targetLevel;
-    if (existing) {
+    if (existing && previousRound !== undefined && round > previousRound) {
+      // Legacy bots without a record start at their simulated level. Later
+      // promotions reset once, then use the normal fishing and growth steps.
+      nextLevel = 1;
+    } else if (existing) {
       nextLevel = existing.level;
       if (existing.level > targetLevel) {
         nextLevel = targetLevel;
@@ -460,7 +465,10 @@ async function syncBotPopulation(initialBootstrap = false): Promise<Map<string, 
       const desiredBaitId = !hasActiveTournament
         ? (nonTournamentBait?.id ?? existing.selectedBaitId)
         : existing.selectedBaitId;
+      const { round } = growth.get(spec.code)!;
+      const promoted = round > (benchmark.botRounds.get(account.email) ?? 0);
       if (
+        promoted ||
         nextLevel !== existing.level ||
         statsOutOfSync ||
         existing.equippedRodId !== (rod?.id ?? existing.equippedRodId) ||
@@ -468,9 +476,9 @@ async function syncBotPopulation(initialBootstrap = false): Promise<Map<string, 
         existing.selectedBaitId !== desiredBaitId ||
         Number(existing.gold) < minGold
       ) {
-        await db.update(schema.players).set({
+        const changes = {
           level: nextLevel,
-          experience: nextLevel < existing.level ? 0 : existing.experience,
+          experience: promoted || nextLevel < existing.level ? 0 : existing.experience,
           currentBiomeId: desiredBiomeId,
           baseStrength: baseStats.strength,
           baseIntelligence: baseStats.intelligence,
@@ -478,8 +486,24 @@ async function syncBotPopulation(initialBootstrap = false): Promise<Map<string, 
           baseEndurance: baseStats.endurance,
           equippedRodId: rod?.id ?? existing.equippedRodId,
           selectedBaitId: desiredBaitId,
-          gold: Math.max(Number(existing.gold), minGold),
-        }).where(eq(schema.players.id, existing.id));
+          gold: sql`greatest(${schema.players.gold}, ${minGold})`,
+        };
+        if (promoted) {
+          // A manual admin sync and the scheduled worker can overlap. Only
+          // the transaction advancing the round should reset this bot.
+          await db.transaction(async tx => {
+            const advanced = await tx.insert(schema.playerReincarnations)
+              .values({ playerId: existing.id, round })
+              .onConflictDoUpdate({
+                target: schema.playerReincarnations.playerId,
+                set: { round, updatedAt: new Date() },
+                setWhere: sql`${schema.playerReincarnations.round} < ${round}`,
+              }).returning({ id: schema.playerReincarnations.playerId });
+            if (advanced.length) await tx.update(schema.players).set(changes).where(eq(schema.players.id, existing.id));
+          });
+        } else {
+          await db.update(schema.players).set(changes).where(eq(schema.players.id, existing.id));
+        }
       }
       const approxBoost = Math.round(nextLevel * 0.25);
       botMap.set(spec.code, {
@@ -537,6 +561,15 @@ async function syncBotPopulation(initialBootstrap = false): Promise<Map<string, 
         },
       });
     }
+  }
+
+  // Initialize new bots and legacy round-zero bots, without touching any
+  // existing talent points. Later promotions are handled atomically above.
+  const missingRounds = [...botMap.values()]
+    .filter(bot => !benchmark.botRounds.has(bot.spec.code + BOT_EMAIL_DOMAIN))
+    .map(bot => ({ playerId: bot.playerId, round: growth.get(bot.spec.code)!.round }));
+  if (missingRounds.length) {
+    await db.insert(schema.playerReincarnations).values(missingRounds).onConflictDoNothing();
   }
 
   // 3. Batch unlock biomes & rods & starter gear for all bots
@@ -691,7 +724,12 @@ async function syncBotPopulation(initialBootstrap = false): Promise<Map<string, 
       inArray(schema.gearItems.ownerId, allBotPlayerIds),
       eq(schema.gearItems.isEquipped, true),
     ));
+    // Reincarnation retains equipment. The temporary low level after a
+    // reset must not permanently downgrade a bot's existing gear.
+    const reborn = new Set([...botMap.values()]
+      .filter(bot => growth.get(bot.spec.code)!.round > 0).map(bot => bot.playerId));
     for (const g of existingBotGear) {
+      if (reborn.has(g.ownerId)) continue;
       const bp = botPlayerById.get(g.ownerId);
       if (!bp) continue;
       const desiredRarity = gearRarityForLevel(bp.level);

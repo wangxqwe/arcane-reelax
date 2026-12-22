@@ -1,3 +1,4 @@
+import { AdminConsole, AdminLogin, AdminOverview, type AdminTab } from './AdminConsole';
 import { useState, useEffect, useRef } from 'react';
 import { api, apiGet, apiPost, apiPut } from '../lib/api';
 import { fmt } from '../lib/ui';
@@ -60,18 +61,15 @@ function fmtCnDateTime(iso?: string | null) {
   return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
 }
 
-const OPS_ALLOWED_TABS = new Set(['overview', 'cdk', 'events', 'announcements', 'market', 'rmt', 'social']);
-
 export default function AdminPage() {
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
   const [adminRole, setAdminRole] = useState<'super' | 'ops'>('super');
   const [adminUser, setAdminUser] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [tab, setTab] = useState<'overview' | 'players' | 'bots' | 'ops' | 'cdk' | 'events' | 'content' | 'announcements' | 'settings' | 'probability' | 'market' | 'rmt' | 'social' | 'logs' | 'audit'>('overview');
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [overviewError, setOverviewError] = useState('');
   const [overview, setOverview] = useState<any>(null);
   const [players, setPlayers] = useState<any[]>([]);
+  const lastPlayerSearch = useRef(0);
   const [playerQuery, setPlayerQuery] = useState('');
   const [playerSort, setPlayerSort] = useState('level_desc');
   const [cdks, setCdks] = useState<any[]>([]);
@@ -109,21 +107,22 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (adminRole === 'ops' && !OPS_ALLOWED_TABS.has(tab)) {
-      setTab('overview');
-    }
-  }, [adminRole, tab]);
-
-  useEffect(() => {
     if (!loggedIn) return;
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn, tab, playerSort]);
 
   const refresh = async () => {
-    if (tab === 'overview') setOverview(await apiGet('/api/admin/overview').catch(() => null));
+    if (tab === 'overview') {
+      setOverviewError('');
+      try { setOverview(await apiGet('/api/admin/overview')); }
+      catch { setOverviewError('总览加载失败，请刷新重试。'); }
+    }
     if (tab === 'players') {
+      const request = ++lastPlayerSearch.current;
       const r = await apiGet<any>(`/api/admin/players?q=${encodeURIComponent(playerQuery)}&sort=${encodeURIComponent(playerSort)}&limit=100`).catch(() => null);
+      if (request !== lastPlayerSearch.current) return;
+      if (!r) toast('玩家列表加载失败，请重新搜索', 'error');
       setPlayers(r?.players ?? []);
     }
     if (tab === 'cdk') setCdks((await apiGet<any>('/api/admin/cdks').catch(() => null))?.items ?? []);
@@ -132,47 +131,20 @@ export default function AdminPage() {
 
   if (loggedIn === null) return <div className="page-loading"><span className="spin">◌</span>正在验证管理员身份</div>;
 
-  if (!loggedIn) {
-    return (
-      <div className="standard-page admin-page" style={{ maxWidth: 420 }}>
-        <header className="page-heading"><div><h1>管理后台</h1><p>Arcane Reelax Admin</p></div></header>
-        <section className="auth-form" style={{ border: '1px solid var(--border)', padding: 24, borderRadius: 4 }}>
-          <label style={{ display: 'block', marginTop: 10 }}>管理员账号（或运营玩家邮箱 / 昵称）
-            <input style={{ width: '100%', marginTop: 6, border: '1px solid var(--border)', borderRadius: 3, padding: '10px 12px' }} value={username} onChange={(e) => setUsername(e.target.value)} />
-          </label>
-          <label style={{ display: 'block', marginTop: 10 }}>密码
-            <input type="password" style={{ width: '100%', marginTop: 6, border: '1px solid var(--border)', borderRadius: 3, padding: '10px 12px' }} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </label>
-          {error && <p className="operation-error">{error}</p>}
-          <button className="primary-button" style={{ width: '100%', marginTop: 16 }} type="button" onClick={async () => {
-            try {
-              const r = await apiPost<any>('/api/admin/login', { username, password });
-              setAdminRole(r?.role === 'ops' ? 'ops' : 'super');
-              setAdminUser(String(r?.username ?? username));
-              setTab('overview');
-              setError('');
-              setLoggedIn(true);
-            } catch (e: any) { setError(e.message); }
-          }}>登录管理后台</button>
-        </section>
-      </div>
-    );
-  }
+  if (!loggedIn) return <AdminLogin onLogin={(role, name) => {
+    setAdminRole(role);
+    setAdminUser(name);
+    setTab('overview');
+    setLoggedIn(true);
+  }} />;
 
   const isSuper = adminRole === 'super';
-
   return (
-    <div className="standard-page admin-page" style={{ maxWidth: 1280 }}>
-      <header className="page-heading">
-        <div>
-          <h1>{isSuper ? '管理后台' : `运营管理后台 · ${adminUser.replace(/^ops:/, '')}`}</h1>
-          <p>{isSuper ? '玩家管理 · 运营人员 · 资源与道具发放 · CDK · 事件与增益 · 白名单与审计' : '游戏运营控制台 · 总览 · CDK 礼包码 · 事件与活动 Buff · 公告 · 市场 · 倒金审查 · 社交'}</p>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="secondary-button" type="button" onClick={refresh}>刷新</button>
-          <button className="secondary-button" type="button" onClick={async () => { await apiPost('/api/admin/logout', {}); setLoggedIn(false); }}>退出管理</button>
-        </div>
-      </header>
+    <AdminConsole tab={tab} change={setTab} user={adminUser} isSuper={isSuper} refresh={refresh}
+      logout={async () => {
+        try { await apiPost('/api/admin/logout', {}); window.location.reload(); }
+        catch { toast('退出失败，请重试', 'error'); }
+      }}>
       {toasts.length > 0 && (
         <div className="admin-toast-stack" aria-live="polite">
           {toasts.map((item) => (
@@ -185,41 +157,10 @@ export default function AdminPage() {
         </div>
       )}
 
-      <div className="segmented-control admin-tabs">
-        <button type="button" aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}>总览</button>
-        {isSuper && <button type="button" aria-pressed={tab === 'players'} onClick={() => setTab('players')}>玩家</button>}
-        {isSuper && <button type="button" aria-pressed={tab === 'ops'} onClick={() => setTab('ops')}>运营人员</button>}
-        {isSuper && <button type="button" aria-pressed={tab === 'bots'} onClick={() => setTab('bots')}>人机管理</button>}
-        <button type="button" aria-pressed={tab === 'cdk'} onClick={() => setTab('cdk')}>CDK 礼包码</button>
-        <button type="button" aria-pressed={tab === 'events'} onClick={() => setTab('events')}>事件控制</button>
-        {isSuper && <button type="button" aria-pressed={tab === 'content'} onClick={() => setTab('content')}>内容管理</button>}
-        <button type="button" aria-pressed={tab === 'announcements'} onClick={() => setTab('announcements')}>公告</button>
-        {isSuper && <button type="button" aria-pressed={tab === 'settings'} onClick={() => setTab('settings')}>参数</button>}
-        {isSuper && <button type="button" aria-pressed={tab === 'probability'} onClick={() => setTab('probability')}>爆率</button>}
-        <button type="button" aria-pressed={tab === 'market'} onClick={() => setTab('market')}>市场</button>
-        <button type="button" aria-pressed={tab === 'rmt'} onClick={() => setTab('rmt')}>倒金审查</button>
-        <button type="button" aria-pressed={tab === 'social'} onClick={() => setTab('social')}>公会与船队</button>
-        {isSuper && <button type="button" aria-pressed={tab === 'logs'} onClick={() => setTab('logs')}>日志</button>}
-        {isSuper && <button type="button" aria-pressed={tab === 'audit'} onClick={() => setTab('audit')}>审计</button>}
-      </div>
+      {tab === 'overview' && (overviewError ? <p role="alert">{overviewError}</p>
+        : overview ? <AdminOverview data={overview} /> : <p role="status">正在读取总览…</p>)}
 
-      {tab === 'overview' && overview && (
-        <div className="admin-grid">
-          <div className="admin-stat"><span>总玩家</span><b className="mono">{fmt(overview.counts.players)}</b></div>
-          <div className="admin-stat"><span>在线玩家</span><b className="mono">{fmt(overview.counts.onlinePlayers ?? 0)}</b></div>
-          <div className="admin-stat"><span>人机</span><b className="mono">{fmt(overview.counts.bots ?? 0)}</b></div>
-          <div className="admin-stat"><span>在线钓鱼批次</span><b className="mono">{fmt(overview.counts.activeRuns)}</b></div>
-          <div className="admin-stat"><span>市场在售订单</span><b className="mono">{fmt(overview.counts.activeOrders)}</b></div>
-          <div className="admin-stat"><span>公会</span><b className="mono">{fmt(overview.counts.guilds)}</b></div>
-          <div className="admin-stat"><span>组队船</span><b className="mono">{fmt(overview.counts.partyBoats)}</b></div>
-          <div className="admin-stat"><span>今日签到</span><b className="mono">{fmt(overview.counts.todayCheckIns)}</b></div>
-          <div className="admin-stat"><span>全服金币（真人）</span><b className="gold-text mono">{fmt(overview.economy.gold)}</b></div>
-          <div className="admin-stat"><span>全服遗物（真人）</span><b className="mono">{fmt(overview.economy.relics)}</b></div>
-          <div className="admin-stat"><span>全服碎片（真人）</span><b className="mono">{fmt(overview.economy.fragments)}</b></div>
-        </div>
-      )}
-
-      {tab === 'players' && (
+      {isSuper && tab === 'players' && (
         <>
           <details className="admin-panel admin-compensation">
             <summary>全服补偿发放</summary>
@@ -326,7 +267,7 @@ export default function AdminPage() {
           </section>
         </div>
       )}
-    </div>
+    </AdminConsole>
   );
 }
 
@@ -437,7 +378,7 @@ function AdminPlayerRow({ index, p, toast, onChanged }: { index: number; p: any;
   const [chestQty, setChestQty] = useState('1');
   const [itemId, setItemId] = useState('');
   const [itemQty, setItemQty] = useState('10');
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspector, setInspector] = useState<'attributes' | 'backpack' | 'titles' | null>(null);
 
   const isBanned = p.marketAccessStatus === 'banned';
   const marketDisabled = p.marketAccessStatus === 'disabled';
@@ -463,11 +404,16 @@ function AdminPlayerRow({ index, p, toast, onChanged }: { index: number; p: any;
         {isBanned ? <span style={{ color: 'var(--crimson)' }}>已封禁</span> : marketDisabled ? <span style={{ color: 'var(--brass)' }}>禁交易</span> : <span style={{ color: 'var(--reed)' }}>正常</span>}
       </td>
       <td className="admin-player-controls">
-        <button className="primary-button admin-inspector-launch" type="button" onClick={() => setInspectorOpen(true)}>装备 / 属性</button>
-        {inspectorOpen && <AdminPlayerInspector p={p} toast={toast} onChanged={onChanged} onClose={() => setInspectorOpen(false)} />}
+        <div className="player-shortcuts">
+          <button className="secondary-button" type="button" onClick={() => setInspector('attributes')}>属性与装备</button>
+          <button className="secondary-button" type="button" onClick={() => setInspector('backpack')}>背包</button>
+          <button className="primary-button" type="button" onClick={() => setInspector('titles')}>发称号</button>
+        </div>
+        {inspector && <AdminPlayerInspector initialTab={inspector} p={p} toast={toast} onChanged={onChanged} onClose={() => setInspector(null)} />}
         <details className="admin-player-more">
-          <summary>更多管理</summary>
+          <summary>资源发放与账号管理</summary>
           <div className="admin-actions" style={{ flexWrap: 'wrap', gap: 6 }}>
+          <strong>货币与道具</strong>
           <input style={{ width: 84 }} placeholder="金币" value={gold} onChange={(e) => setGold(e.target.value)} />
           <input style={{ width: 68 }} placeholder="遗物" value={relics} onChange={(e) => setRelics(e.target.value)} />
           <input style={{ width: 68 }} placeholder="碎片" value={fragments} onChange={(e) => setFragments(e.target.value)} />
@@ -500,6 +446,7 @@ function AdminPlayerRow({ index, p, toast, onChanged }: { index: number; p: any;
 
           <AdminFishGrant p={p} toast={toast} onChanged={onChanged} />
 
+          <strong>角色与交易</strong>
           <input style={{ width: 64 }} placeholder="等级" value={level} onChange={(e) => setLevel(e.target.value)} />
           <button className="secondary-button" type="button" onClick={async () => {
             if (!level) return;
@@ -869,7 +816,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
   const [broadcastMin, setBroadcastMin] = useState('30');
 
   // 活动 Buff（手动 + 自动开启）
-  const [eventTag, setEventTag] = useState('活动经验加成');
+  const [eventTag, setEventTag] = useState('');
   const [eventBuffType, setEventBuffType] = useState('experience');
   const [eventBuffPercent, setEventBuffPercent] = useState('50');
   const [eventBuffMinutes, setEventBuffMinutes] = useState('120');
@@ -883,18 +830,28 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
   const [schedTime, setSchedTime] = useState('20:00');
   const [schedDays, setSchedDays] = useState<number[]>([]);
 
-  const loadBuffs = async () => {
-    const [r, eb, si, gt, rp, gtShop] = await Promise.all([
+  const [changingBuff, setChangingBuff] = useState(false);
+  const loadId = useRef(0);
+  const reloadBonuses = async () => {
+    const id = ++loadId.current;
+    const [r, eb] = await Promise.all([
       apiGet<any>('/api/admin/global-buffs').catch(() => null),
       apiGet<any>('/api/admin/event-buffs').catch(() => null),
+    ]);
+    if (loadId.current !== id) return;
+    if (!r || !eb) toast('增益列表读取失败，请重新读取');
+    setActiveBuffs(r?.items ?? []);
+    setActiveEventBuffs(eb?.active ?? []);
+    setEventSchedules(eb?.schedules ?? []);
+  };
+  const loadBuffs = async () => {
+    const [, si, gt, rp, gtShop] = await Promise.all([
+      reloadBonuses(),
       apiGet<any>('/api/admin/events/sacrifice/info').catch(() => null),
       apiGet<any>('/api/admin/events/golden-tide').catch(() => null),
       apiGet<any>('/api/admin/events/red-packet').catch(() => null),
       apiGet<any>('/api/admin/events/golden-tide/shop').catch(() => null),
     ]);
-    setActiveBuffs(r?.items ?? []);
-    setActiveEventBuffs(eb?.active ?? []);
-    setEventSchedules(eb?.schedules ?? []);
     setSacrificeInfo(si);
     setGoldenTide(gt);
     setRedPacketStatus(rp);
@@ -934,15 +891,49 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
     setSchedDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)));
   };
 
+  const changeBuff = async (operation: () => Promise<unknown>, message: string) => {
+    if (changingBuff) return;
+    setChangingBuff(true);
+    try {
+      await operation();
+      toast(message);
+    } catch (error) {
+      toast(`增益操作失败：${error instanceof Error ? error.message : '请重试'}`);
+    } finally {
+      await reloadBonuses();
+      setChangingBuff(false);
+    }
+  };
+  const [eventGroup, setEventGroup] = useState('活动增益');
+  useEffect(() => {
+    if (eventGroup !== '活动增益') return;
+    const timer = window.setInterval(reloadBonuses, 30000);
+    return () => window.clearInterval(timer);
+  }, [eventGroup]);
   return (
     <div className="admin-panels">
-      <section className="admin-panel">
+      <div className="segmented-control event-groups" aria-label="活动分类">
+        {['活动增益', '奥术献祭', '千金引潮', '红包', '天气与灯塔', '鱼王周赛', '播报与排行'].map(group =>
+          <button type="button" key={group} aria-pressed={eventGroup === group} onClick={() => setEventGroup(group)}>{group}</button>)}
+      </div>
+      <section className="admin-panel" hidden={eventGroup !== '活动增益'}>
         <h3>活动 Buff · 手动开启（当前生效 {activeEventBuffs.length} 条）</h3>
         <p className="admin-muted" style={{ marginBottom: 8 }}>
-          活动 Buff 将作为「活动加成」对全服生效并展示在商店与钓鱼收益明细中，与个人/玩家全服增益独立乘算。
+          同类型的全服增益与活动 Buff 独立乘算，各加 50% 时合计为 2.25 倍。同一组内的加成相加，可分别撤销。
+        </p>
+        {Object.entries(BUFF_LABELS).map(([key, label]) => {
+          const sum = (rows: any[]) => rows.filter(b => b.buffType === key).reduce((total, b) => total + b.bonusBasisPoints, 0);
+          const global = sum(activeBuffs);
+          const event = sum(activeEventBuffs);
+          if (!global || !event) return null;
+          const factor = (10000 + global) * (10000 + event) / 100000000;
+          return <p className="admin-muted" key={key}><strong>{label}</strong>　全服 +{global / 100}% × 活动 +{event / 100}%　合计 <b>{factor} 倍</b>（不含个人增益）</p>;
+        })}
+        <p className="admin-muted" style={{ marginBottom: 8 }}>
+          <button className="secondary-button" type="button" disabled={changingBuff} onClick={reloadBonuses}>重新读取增益</button>
         </p>
         <div className="admin-toolbar">
-          <label>活动名称 <input style={{ width: 150 }} value={eventTag} onChange={(e) => setEventTag(e.target.value)} placeholder="如：周末经验活动" /></label>
+          <label>活动名称 <input style={{ width: 150 }} value={eventTag} onChange={(e) => setEventTag(e.target.value)} placeholder={`活动${BUFF_LABELS[eventBuffType]}`} /></label>
           <label>类型
             <select value={eventBuffType} onChange={(e) => setEventBuffType(e.target.value)}>
               {Object.entries(BUFF_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
@@ -950,16 +941,13 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
           </label>
           <label>幅度（%）<input type="number" step="0.1" min="1" max="1000" style={{ width: 90 }} value={eventBuffPercent} onChange={(e) => setEventBuffPercent(e.target.value)} /></label>
           <label>时长（分钟）<input style={{ width: 80 }} value={eventBuffMinutes} onChange={(e) => setEventBuffMinutes(e.target.value)} /></label>
-          <button className="primary-button" type="button" onClick={async () => {
-            await apiPost('/api/admin/event-buffs', {
+          <button className="primary-button" type="button" disabled={changingBuff} onClick={() =>
+            changeBuff(() => apiPost('/api/admin/event-buffs', {
               displayTag: eventTag.trim() || undefined,
               buffType: eventBuffType,
               bonusBasisPoints: Math.round(Number(eventBuffPercent) * 100),
               durationMinutes: Number(eventBuffMinutes),
-            });
-            toast('已手动开启活动 Buff');
-            loadBuffs();
-          }}>手动开启</button>
+            }), '已手动开启活动 Buff')}>手动开启</button>
         </div>
         {activeEventBuffs.length > 0 && (
           <div className="admin-table-wrap" style={{ marginTop: 10 }}>
@@ -973,10 +961,8 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
                     <td className="mono">+{Number((b.bonusBasisPoints / 100).toFixed(2))}%</td>
                     <td>{b.mode === 'auto' ? '自动定时' : '手动开启'}</td>
                     <td className="mono">{fmtCnDateTime(b.endsAt)}</td>
-                    <td><button className="danger-button" type="button" onClick={async () => {
-                      await api(`/api/admin/event-buffs/${b.id}`, { method: 'DELETE' });
-                      toast('已撤销活动 Buff'); loadBuffs();
-                    }}>撤销</button></td>
+                    <td><button className="danger-button" type="button" disabled={changingBuff} onClick={() =>
+                      changeBuff(() => api(`/api/admin/event-buffs/${b.id}`, { method: 'DELETE' }), '已撤销活动 Buff')}>撤销</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -985,7 +971,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         )}
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '活动增益'}>
         <h3>活动 Buff · 自动定时开启（共 {eventSchedules.length} 条规则）</h3>
         <div className="admin-toolbar">
           <label>规则名称 <input style={{ width: 150 }} value={schedName} onChange={(e) => setSchedName(e.target.value)} /></label>
@@ -1056,7 +1042,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         )}
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '奥术献祭'}>
         <h3>奥术献祭 · 定时与轮次控制</h3>
         {sacrificeInfo && (
           <p className="admin-muted" style={{ marginBottom: 8 }}>
@@ -1123,7 +1109,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         </div>
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '千金引潮'}>
         <h3>千金引潮 · 配置与监控</h3>
         <p className="admin-muted" style={{ marginBottom: 8 }}>
           全服真实玩家向指定地图撒金打窝，蓄满目标后立即触发限量稀缺鱼潮（仅本场参与撒金的玩家可抢钓），同时发放首席窝主/前 3 名/满百万保底奖励。
@@ -1196,7 +1182,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         )}
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '千金引潮'}>
         <h3>千金引潮 · 积分与兑换商店配置</h3>
         <p className="admin-muted" style={{ marginBottom: 8 }}>
           每场千金引潮开启时，按本场撒金排名（满 100 万入场）自动发放千金积分；下方可自定义排名积分与商店可兑换物品。
@@ -1300,7 +1286,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         </div>
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '红包'}>
         <h3>活动红包掉落 · 配置</h3>
         <p className="admin-muted" style={{ marginBottom: 8 }}>
           开启后，真实玩家每次抛竿均有概率钓得「活动红包」（可在道具市场交易；开启后随机获得金币、遗物、奥秘碎片、任意鱼类或稀有道具，越稀有概率越低，开出的鱼不计入图鉴钓获）。
@@ -1339,7 +1325,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         </div>
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '天气与灯塔'}>
         <h3>天气覆盖</h3>
         <div className="admin-toolbar">
           <label>天气
@@ -1360,7 +1346,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         </div>
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '活动增益'}>
         <h3>全服增益（当前生效 {activeBuffs.length} 条）</h3>
         <div className="admin-toolbar">
           <label>类型
@@ -1370,25 +1356,24 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
           </label>
           <label>幅度（%）<input type="number" step="0.1" value={buffPercent} onChange={(e) => setBuffPercent(e.target.value)} /></label>
           <label>时长（小时）<input value={buffHours} onChange={(e) => setBuffHours(e.target.value)} /></label>
-          <button className="primary-button" type="button" onClick={async () => {
-            await apiPost('/api/admin/global-buff', { buffType, bonusBasisPoints: Math.round(Number(buffPercent) * 100), durationHours: Number(buffHours) });
-            toast('已开启全服增益'); loadBuffs();
-          }}>开启</button>
+          <button className="primary-button" type="button" disabled={changingBuff} onClick={() =>
+            changeBuff(() => apiPost('/api/admin/global-buff', {
+              buffType, bonusBasisPoints: Math.round(Number(buffPercent) * 100), durationHours: Number(buffHours),
+            }), '已开启全服增益')}>开启</button>
         </div>
         {activeBuffs.length > 0 && (
           <div className="admin-table-wrap" style={{ marginTop: 10 }}>
             <table className="admin-table">
-              <thead><tr><th>类型</th><th>幅度</th><th>截止时间</th><th>操作</th></tr></thead>
+              <thead><tr><th>来源</th><th>类型</th><th>幅度</th><th>截止时间（北京时间）</th><th>操作</th></tr></thead>
               <tbody>
                 {activeBuffs.map((b) => (
                   <tr key={b.id}>
+                    <td>{b.source === 'player_shop' ? '玩家购买' : '后台开启'}</td>
                     <td>{BUFF_LABELS[b.buffType] ?? b.buffType}</td>
                     <td className="mono">+{Number((b.bonusBasisPoints / 100).toFixed(2))}%</td>
-                    <td className="mono">{b.endsAt?.slice(0, 19).replace('T', ' ')}</td>
-                    <td><button className="danger-button" type="button" onClick={async () => {
-                      await api(`/api/admin/global-buffs/${b.id}`, { method: 'DELETE' });
-                      toast('已撤销该全服增益'); loadBuffs();
-                    }}>撤销</button></td>
+                    <td className="mono">{fmtCnDateTime(b.endsAt)}</td>
+                    <td><button className="danger-button" type="button" disabled={changingBuff} onClick={() =>
+                      changeBuff(() => api(`/api/admin/global-buffs/${b.id}`, { method: 'DELETE' }), '已撤销该全服增益')}>撤销</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -1397,7 +1382,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         )}
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '天气与灯塔'}>
         <h3>灯塔照明控制</h3>
         <div className="admin-toolbar">
           <label>延长照明（分钟）<input value={lightMinutes} onChange={(e) => setLightMinutes(e.target.value)} /></label>
@@ -1408,10 +1393,10 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         </div>
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '播报与排行'}>
         <h3>全服通知播报</h3>
         <div className="admin-toolbar">
-          <input style={{ minWidth: 300 }} placeholder="输入全服播报内容…" value={broadcastMsg} onChange={(e) => setBroadcastMsg(e.target.value)} />
+          <input style={{ minWidth: 'min(300px, 100%)' }} placeholder="输入全服播报内容…" value={broadcastMsg} onChange={(e) => setBroadcastMsg(e.target.value)} />
           <label>持续（分钟）<input style={{ width: 70 }} value={broadcastMin} onChange={(e) => setBroadcastMin(e.target.value)} /></label>
           <button className="primary-button" type="button" onClick={async () => {
             if (!broadcastMsg.trim()) return;
@@ -1422,7 +1407,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         </div>
       </section>
 
-      <section className="admin-panel">
+      <section className="admin-panel" hidden={eventGroup !== '播报与排行'}>
         <h3>排行榜</h3>
         <div className="admin-toolbar">
           <button className="primary-button" type="button" onClick={async () => {
@@ -1432,7 +1417,7 @@ function AdminEventsTab({ toast, onChanged }: { toast: (s: string) => void; onCh
         </div>
       </section>
 
-      <AdminTrophyFishPanel toast={toast} />
+      {eventGroup === '鱼王周赛' && <AdminTrophyFishPanel toast={toast} />}
     </div>
   );
 }

@@ -44,6 +44,17 @@ const STYLE_STARLIGHT: TitleStyle = { textColor: '#3B3B86', backgroundColor: '#F
 const STYLE_WAVE_BLUE: TitleStyle = { textColor: '#355A78', backgroundColor: '#EDF6FC', borderColor: '#78ACCF', borderEffect: 'wave' };
 const STYLE_AURORA_VIOLET: TitleStyle = { textColor: '#513777', backgroundColor: '#F4EEFF', borderColor: '#8B6DB8', borderEffect: 'aurora' };
 
+// Issued individually through the special-title inventory. Internal titles
+// are unlocked for everyone, so this badge must stay non-internal.
+export const GM_TITLE = {
+  id: 'gm_tu_huang_di',
+  name: '土皇帝',
+  description: 'GM 专属 · 普天之下，莫非朕塘。今日免收鱼税。',
+  imagePath: '/titles/gm-tuhuangdi.svg',
+  isInternal: false,
+  orderIndex: 240,
+} as const satisfies CanonicalTitleDef;
+
 export const LIGHTHOUSE_TITLE_DEFS: readonly CanonicalTitleDef[] = [
   {
     id: 'lighthouse_keeper',
@@ -173,6 +184,7 @@ export const WEEKLY_SHOP_TITLE_DEFS: readonly CanonicalTitleDef[] = [
 ];
 
 const NAMED_TITLE_VISUALS: Record<string, { imagePath?: string; style?: TitleStyle }> = {
+  [GM_TITLE.id]: { imagePath: GM_TITLE.imagePath },
   cyber_shareholder: { imagePath: '/titles/cyber-shareholder.svg' },
   add_chicken_leg_title: { imagePath: '/titles/add-chicken-leg.svg' },
   angel_investor: { imagePath: '/titles/angel-investor.svg' },
@@ -323,6 +335,7 @@ export function formatTitlePublic(
 }
 
 export const ALL_SPECIAL_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
+  GM_TITLE,
   ...LIGHTHOUSE_TITLE_DEFS,
   ...WORLD_BOSS_TITLE_DEFS,
   ...WEEKLY_SHOP_TITLE_DEFS,
@@ -430,7 +443,7 @@ export async function ensureCanonicalTitles(): Promise<void> {
   return canonicalTitlesEnsuredPromise;
 }
 
-export async function loadOwnedLighthouseAndShopTitleIds(playerId: string, conn: typeof db = db): Promise<string[]> {
+export async function loadOwnedLighthouseAndShopTitleIds(playerId: string, conn: Pick<typeof db, 'select'> = db): Promise<string[]> {
   const [settingRows, drawRows] = await Promise.all([
     conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `player-lighthouse-titles:${playerId}`)),
     conn.select({ rewardId: schema.lighthouseLotteryDraws.rewardId })
@@ -467,16 +480,16 @@ export async function grantPlayerSpecialTitleTx(tx: any, playerId: string, title
     .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: next, updatedAt: new Date() } });
 }
 
-export async function getPlayerTitlesState(playerId: string) {
+export async function getPlayerTitlesState(playerId: string, conn: Pick<typeof db, 'select'> = db) {
   await ensureCanonicalTitles();
   const [achievements, titles, playerAch, playerRows, ownedSpecialIds, wbCollectionRows, riftFishRows] = await Promise.all([
-    db.select().from(schema.achievementDefinitions),
-    db.select().from(schema.titles).orderBy(asc(schema.titles.orderIndex), asc(schema.titles.id)),
-    db.select().from(schema.playerAchievements).where(eq(schema.playerAchievements.playerId, playerId)),
-    db.select({ equippedTitleId: schema.players.equippedTitleId }).from(schema.players).where(eq(schema.players.id, playerId)),
-    loadOwnedLighthouseAndShopTitleIds(playerId),
-    db.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `wb-collections:${playerId}`)),
-    db.select({ fishId: schema.playerRiftFish.fishId, totalCaught: schema.playerRiftFish.totalCaught })
+    conn.select().from(schema.achievementDefinitions),
+    conn.select().from(schema.titles).orderBy(asc(schema.titles.orderIndex), asc(schema.titles.id)),
+    conn.select().from(schema.playerAchievements).where(eq(schema.playerAchievements.playerId, playerId)),
+    conn.select({ equippedTitleId: schema.players.equippedTitleId }).from(schema.players).where(eq(schema.players.id, playerId)),
+    loadOwnedLighthouseAndShopTitleIds(playerId, conn),
+    conn.select().from(schema.globalSettings).where(eq(schema.globalSettings.key, `wb-collections:${playerId}`)),
+    conn.select({ fishId: schema.playerRiftFish.fishId, totalCaught: schema.playerRiftFish.totalCaught })
       .from(schema.playerRiftFish)
       .where(eq(schema.playerRiftFish.playerId, playerId)),
   ]);
@@ -510,7 +523,11 @@ export async function getPlayerTitlesState(playerId: string) {
   if (riftDiscoveredCount >= 21) unlocked.add('rift_sovereign_title');
 
   const equippedTitleId = playerRows[0]?.equippedTitleId ?? null;
-  const formattedList: PlayerTitleEntry[] = titles.map((row) => {
+  // Keep the GM badge out of other players' collections and equip choices.
+  const visibleTitles = ownedSpecialIds.includes(GM_TITLE.id)
+    ? titles
+    : titles.filter(row => row.id !== GM_TITLE.id);
+  const formattedList: PlayerTitleEntry[] = visibleTitles.map((row) => {
     const formatted = formatTitlePublic(row);
     return {
       ...formatted,
@@ -519,7 +536,7 @@ export async function getPlayerTitlesState(playerId: string) {
     };
   });
 
-  const equippedRow = equippedTitleId ? titles.find((t) => t.id === equippedTitleId) ?? null : null;
+  const equippedRow = equippedTitleId ? visibleTitles.find((t) => t.id === equippedTitleId) ?? null : null;
 
   return {
     titles: formattedList,

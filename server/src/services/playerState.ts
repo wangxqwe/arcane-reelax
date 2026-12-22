@@ -2,7 +2,7 @@ import { WEEKLY_MEDAL_STAT_CAP } from './weeklyTournamentRewards.js';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
 import { and, eq, gt, sql } from 'drizzle-orm';
-import { collapsePlayerBuffs } from './buffs.js';
+import { activeGlobalBuff, globalBuffSelection, type GlobalBuffRow } from './eventBuffs.js';
 import { reincarnationTalentEffects } from './reincarnationTalents.js';
 import { RARITY_XP_MULTIPLIERS, LEVEL_EXP_FORMULA } from '../constants.js';
 import { gearStatsAtLevel } from './gearGeneration.js';
@@ -38,7 +38,7 @@ export interface FullPlayerContext {
   guild: (typeof schema.guilds.$inferSelect & { guildBoost: (typeof schema.guildBoosts.$inferSelect) | null }) | null;
   guildTotems: (typeof schema.guildTotems.$inferSelect)[];
   playerBuffs: (typeof schema.playerBuffs.$inferSelect)[];
-  globalBuffs: (typeof schema.globalBuffs.$inferSelect)[];
+  globalBuffs: GlobalBuffRow[];
   activeParty: (typeof schema.partyBoats.$inferSelect) & { effectiveCrewCount: number };
   rodLevel: number;
   rodStats: Record<string, number>;
@@ -83,7 +83,7 @@ export async function loadPlayerContext(playerId: string, conn: any = db): Promi
     conn.select().from(schema.playerBiomes).where(eq(schema.playerBiomes.playerId, playerId)),
     conn.select().from(schema.guildMembers).where(eq(schema.guildMembers.playerId, playerId)),
     conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, nowForBuffs))),
-    conn.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, nowForBuffs)),
+    conn.select(globalBuffSelection).from(schema.globalBuffs).where(activeGlobalBuff(nowForBuffs)),
     conn.select().from(schema.partyBoatMembers).innerJoin(schema.partyBoats, eq(schema.partyBoatMembers.boatId, schema.partyBoats.id)).where(eq(schema.partyBoatMembers.playerId, playerId)),
     conn.select().from(schema.playerTalents).where(eq(schema.playerTalents.playerId, playerId)),
     conn.select().from(schema.playerTrophies).where(eq(schema.playerTrophies.playerId, playerId)),

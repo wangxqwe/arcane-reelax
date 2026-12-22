@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, gt, isNull, isNotNull, lte, sql } from 'drizzle-orm';
+import { AppError } from '../util/errors.js';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
 
@@ -30,6 +31,24 @@ export interface EventBuffSchedule {
 
 const META_KEY = 'event.buff.meta';
 const SCHEDULES_KEY = 'event.buff.schedules';
+
+// A null purchaser is shared by plain GM grants and events. Only events
+// have metadata. Read both in one snapshot, including for offline casts.
+const eventMeta = sql<EventBuffMeta | null>`case when ${schema.globalBuffs.purchaserId} is null
+  then (select value from ${schema.globalSettings} where key = ${META_KEY}) -> ${schema.globalBuffs.id}::text end`;
+export const globalBuffSelection = { ...getTableColumns(schema.globalBuffs), eventMeta };
+export type GlobalBuffRow = typeof schema.globalBuffs.$inferSelect & { eventMeta: EventBuffMeta | null };
+export const ordinaryGlobalBuff = isNull(eventMeta);
+export function activeGlobalBuff(now: Date) {
+  return and(lte(schema.globalBuffs.startsAt, now), gt(schema.globalBuffs.endsAt, now));
+}
+
+export function describeGlobalBuff(b: GlobalBuffRow) {
+  if (b.purchaserId) return { source: 'player_shop', displayTag: '' } as const;
+  return b.eventMeta
+    ? { source: 'admin_event', displayTag: b.eventMeta.displayTag || defaultEventBuffTag(b.buffType) } as const
+    : { source: 'admin_global', displayTag: defaultEventBuffTag(b.buffType).replace(/^活动/, '全服') } as const;
+}
 
 const BUFF_TYPE_LABELS: Record<string, string> = {
   experience: '活动经验加成',
@@ -142,16 +161,12 @@ export async function saveEventBuffSchedules(schedules: EventBuffSchedule[], con
   });
 }
 
-export async function listActiveEventBuffs(conn: any = db) {
-  const now = new Date();
-  const [rows, metaMap] = await Promise.all([
-    conn.select().from(schema.globalBuffs)
-      .where(and(isNull(schema.globalBuffs.purchaserId), gt(schema.globalBuffs.endsAt, now)))
-      .orderBy(desc(schema.globalBuffs.endsAt)),
-    loadEventBuffMetaMap(conn),
-  ]);
-  return rows.map((b: typeof schema.globalBuffs.$inferSelect) => {
-    const meta = metaMap[b.id];
+export async function listActiveEventBuffs(conn: Pick<typeof db, 'select'> = db) {
+  const rows = await conn.select(globalBuffSelection).from(schema.globalBuffs)
+    .where(and(isNotNull(eventMeta), activeGlobalBuff(new Date())))
+    .orderBy(desc(schema.globalBuffs.endsAt));
+  return rows.map(b => {
+    const meta = b.eventMeta;
     return {
       id: b.id,
       source: 'admin_event' as const,
@@ -178,50 +193,57 @@ export async function activateEventBuff(input: {
 }) {
   const now = input.startsAt ?? new Date();
   const endsAt = input.endsAt ?? new Date(now.getTime() + input.durationMinutes * 60_000);
-  const [inserted] = await db.insert(schema.globalBuffs).values({
-    buffType: input.buffType,
-    bonusBasisPoints: input.bonusBasisPoints,
-    purchaserId: null,
-    startsAt: now,
-    endsAt,
-  }).returning();
+  return db.transaction(async tx => {
+    // Serialize updates to the shared event map across API and scheduler processes.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${META_KEY})::bigint)`);
+    const [inserted] = await tx.insert(schema.globalBuffs).values({
+      buffType: input.buffType,
+      bonusBasisPoints: input.bonusBasisPoints,
+      purchaserId: null,
+      startsAt: now,
+      endsAt,
+    }).returning();
 
-  const metaMap = await loadEventBuffMetaMap();
-  metaMap[inserted!.id] = {
-    displayTag: (input.displayTag || '').trim() || defaultEventBuffTag(input.buffType),
-    mode: input.mode ?? 'manual',
-    ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}),
-  };
-  // Prune expired meta entries occasionally if map grows large
-  if (Object.keys(metaMap).length > 100) {
-    const activeRows = await db.select({ id: schema.globalBuffs.id })
-      .from(schema.globalBuffs)
-      .where(and(isNull(schema.globalBuffs.purchaserId), gt(schema.globalBuffs.endsAt, new Date())));
-    const activeIds = new Set(activeRows.map((r) => r.id));
-    activeIds.add(inserted!.id);
-    for (const key of Object.keys(metaMap)) {
-      if (!activeIds.has(key)) delete metaMap[key];
+    const metaMap = await loadEventBuffMetaMap(tx);
+    metaMap[inserted.id] = {
+      displayTag: (input.displayTag || '').trim() || defaultEventBuffTag(input.buffType),
+      mode: input.mode ?? 'manual',
+      ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}),
+    };
+    // Keep recent expired entries for offline settlement.
+    if (Object.keys(metaMap).length > 100) {
+      const activeRows = await tx.select({ id: schema.globalBuffs.id })
+        .from(schema.globalBuffs)
+        .where(and(isNull(schema.globalBuffs.purchaserId), gt(schema.globalBuffs.endsAt, new Date(Date.now() - 30 * 86400_000))));
+      const activeIds = new Set(activeRows.map((r) => r.id));
+      activeIds.add(inserted.id);
+      for (const key of Object.keys(metaMap)) {
+        if (!activeIds.has(key)) delete metaMap[key];
+      }
     }
-  }
-  await saveEventBuffMetaMap(metaMap);
-  return {
-    id: inserted!.id,
-    buffType: inserted!.buffType,
-    bonusBasisPoints: inserted!.bonusBasisPoints,
-    displayTag: metaMap[inserted!.id]!.displayTag,
-    mode: metaMap[inserted!.id]!.mode,
-    startsAt: inserted!.startsAt.toISOString(),
-    endsAt: inserted!.endsAt.toISOString(),
-  };
+    await saveEventBuffMetaMap(metaMap, tx);
+    return {
+      id: inserted.id,
+      buffType: inserted.buffType,
+      bonusBasisPoints: inserted.bonusBasisPoints,
+      displayTag: metaMap[inserted.id]!.displayTag,
+      mode: metaMap[inserted.id]!.mode,
+      startsAt: inserted.startsAt.toISOString(),
+      endsAt: inserted.endsAt.toISOString(),
+    };
+  });
 }
 
 export async function revokeEventBuff(buffId: string) {
-  await db.delete(schema.globalBuffs).where(and(eq(schema.globalBuffs.id, buffId), isNull(schema.globalBuffs.purchaserId)));
-  const metaMap = await loadEventBuffMetaMap();
-  if (buffId in metaMap) {
-    delete metaMap[buffId];
-    await saveEventBuffMetaMap(metaMap);
-  }
+  return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${META_KEY})::bigint)`);
+    const [deleted] = await tx.delete(schema.globalBuffs)
+      .where(and(eq(schema.globalBuffs.id, buffId), isNotNull(eventMeta))).returning({ id: schema.globalBuffs.id });
+    if (!deleted) throw new AppError('EVENT_BUFF_NOT_FOUND', '该活动增益不存在或已撤销。', 404);
+    const metaMap = await loadEventBuffMetaMap(tx);
+    delete metaMap[deleted.id];
+    await saveEventBuffMetaMap(metaMap, tx);
+  });
 }
 
 export async function createEventBuffSchedule(input: Omit<EventBuffSchedule, 'id' | 'lastTriggeredKey'>): Promise<EventBuffSchedule> {

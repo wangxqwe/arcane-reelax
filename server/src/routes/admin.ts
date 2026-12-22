@@ -1,3 +1,4 @@
+import { getAdminBackpack, getAdminTitles, grantAdminTitle } from '../services/adminPlayerAssets.js';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/client.js';
@@ -21,6 +22,8 @@ import { getAdminPlayerInspector, updateAdminPlayerAttributes, updateAdminPlayer
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import {
   EVENT_BUFF_TYPES,
+  activeGlobalBuff,
+  ordinaryGlobalBuff,
   activateEventBuff,
   createEventBuffSchedule,
   deleteEventBuffSchedule,
@@ -175,6 +178,24 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     await requireAdmin(req, reply);
     const playerId = z.string().uuid().parse((req.params as any).playerId);
     return getAdminPlayerInspector(playerId);
+  });
+
+  app.get('/api/admin/players/:playerId/backpack', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const { playerId } = z.object({ playerId: z.string().uuid() }).parse(req.params);
+    return getAdminBackpack(playerId);
+  });
+
+  app.get('/api/admin/players/:playerId/titles', async (req, reply) => {
+    await requireAdmin(req, reply);
+    const { playerId } = z.object({ playerId: z.string().uuid() }).parse(req.params);
+    return getAdminTitles(playerId);
+  });
+
+  app.post('/api/admin/players/:playerId/titles', async (req, reply) => {
+    const session = await requireAdmin(req, reply);
+    const { playerId } = z.object({ playerId: z.string().uuid() }).parse(req.params);
+    return grantAdminTitle(playerId, req.body, session.username);
   });
 
   app.put('/api/admin/players/:playerId/attributes', async (req, reply) => {
@@ -1627,10 +1648,11 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   // ============ global buff ============
   app.get('/api/admin/global-buffs', async (req, reply) => {
     await requireOpsAdmin(req, reply);
-    const rows = await db.select().from(schema.globalBuffs).where(sql`${schema.globalBuffs.endsAt} > now()`).orderBy(desc(schema.globalBuffs.endsAt));
+    const rows = await db.select().from(schema.globalBuffs).where(and(ordinaryGlobalBuff, activeGlobalBuff(new Date()))).orderBy(desc(schema.globalBuffs.endsAt));
     return {
       items: rows.map((b) => ({
         id: b.id,
+        source: b.purchaserId ? 'player_shop' : 'admin_global',
         buffType: b.buffType,
         bonusBasisPoints: b.bonusBasisPoints,
         startsAt: b.startsAt.toISOString(),
@@ -1658,8 +1680,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   app.delete('/api/admin/global-buffs/:buffId', async (req, reply) => {
     const session = await requireOpsAdmin(req, reply);
-    const buffId = String((req.params as any).buffId);
-    await db.delete(schema.globalBuffs).where(eq(schema.globalBuffs.id, buffId));
+    const buffId = z.string().uuid().parse((req.params as any).buffId);
+    const [deleted] = await db.delete(schema.globalBuffs)
+      .where(and(eq(schema.globalBuffs.id, buffId), ordinaryGlobalBuff)).returning({ id: schema.globalBuffs.id });
+    if (!deleted) throw new AppError('GLOBAL_BUFF_NOT_FOUND', '该全服增益不存在或已撤销。', 404);
     await audit(session.username, 'global_buff.delete', 'buff', buffId);
     return { success: true };
   });
@@ -1695,7 +1719,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   app.delete('/api/admin/event-buffs/:buffId', async (req, reply) => {
     const session = await requireOpsAdmin(req, reply);
-    const buffId = String((req.params as any).buffId);
+    const buffId = z.string().uuid().parse((req.params as any).buffId);
     await revokeEventBuff(buffId);
     await audit(session.username, 'event_buff.revoke', 'event_buff', buffId);
     return { success: true };

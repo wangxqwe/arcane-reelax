@@ -8,7 +8,7 @@ import * as schema from '../db/schema.js';
 import { requireAuth } from '../services/auth.js';
 import { AppError } from '../util/errors.js';
 import { loadPlayerContext, FullPlayerContext } from '../services/playerState.js';
-import { collapsePlayerBuffs } from '../services/buffs.js';
+import { stackedBuffs } from '../services/buffs.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
@@ -510,20 +510,13 @@ export async function loadOrCreateSession(nowMs = Date.now(), mutate?: (session:
 }
 
 function worldBossEffectiveStats(ctx: FullPlayerContext, now = new Date()) {
-  const livePersonal = collapsePlayerBuffs(ctx.playerBuffs.filter((b) => !!b.endsAt && new Date(b.endsAt) > now));
-  const liveGlobal = ctx.globalBuffs.filter((b) => !!b.endsAt && new Date(b.endsAt) > now);
-  const allBuffs = [...livePersonal, ...liveGlobal];
-  const strengthBuffBp = allBuffs
-    .filter((b) => b.buffType === 'strength')
-    .reduce((sum, b) => sum + Number(b.bonusBasisPoints ?? 0), 0);
-  const luckBuffBp = allBuffs
-    .filter((b) => b.buffType === 'luck')
-    .reduce((sum, b) => sum + Number(b.bonusBasisPoints ?? 0), 0);
+  const bonuses = stackedBuffs(ctx, now.getTime());
+  const stats = ctx.stats.total;
   return {
-    strength: Math.floor(Math.max(0, Number(ctx.stats.total.strength ?? 0)) * (10_000 + Math.max(0, strengthBuffBp)) / 10_000),
-    intelligence: Number(ctx.stats.total.intelligence ?? 0),
-    luck: Math.floor(Math.max(0, Number(ctx.stats.total.luck ?? 0)) * (10_000 + Math.max(0, luckBuffBp)) / 10_000),
-    endurance: Number(ctx.stats.total.endurance ?? 0),
+    strength: bonuses.stat('strength', stats.strength),
+    intelligence: bonuses.stat('intelligence', stats.intelligence),
+    luck: bonuses.stat('luck', stats.luck),
+    endurance: bonuses.stat('endurance', stats.endurance),
   };
 }
 

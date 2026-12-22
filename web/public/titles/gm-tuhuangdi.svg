@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 84" role="img" aria-labelledby="name detail">
+  <title id="name">土皇帝</title>
+  <desc id="detail">戴着冕冠的锦鲤跃出青浪，朱漆匾上刻着描金的土皇帝三字，右侧钤有 GM 印。</desc>
+  <defs>
+    <linearGradient id="lacquer" x2="0" y2="1">
+      <stop stop-color="#400d1b"/><stop offset=".28" stop-color="#a02216"/>
+      <stop offset=".7" stop-color="#74101c"/><stop offset="1" stop-color="#270c19"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".12" y2="1">
+      <stop stop-color="#ffbb44"/><stop offset=".2" stop-color="#fff7bf"/>
+      <stop offset=".48" stop-color="#ffdc72"/><stop offset=".72" stop-color="#e7952c"/>
+      <stop offset="1" stop-color="#ffdf83"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".9" y2=".38" spreadMethod="reflect">
+      <stop stop-color="#b65a18"/><stop offset=".25" stop-color="#ffe79d"/><stop offset=".63" stop-color="#db8728"/>
+      <stop offset=".84" stop-color="#fff8bf"/><stop offset="1" stop-color="#e89532"/>
+    </linearGradient>
+    <linearGradient id="fish" x2=".24" y2="1">
+      <stop stop-color="#fff8b5"/><stop offset=".35" stop-color="#ffb127"/><stop offset=".72" stop-color="#f05a18"/><stop offset="1" stop-color="#91231b"/>
+    </linearGradient>
+    <linearGradient id="glint">
+      <stop stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fffde2"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <path id="frame" d="M52 8H329Q331 19 343 19V28L356 42L343 56V65Q331 65 329 76H52Z"/>
+    <path id="spark" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9Z"/>
+    <pattern id="scales" width="26" height="14" patternUnits="userSpaceOnUse">
+      <path d="M0 0Q13 15 26 0M-13 7Q0 22 13 7Q26 22 39 7" fill="none" stroke="#fd9c42" stroke-width="1"/>
+    </pattern>
+    <!-- Custom lettering keeps the three glyphs crisp in a 24px-high nameplate. -->
+    <g id="letters" fill-rule="evenodd">
+      <path d="M122 21L134 17L132 38L143 37L149 33L155 42L132 43L131 59L150 58L156 54L162 63L104 66L100 59L123 59L124 44L108 45L104 38H124Z"/>
+      <path d="M186 14L198 16L192 21L208 20L212 18L217 22L214 42H174L172 19L181 21H184Z
+        M181 25V29H207L208 25Z M181 33V37H207V33Z
+        M172 45H211L215 43L220 49H198V53H208L212 51L217 57H198V61H214L219 58L224 66H165L162 61H189V57H172L169 53H189V49H175Z"/>
+      <path d="M248 14L261 16L259 21H274L279 18L284 26H229L226 21H250Z
+        M239 27L249 31L246 36H261L265 26L275 28L269 36H278L282 33L287 38L281 48L275 46L276 41H235L233 49L226 46L229 33L235 36H240L236 30Z
+        M250 41H260L259 46H272L276 44L280 48L278 61L271 65L264 58H270V52H259V69H250V52H241V63L232 65V45L240 46H250Z"/>
+    </g>
+    <clipPath id="writing"><use href="#letters"/></clipPath>
+  </defs>
+
+  <!-- Lacquer, gilt rails and corner fretwork -->
+  <use href="#frame" fill="url(#lacquer)" stroke="#451421" stroke-width="7" stroke-linejoin="round"/>
+  <use href="#frame" fill="url(#scales)" fill-opacity=".12" stroke="url(#rim)" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M78 13H324Q326 22 338 24V31L348 42L338 53V60Q326 62 324 71H77"
+        fill="none" stroke="#f09b3b" stroke-width="1.3"/>
+  <path d="M89 18H112M89 66H98M289 18H318L320 21M289 66H318L320 63" fill="none" stroke="#e6a54b" stroke-width="2"/>
+  <path d="M344 36L349 42L344 48L339 42Z" fill="url(#gold)"/>
+  <use href="#letters" y="3" fill="#390917" stroke="#390917" stroke-width="3" stroke-linejoin="round"/>
+  <use href="#letters" fill="url(#gold)" stroke="#fff1a0" stroke-width=".65" stroke-linejoin="round"/>
+  <g clip-path="url(#writing)"><path class="sheen" d="M38 12H76L48 73H10Z" fill="url(#glint)"/></g>
+
+  <!-- Vermilion GM seal -->
+  <g transform="rotate(-6 313 42)">
+    <rect x="292" y="24" width="42" height="36" rx="6" fill="#a31617" stroke="#ffcf67" stroke-width="2"/>
+    <rect x="295" y="27" width="36" height="30" rx="3" fill="#d9341c" stroke="#ffe49b"/>
+    <path d="M310 37V33H299V51H310V43H305M316 53V33L322 43L327 33V53" fill="none" stroke="#fff4af" stroke-width="3.4" stroke-linejoin="round"/>
+  </g>
+
+  <!-- A carp presiding over its pond -->
+  <circle cx="51" cy="42" r="39" fill="#3e1017" stroke="#501722" stroke-width="4"/>
+  <circle cx="51" cy="42" r="37" fill="#961e13" stroke="url(#rim)" stroke-width="4"/>
+  <circle cx="51" cy="42" r="31" fill="#f97720" stroke="#ffbb41" stroke-width="2"/>
+  <g stroke="#672018" stroke-width="2.4" stroke-linejoin="round">
+    <path fill="url(#fish)" d="M37 46Q27 23 4 25L14 40L3 52Q20 59 37 46Z"/>
+    <path fill="url(#fish)" d="M21 48C31 33 46 22 63 25Q78 27 83 42L89 45L83 50Q72 69 49 65Q30 62 21 48Z"/>
+    <path fill="#ffefa5" stroke="none" d="M38 55Q55 62 83 49Q67 73 38 55Z"/>
+    <path fill="none" stroke="#bf4318" d="M56 34Q47 45 56 55M33 42Q43 46 34 51M40 37Q50 41 42 46"/>
+    <path fill="#f75b1e" d="M52 48Q38 47 31 59Q48 62 52 48Z"/>
+    <path fill="#fffad0" d="M59 39C62 31 74 31 76 37C77 44 71 48 65 46Q58 45 59 39Z"/>
+    <circle cx="70" cy="39.5" r="4.6" fill="#261321" stroke="none"/>
+    <circle cx="71.5" cy="38" r="1.5" fill="white" stroke="none"/>
+    <path d="M58 32L76 36" fill="none" stroke="#411522" stroke-width="4" stroke-linecap="round"/>
+    <path fill="none" stroke-linecap="round" d="M77 48Q88 45 89 49M80 51Q71 49 66 55T58 54"/>
+  </g>
+  <g fill="#291527" stroke="#ffdc73" stroke-width="2" stroke-linejoin="round">
+    <path d="M33 29L42 14H65L71 28Q54 23 33 29Z"/>
+    <path d="M22 13L50 3L80 9L53 20Z"/>
+    <path d="M31 29L40 18M31 29V40M38 17V34M77 11V27M69 15V25" fill="none"/>
+    <path d="M23 14L53 21L80 10" fill="none" stroke="#ef9f2a" stroke-width="3"/>
+  </g>
+  <g fill="#ffdf68" stroke="#8c1e18" stroke-width="1">
+    <circle cx="31" cy="40" r="3"/><circle cx="38" cy="34" r="3"/><circle cx="77" cy="27" r="3"/><circle cx="69" cy="25" r="3"/>
+  </g>
+  <path d="M6 60Q16 68 26 59Q31 54 40 61Q51 72 60 65Q73 54 84 59L96 55Q92 68 76 70Q51 92 27 72Q13 71 6 60Z"
+        fill="#0d4951" stroke="url(#gold)" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M21 66Q30 59 39 67T60 71Q73 62 82 63M37 73Q46 80 59 76" fill="none" stroke="#65dbcc" stroke-width="2.7" stroke-linecap="round"/>
+  <g fill="#fff8be">
+    <use href="#spark" class="star" x="95" y="29"/>
+    <use href="#spark" class="star later" x="286" y="59"/>
+  </g>
+  <style>
+    .sheen { animation: polish 5s ease-in-out infinite; }
+    .star { animation: shine 2.6s ease-in-out infinite; }
+    .later { animation-delay: -1.3s; }
+    @keyframes polish { 0%, 55% { transform: translateX(0); } 94%, 100% { transform: translateX(285px); } }
+    @keyframes shine { 0%, 100% { opacity: .28; } 50% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .sheen, .star { animation: none; } }
+  </style>
+</svg>

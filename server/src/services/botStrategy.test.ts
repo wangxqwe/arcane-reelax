@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { fishRarityProbabilities } from '../config/fishingProbability.js';
 import {
   assignBalancedBotBiomes,
+  computeBotBenchmark,
   ensureAllBiomesHaveBotCoverage,
   isTopTierOrNoCommonBait,
   pickBotBaitForLevel,
+  planBotGrowth,
   resolveBotTickTarget,
 } from './botStrategy.js';
 
@@ -162,5 +164,73 @@ describe('botStrategy', () => {
     for (const biomeId of BIOME_ORDER) {
       expect(counts.get(biomeId) ?? 0).toBeGreaterThanOrEqual(20);
     }
+  });
+});
+
+describe('computeBotBenchmark', () => {
+  const players = Array.from({ length: 39 }, (_, i) => ({
+    publicId: 11000 + i, level: (i + 1) * 400, round: i < 21 ? 0 : 1, totalCasts: 10,
+  }));
+
+  it('excludes the GM from all level and reincarnation inputs, even in an ordinary round', () => {
+    const baseline = computeBotBenchmark(players);
+    for (const round of [0, 1, 4]) {
+      const gm = { publicId: 10433, level: 20000, round, totalCasts: 40000 };
+      expect(computeBotBenchmark([...players, gm])).toEqual(baseline);
+    }
+    expect(baseline.topLevel).toBe(15600);
+    expect(baseline.realPlayers).toHaveLength(39);
+  });
+
+  it('keeps ordinary high-level players and ignores the GM even when no regular player has cast', () => {
+    const gm = { publicId: 10433, level: 12136, round: 4, totalCasts: 150 };
+    const regular = { ...gm, publicId: 10434 };
+    expect(computeBotBenchmark([gm, regular]).realPlayers).toEqual([{ level: 12136, round: 4 }]);
+    expect(computeBotBenchmark([gm, { ...regular, totalCasts: 0 }])).toEqual({
+      realPlayers: [], anchorLevel: 1, medianLevel: 1, topLevel: 1, maxBotLevel: 1,
+    });
+  });
+});
+
+describe('planBotGrowth', () => {
+  const bots = Array.from({ length: 400 }, (_, i) => ({
+    code: 'bot' + i, currentRound: 0, tierFactor: (i + 1) / 500,
+  }));
+
+  it('mirrors the sampled rounds, including gaps, with the highest tiers leading', () => {
+    const players = Array.from({ length: 40 }, (_, i) => ({
+      level: 20000, round: i < 21 ? 0 : i < 39 ? 1 : 4,
+    }));
+    const targets = planBotGrowth(bots, players, 12000, 17000);
+    const rounds = [...targets.values()].map(t => t.round);
+    expect(rounds.filter(r => r === 0)).toHaveLength(210);
+    expect(rounds.filter(r => r === 1)).toHaveLength(180);
+    expect(rounds.filter(r => r === 4)).toHaveLength(10);
+    expect(targets.get('bot399')).toEqual({ round: 4, level: 9600 });
+    expect(planBotGrowth([...bots].reverse(), [...players].reverse(), 12000, 17000)).toEqual(targets);
+  });
+
+  it('keeps a bot behind its own round leader after a reset', () => {
+    const players = [{ round: 0, level: 20000 }, { round: 1, level: 5200 }, { round: 2, level: 1 }];
+    const targets = planBotGrowth(bots.slice(-3), players, 16000, 17000);
+    expect(targets.get('bot398')).toEqual({ round: 1, level: 4420 });
+    expect(targets.get('bot399')).toEqual({ round: 2, level: 1 });
+  });
+
+  it('never loses completed rounds when more newcomers arrive or the sample is empty', () => {
+    const veteran = { ...bots[0]!, currentRound: 3 };
+    for (const players of [[], [{ level: 50, round: 0 }]]) {
+      const targets = planBotGrowth([veteran, bots[1]!], players, 1, 1);
+      expect(targets.get(veteran.code)).toEqual({ round: 3, level: 1 });
+      expect(targets.get(bots[1]!.code)?.round).toBe(0);
+    }
+  });
+
+  it('breaks equal tiers consistently and caps the original level target', () => {
+    const group = ['b', 'a'].map(code => ({ code, tierFactor: 0.8, currentRound: 0 }));
+    const players = [{ round: 0, level: 12000 }, { round: 1, level: 10000 }];
+    const result = planBotGrowth(group, players, 5000, 3000);
+    expect(result.get('a')).toEqual({ round: 0, level: 3000 });
+    expect(result.get('b')).toEqual({ round: 1, level: 3000 });
   });
 });

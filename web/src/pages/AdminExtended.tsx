@@ -271,7 +271,7 @@ export function AdminAnnouncementsTab({ toast }: { toast: Toast }) {
             </label>
           </div>
           <div className="admin-toolbar" style={{ marginBottom: 8 }}>
-            <label style={{ flex: 1, minWidth: 260 }}>版本概要（选填）
+            <label style={{ flex: 1, minWidth: 'min(260px, 100%)' }}>版本概要（选填）
               <input type="text" style={{ width: '100%' }} value={rnSummary} onChange={(e) => setRnSummary(e.target.value)} placeholder="一句话概括本次更新重点" />
             </label>
           </div>
@@ -395,7 +395,6 @@ const SETTINGS_DEFAULTS = {
 
 export function AdminSettingsTab({ toast }: { toast: Toast }) {
   const { data, error, reload } = useLoad<any>('/api/admin/settings');
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [branding, setBranding] = useState<any>(SETTINGS_DEFAULTS['site.branding']);
   const [registration, setRegistration] = useState<any>(SETTINGS_DEFAULTS['security.registration']);
   const [sameIpTrade, setSameIpTrade] = useState<any>(SETTINGS_DEFAULTS['security.sameIpTrade']);
@@ -457,7 +456,6 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   };
   useEffect(() => {
     if (!data?.items) return;
-    setDrafts(Object.fromEntries(data.items.map((item: any) => [item.key, JSON.stringify(item.value)])));
     const map = new Map(data.items.map((item: any) => [item.key, item.value]));
     setBranding({ ...SETTINGS_DEFAULTS['site.branding'], ...(map.get('site.branding') as object || {}) });
     setRegistration({ ...SETTINGS_DEFAULTS['security.registration'], ...(map.get('security.registration') as object || {}) });
@@ -467,20 +465,12 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
     const mergedLp = { ...SETTINGS_DEFAULTS['game.levelProgression'], ...(map.get('game.levelProgression') as object || {}) };
     setLevelStatPtsInput(String(mergedLp.statPointsPerLevel ?? 3));
   }, [data]);
-  const save = async (key: string, value?: unknown) => {
+  const saveStructured = async (key: keyof typeof SETTINGS_DEFAULTS, value: unknown) => {
     try {
-      await apiPut(`/api/admin/settings/${encodeURIComponent(key)}`, { value: value ?? JSON.parse(drafts[key]) });
+      await apiPut(`/api/admin/settings/${encodeURIComponent(key)}`, { value });
       toast(`${key} 已保存`);
       await reload();
     } catch (e: any) { toast(e.message); }
-  };
-  const saveStructured = async (key: keyof typeof SETTINGS_DEFAULTS, value: any) => {
-    await save(key, value);
-  };
-  const knownKeys = new Set([...Object.keys(SETTINGS_DEFAULTS), 'security.qqWhitelist', 'mail.smtp', 'bot.config']);
-  const otherSettings = (data?.items ?? []).filter((item: any) => !knownKeys.has(item.key));
-  const OTHER_SETTING_LABELS: Record<string, string> = {
-    weeklyTournamentActive: '周赛启用开关（true / false）',
   };
   return (
     <div className="admin-panels">
@@ -521,7 +511,7 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
       <section className="admin-panel">
         <h3>站点配置</h3>
         <p className="muted">设置站点基础名称与当前展示版本号（版本号与「公告 → 版本更新弹窗」同步，保存后侧边栏版本号将自动更新）。</p>
-        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(240px, 1fr))', gap: 12 }}>
+        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
           <label>游戏名称<input value={branding.appName ?? ''} onChange={(e) => setBranding({ ...branding, appName: e.target.value })} /></label>
           <label>当前版本号<input value={appVersionInput} maxLength={32} placeholder="如 0.26.2" onChange={(e) => setAppVersionInput(e.target.value)} /></label>
         </div>
@@ -575,7 +565,7 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
 
       <section className="admin-panel">
         <h3>注册与验证</h3>
-        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(240px, 1fr))', gap: 12 }}>
+        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
           <label>允许新账号注册<select value={registration.allowRegistration ? 'true' : 'false'} onChange={(e) => setRegistration({ ...registration, allowRegistration: e.target.value === 'true' })}><option value="true">允许</option><option value="false">暂停注册</option></select></label>
           <label>注册必须邮箱验证<select value={registration.requireEmailVerification ? 'true' : 'false'} onChange={(e) => setRegistration({ ...registration, requireEmailVerification: e.target.value === 'true' })}><option value="true">必须验证</option><option value="false">可跳过</option></select></label>
           <label>必须同意用户协议<select value={registration.requireAgreement ? 'true' : 'false'} onChange={(e) => setRegistration({ ...registration, requireAgreement: e.target.value === 'true' })}><option value="true">必须同意</option><option value="false">可跳过</option></select></label>
@@ -588,7 +578,7 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
         <p className="admin-muted" style={{ marginBottom: 10 }}>
           开启后，近期在同一公网 IP 登录过的不同账号之间禁止直接购买装备/鱼/道具、禁止以物易物交换，且市场盘口撮合会自动跳过同 IP 买卖单（自动忽略内网/反向代理网关 IP）。
         </p>
-        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(240px, 1fr))', gap: 12 }}>
+        <div className="admin-form-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
           <label>限制同 IP 账号交易
             <select value={sameIpTrade.enabled ? 'true' : 'false'} onChange={(e) => setSameIpTrade({ ...sameIpTrade, enabled: e.target.value === 'true' })}>
               <option value="true">已开启（禁止同 IP 交易）</option>
@@ -624,23 +614,6 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
         </div>
       </section>
 
-      {otherSettings.length > 0 && (
-        <section className="admin-panel">
-          <h3>其他运行参数</h3>
-          <div className="admin-settings-list">
-            {otherSettings.map((item: any) => (
-              <div className="admin-setting-row" key={item.key}>
-                <div>
-                  <b className="mono">{item.key}</b>
-                  <small>{OTHER_SETTING_LABELS[item.key] ?? '值支持 JSON；对象和数组会原样保存。'}</small>
-                </div>
-                <input value={drafts[item.key] ?? ''} onChange={(e) => setDrafts({ ...drafts, [item.key]: e.target.value })} />
-                <button className="primary-button" onClick={() => save(item.key)}>保存</button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }
@@ -710,7 +683,7 @@ export function AdminOpsAdminsTab({ toast }: { toast: Toast }) {
         </p>
         <div className="admin-toolbar">
           <input
-            style={{ minWidth: 260 }}
+            style={{ minWidth: 'min(260px, 100%)' }}
             placeholder="搜索真实玩家昵称 / ID / 邮箱…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

@@ -1,3 +1,67 @@
+// The GM's public ID stays fixed across nickname and equipped-title changes.
+const GM_PUBLIC_ID = 10433;
+
+export function computeBotBenchmark(
+  candidates: readonly { publicId: number; level: number; round: number | null; totalCasts: number }[],
+) {
+  // Filter once, before both the level percentiles and round/level caps.
+  const realPlayers = candidates
+    .filter(r => r.publicId !== GM_PUBLIC_ID && r.totalCasts > 0 && r.level < 50_000)
+    .map(r => ({ level: r.level, round: Math.max(0, r.round ?? 0) }));
+  const realLevels = realPlayers
+    .map(r => r.level)
+    .sort((a, b) => a - b);
+
+  if (!realLevels.length) {
+    return { realPlayers, anchorLevel: 1, medianLevel: 1, topLevel: 1, maxBotLevel: 1 };
+  }
+  const pct = (p: number) => realLevels[Math.min(realLevels.length - 1, Math.floor((realLevels.length - 1) * p))]!;
+  const medianLevel = pct(0.5);
+  const p75 = pct(0.75);
+  const topLevel = realLevels[realLevels.length - 1]!;
+  const maxBotLevel = Math.max(1, Math.floor(topLevel * 0.85));
+  const anchorLevel = Math.max(1, Math.min(maxBotLevel, Math.round(medianLevel * 0.50 + p75 * 0.50)));
+  return { realPlayers, anchorLevel, medianLevel, topLevel, maxBotLevel };
+}
+
+interface BotGrowthProfile {
+  code: string;
+  tierFactor: number;
+  currentRound: number;
+}
+
+/**
+ * Sample the real players' round distribution at evenly spaced percentiles.
+ * Stable tiers keep the same bots in the lead across restarts. A new cohort
+ * of beginners must never undo a round a bot has already reached.
+ */
+export function planBotGrowth(
+  bots: readonly BotGrowthProfile[],
+  players: readonly { level: number; round: number }[],
+  anchorLevel: number,
+  maxBotLevel: number,
+) {
+  const ranked = [...bots].sort((a, b) => a.tierFactor - b.tierFactor || a.code.localeCompare(b.code));
+  const rounds = players.map(p => p.round).sort((a, b) => a - b);
+  const topByRound = new Map<number, number>();
+  for (const { level, round } of players) {
+    topByRound.set(round, Math.max(topByRound.get(round) ?? 0, level));
+  }
+
+  const targets = new Map<string, { round: number; level: number }>();
+  for (const [index, bot] of ranked.entries()) {
+    const sample = Math.floor((index + 0.5) * rounds.length / ranked.length);
+    const round = Math.max(bot.currentRound, rounds[sample] ?? 0);
+    // Apply the existing 85% ceiling within the new round as well: a player
+    // who just reset to Lv.1 should not immediately be passed by their bots.
+    const top = topByRound.get(round);
+    const cap = top === undefined ? maxBotLevel : Math.max(1, Math.floor(top * 0.85));
+    const level = Math.max(1, Math.min(maxBotLevel, cap, Math.round(anchorLevel * bot.tierFactor)));
+    targets.set(bot.code, { round, level });
+  }
+  return targets;
+}
+
 export interface BotBaitCandidate {
   id: string;
   tier?: string | null;

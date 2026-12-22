@@ -14,8 +14,8 @@ import { syncAchievementProgress } from '../services/achievements.js';
 import { z } from 'zod';
 import { qualityStarsFor, rollGearStats } from '../services/gearGeneration.js';
 import { maximumFishQuantity, rollFishingCategory, rollFishingRarity, rollFishQuantity, ensurePlayerProbabilityOverrides } from '../config/fishingProbability.js';
-import { collapsePlayerBuffs } from '../services/buffs.js';
-import { defaultEventBuffTag, loadEventBuffMetaMap } from '../services/eventBuffs.js';
+import { collapsePlayerBuffs, stackedBuffs } from '../services/buffs.js';
+import { activeGlobalBuff, describeGlobalBuff, globalBuffSelection, type GlobalBuffRow } from '../services/eventBuffs.js';
 import { getActiveArcaneSurge } from '../services/arcaneSacrificeTarget.js';
 import {
   ARCANE_GUIDANCE_ITEM_ID,
@@ -113,7 +113,7 @@ export async function startFishingRunTx(tx: any, playerId: string, mode: 'online
   const biome = ctx.currentBiome;
   if (!biome) throw new AppError('BIOME_NOT_FOUND', '当前地图不存在。');
 
-  const totalEndurance = ctx.stats.total.endurance;
+  const totalEndurance = stackedBuffs(ctx, Date.now()).stat('endurance', ctx.stats.total.endurance);
   const totalCasts = Math.max(100, totalEndurance * 2);
   const { effectiveBaitId } = await resolveStartingBaitTx(tx, ctx.player);
 
@@ -238,7 +238,7 @@ export async function registerFishingRoutes(app: FastifyInstance) {
       const biome = ctx.currentBiome;
       if (!biome) throw new AppError('BIOME_NOT_FOUND', '当前地图不存在。');
 
-      const totalEndurance = ctx.stats.total.endurance;
+      const totalEndurance = stackedBuffs(ctx, Date.now()).stat('endurance', ctx.stats.total.endurance);
       const totalCasts = Math.max(100, totalEndurance * 2);
       const { effectiveBaitId } = await resolveStartingBaitTx(tx, ctx.player);
 
@@ -1009,8 +1009,8 @@ interface BatchRollContext {
   baitTotalRefilled: number;
   baitGoldSpent: number;
   baitFellBackToBasic: boolean;
-  playerBuffs: Array<typeof schema.playerBuffs.$inferSelect & { endsAtMs: number }>;
-  globalBuffs: Array<typeof schema.globalBuffs.$inferSelect & { endsAtMs: number }>;
+  playerBuffs: (typeof schema.playerBuffs.$inferSelect)[];
+  globalBuffs: GlobalBuffRow[];
   membershipGuildId: string | null;
   guildBoosts: Array<typeof schema.guildBoosts.$inferSelect & { endsAtMs: number }>;
   treasureTotemLevel: number;
@@ -1094,7 +1094,7 @@ async function loadBatchRollContextTx(
   }
 
   const rawPlayerBuffs = await tx.select().from(schema.playerBuffs).where(eq(schema.playerBuffs.playerId, playerId));
-  const rawGlobalBuffs = await tx.select().from(schema.globalBuffs);
+  const rawGlobalBuffs = await tx.select(globalBuffSelection).from(schema.globalBuffs);
   const membershipRow = (await tx.select().from(schema.guildMembers).where(eq(schema.guildMembers.playerId, playerId)))[0];
 
   let guildBoosts: Array<typeof schema.guildBoosts.$inferSelect & { endsAtMs: number }> = [];
@@ -1215,8 +1215,8 @@ async function loadBatchRollContextTx(
     baitTotalRefilled: 0,
     baitGoldSpent: 0,
     baitFellBackToBasic: false,
-    playerBuffs: rawPlayerBuffs.map((row: any) => ({ ...row, endsAtMs: row.endsAt ? new Date(row.endsAt).getTime() : 0 })),
-    globalBuffs: rawGlobalBuffs.map((row: any) => ({ ...row, endsAtMs: row.endsAt ? new Date(row.endsAt).getTime() : 0 })),
+    playerBuffs: rawPlayerBuffs,
+    globalBuffs: rawGlobalBuffs,
     membershipGuildId: membershipRow?.guildId ?? null,
     guildBoosts,
     treasureTotemLevel,
@@ -1312,38 +1312,14 @@ function rollCastInMemory(
 
   const stats = snapshot.stats ?? { strength: 0, intelligence: 0, luck: 0, endurance: 100 };
   const nowMs = castTime.getTime();
-  const livePersonalBuffs = collapsePlayerBuffs(
-    ctx.playerBuffs.filter((row) => row.endsAtMs > nowMs),
-  );
-  const liveGlobalBuffs = ctx.globalBuffs.filter((row) => row.endsAtMs > nowMs);
-  const livePlayerGlobalBuffs = liveGlobalBuffs.filter((row: any) => Boolean(row.purchaserId));
-  const liveEventBuffs = liveGlobalBuffs.filter((row: any) => !row.purchaserId);
-  const livePlayerBuffs = [...livePersonalBuffs, ...liveGlobalBuffs];
-  const strengthBuffBp = livePlayerBuffs
-    .filter((row: any) => row.buffType === 'strength')
-    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0);
-  const intelBuffBp = livePlayerBuffs
-    .filter((row: any) => row.buffType === 'intelligence')
-    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0);
-  const luckBuffBp = livePlayerBuffs
-    .filter((row: any) => row.buffType === 'luck')
-    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0);
-  const personalGoldBuffBp = livePlayerBuffs
-    .filter((row: any) => row.buffType === 'gold')
-    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0);
-  const personalExpBuffBp = [...livePersonalBuffs, ...livePlayerGlobalBuffs]
-    .filter((row: any) => row.buffType === 'experience')
-    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0);
   const xmasBlessing = ctx.christmasBlessing && Date.parse(ctx.christmasBlessing.endsAt) > nowMs
     ? ctx.christmasBlessing
     : null;
-  const eventExpBuffBp = liveEventBuffs
-    .filter((row: any) => row.buffType === 'experience')
-    .reduce((sum: number, row: any) => sum + Number(row.bonusBasisPoints ?? 0), 0)
-    + (xmasBlessing?.xpBonusBp ?? 0);
-  const effectiveStrength = Math.floor(Math.max(0, Number(stats.strength ?? 0)) * (10_000 + Math.max(0, strengthBuffBp)) / 10_000);
-  const effectiveIntelligence = Math.floor(Math.max(0, Number(stats.intelligence ?? 0)) * (10_000 + Math.max(0, intelBuffBp)) / 10_000);
-  const effectiveLuck = Math.floor(Math.max(0, Number(stats.luck ?? 0)) * (10_000 + Math.max(0, luckBuffBp)) / 10_000);
+  const bonuses = stackedBuffs(ctx, nowMs, xmasBlessing);
+  const effectiveStrength = bonuses.stat('strength', Number(stats.strength ?? 0));
+  const effectiveIntelligence = bonuses.stat('intelligence', Number(stats.intelligence ?? 0));
+  const effectiveLuck = bonuses.stat('luck', Number(stats.luck ?? 0));
+  const effectiveEndurance = bonuses.stat('endurance', Number(stats.endurance ?? 0));
 
   const compassMods = getTideCompassModifiers(ctx.tideCompassState.stanceId);
   const activeRiftDepth = ctx.riftCtx.activeDepth === 0 ? null : ctx.riftCtx.activeDepth;
@@ -1735,8 +1711,8 @@ function rollCastInMemory(
 
   const effects = snapshot.effects ?? {};
   const isGildedWeather = weatherId === 'gilded_wind' || Boolean(w?.directGoldRangeBonus);
-  const enduranceGoldBonus = Math.floor(Math.max(0, Number(stats.endurance ?? 0)) / 150) * 5;
-  const intelligenceGoldBonus = Math.floor(Math.max(0, Number(stats.intelligence ?? 0)) / 150) * 5;
+  const enduranceGoldBonus = Math.floor(effectiveEndurance / 150) * 5;
+  const intelligenceGoldBonus = Math.floor(effectiveIntelligence / 150) * 5;
   const weatherGoldMin = w?.directGoldRangeBonus ? Number(w.directGoldRangeBonus[0] ?? 0) : 0;
   const weatherGoldMax = w?.directGoldRangeBonus ? Number(w.directGoldRangeBonus[1] ?? 0) : 0;
   const baseGoldMinRaw = riftEffects
@@ -1765,10 +1741,9 @@ function rollCastInMemory(
     Number(effects.mapDirectGoldBonusBasisPoints ?? 0) +
     Number(effects.globalDirectGoldBonusBasisPoints ?? 0)
   ) / 10_000;
-  const shopGoldMult = 1 + (personalGoldBuffBp + (xmasBlessing?.goldBonusBp ?? 0)) / 10_000;
   const specialBaitGoldMult = activeSpecialBaitId === 'fortune_bait' ? 1.2 : 1;
   const ecologyGoldMult = compassMods.goldMult * bondGoldMult;
-  directGold = Math.floor(directGold * masteryGoldMult * shopGoldMult * specialBaitGoldMult * ecologyGoldMult);
+  directGold = Math.floor(directGold * masteryGoldMult * bonuses.gold * specialBaitGoldMult * ecologyGoldMult);
   if (chestGoldMultiplier > 0) {
     const chestGoldBonusPercent = Math.min(25, Math.max(0, Math.floor(Number((reincEffects as any).chest_gold ?? 0))));
     directGold = Math.floor(directGold * chestGoldMultiplier * (1 + chestGoldBonusPercent / 100));
@@ -1800,8 +1775,6 @@ function rollCastInMemory(
   ) / 10_000;
   const artifactXpMult = 1 + Number(effects.artifactExperienceBonusBasisPoints ?? 0) / 10_000;
   const guildXpMult = 1 + (guildTotemXpBp + guildBiomeXpBp) / 10_000;
-  const shopXpMult = 1 + personalExpBuffBp / 10_000;
-  const eventXpMult = 1 + eventExpBuffBp / 10_000;
   const fishCountForXp = resultKind === 'fish' ? Math.max(0, quantity) + Math.max(0, extraFish?.quantity ?? 0) : 0;
   const fishXpPerFish = Math.max(0, Number(reincEffects.fish_xp_per_fish ?? 0));
   const fishXpCap = Math.max(0, Number(reincEffects.fish_xp_cap ?? 50));
@@ -1828,8 +1801,7 @@ function rollCastInMemory(
     masteryXpMult *
     artifactXpMult *
     guildXpMult *
-    shopXpMult *
-    eventXpMult *
+    bonuses.experience *
     effectiveWeatherXpMult *
     intelMult *
     fishXpMult *
@@ -2919,7 +2891,7 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
   const now = new Date();
   const [playerBuffs, globalBuffs, shopCatalog, specialBait, tideCompass, bondBonuses, playerBiomeRow, reincRoundMap]: [
     (typeof schema.playerBuffs.$inferSelect)[],
-    (typeof schema.globalBuffs.$inferSelect)[],
+    GlobalBuffRow[],
     (typeof schema.shopBuffs.$inferSelect)[],
     PlayerSpecialBaitState,
     PlayerTideCompassState,
@@ -2928,7 +2900,7 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     Map<string, number>,
   ] = await Promise.all([
     conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, now))),
-    conn.select().from(schema.globalBuffs).where(gt(schema.globalBuffs.endsAt, now)),
+    conn.select(globalBuffSelection).from(schema.globalBuffs).where(activeGlobalBuff(now)),
     conn.select().from(schema.shopBuffs),
     loadPlayerSpecialBaitState(playerId, conn),
     loadPlayerTideCompassState(playerId, conn),
@@ -3536,18 +3508,16 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     rarityWeightMultipliers.exotic = rounded;
     rarityWeightMultipliers.arcane = rounded;
   }
-  const eventMetaMap = globalBuffs.some((b) => !b.purchaserId) ? await loadEventBuffMetaMap(conn) : {};
   for (const b of globalBuffs) {
-    const isAdminEvent = !b.purchaserId;
-    const meta = isAdminEvent ? eventMetaMap[b.id] : undefined;
+    const { source, displayTag: label } = describeGlobalBuff(b);
+    const detail = displayTag(b.buffType, b.bonusBasisPoints);
     out.push({
       id: b.id,
-      source: isAdminEvent ? 'admin_event' : 'player_shop',
+      source,
       buffType: b.buffType,
-      displayTag: isAdminEvent ? (meta?.displayTag || defaultEventBuffTag(b.buffType)) : displayTag(b.buffType, b.bonusBasisPoints),
-      displayDescription: isAdminEvent
-        ? `全服活动加成（${displayTag(b.buffType, b.bonusBasisPoints)}）`
-        : `玩家购买的全服${displayTag(b.buffType, b.bonusBasisPoints)}`,
+      displayTag: label || detail,
+      displayDescription: source === 'admin_event' ? `全服活动加成（${detail}）`
+        : source === 'admin_global' ? `全服增益（${detail}）` : `玩家购买的全服${detail}`,
       bonusBasisPoints: b.bonusBasisPoints,
       startsAt: b.startsAt.toISOString(),
       endsAt: b.endsAt.toISOString(),

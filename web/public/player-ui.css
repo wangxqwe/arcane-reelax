@@ -1,0 +1,357 @@
+/* Player UI. Keep semantic colours (rarity, rewards, danger) from the game. */
+:root {
+  --display: var(--body);
+  --ui-radius: 12px;
+  --ui-control: 8px;
+  --ui-action: linear-gradient(115deg, #087f82, #096c84);
+  --ui-lift: 0 4px 14px rgb(9 103 120 / 14%);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+:root[data-theme="light"] {
+  --canvas-start: #f6fbfc;
+  --canvas: #eff6f8;
+  --canvas-sea: #e4f3f4;
+  --surface: #fff;
+  --rail: #fbfefe;
+  --text: #16344a;
+  --text-soft: #3c586b;
+  --muted: #587184;
+  --tide-deep: #087477;
+  --tide: #209da2;
+  --tide-surface: #e4f6f5;
+  --tide-border: #99d6d2;
+  --border-soft: #d7e6eb;
+}
+:root[data-theme="dark"] {
+  --muted: #a0bac9;
+  --tide-deep: #71dcd7;
+  --tide-surface: #17383f;
+  --ui-lift: 0 4px 14px rgb(0 0 0 / 20%);
+}
+
+:is(.primary-button, .secondary-button, .icon-button, .vr-btn, .vr-fp-btn,
+    .daily-check-in-claim-button, .nav-item, .segmented-control, .shop-secondary-tabs,
+    .auth-form input:not([type=checkbox]), .inventory-filter-field select) {
+  border-radius: var(--ui-control);
+}
+:is(.primary-button, .vr-btn--primary, .vr-fp-btn--primary):enabled,
+.nav-item.active, .nav-item.active:hover:not(:disabled) {
+  background: var(--ui-action);
+  border-color: #096e7c;
+  color: white;
+  box-shadow: var(--ui-lift);
+}
+.nav-item.active:hover:not(:disabled) > svg { color: inherit; }
+.primary-button:hover:enabled { filter: brightness(1.08); }
+.segmented-control button { border-radius: 5px; }
+.gear-view-tabs button[aria-selected=true] { border-top-color: transparent; }
+.segmented-control button[aria-pressed=true] {
+  color: var(--tide-deep);
+  background: var(--raised);
+  font-weight: 700;
+  box-shadow: 0 1px 5px var(--shadow), inset 0 0 0 1px var(--tide-border);
+}
+:is(.inventory-tabs, .world-event-tabs, .market-tabs, .market-subtabs,
+    .information-tabs, .settings-tabs, .shop-tabs, .events-view-tabs,
+    .gear-view-tabs, .party-boats-tabs, .lighthouse-tabs) button[aria-selected=true] {
+  background: var(--tide-surface);
+  color: var(--tide-deep);
+  border-bottom-color: var(--tide-deep);
+  border-radius: var(--ui-control) var(--ui-control) 0 0;
+}
+:is(.page-heading, .shop-page-heading, .gear-page-heading, .quest-page-heading) {
+  border-color: var(--border);
+}
+:is(.tool-panel, .catch-panel, .harvest-panel, .shop-product-grid > article,
+    .item-card, .fish-card, .statistics-overview, .statistics-section, .gt-summary,
+    .gt-panel, .sacrifice-summary, .sacrifice-panel, .quest-panel, .gear-workspace,
+    .daily-check-in-dialog, .weather-details-dialog, .te-modal, .vr-modal, .xmas-modal) {
+  border-radius: var(--ui-radius);
+}
+.panel-heading {
+  background: linear-gradient(110deg, var(--surface-soft), var(--surface));
+  gap: 8px;
+}
+.panel-heading h2 { letter-spacing: .02em; }
+.nav-group-title, .nav-item small { color: var(--muted); }
+.player-progress-meter > b, .fishing-biome-context > a { color: var(--tide-deep); }
+.fishing-biome-context { align-items: center; }
+.fishing-biome-context > a { font-size: 13px; }
+.fishing-biome-context > span { font-size: 12px; }
+.batch-number strong { font-variant-numeric: tabular-nums; }
+:root[data-theme="light"] .catch-copy h1 {
+  background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--catch-accent) 52%, #092539),
+    color-mix(in srgb, var(--catch-accent-secondary) 58%, #092539));
+}
+:root[data-theme="light"] .rarity-label:not([data-rarity=exotic], [data-rarity=arcane]) {
+  color: color-mix(in srgb, var(--rarity-color) 50%, #092539);
+}
+/* Offscreen achievement groups remember their former width after rotation. */
+.achievement-series-list { grid-template-columns: minmax(0, 1fr); }
+.achievement-series { min-width: 0; contain-intrinsic-inline-size: none; }
+.achievements-page .page-heading > strong { flex-shrink: 0; }
+.batch-mastery-strip { border-radius: 0 6px 6px 0; }
+.batch-actions .primary-button { min-height: 44px; padding-inline: 24px; }
+.xmas-snow-layer { opacity: .38; }
+.config-body > .xmas-fishing-card { margin-top: 12px; }
+
+/* Use the current weather illustration as a banner, with a dark text scrim. */
+.weather-panel, .weather-panel[data-weather=tempest] {
+  --weather-start: #082f43ed;
+  --weather-middle: #0e425a50;
+  --weather-end: #092839e6;
+  --weather-cell: #0c2c402e;
+  --weather-icon: #ffffff09;
+  --border-soft: #ffffff2b;
+  background-color: #154459;
+  color: white;
+  text-shadow: 0 1px 3px #082334;
+}
+.weather-copy { text-shadow: inherit; }
+.weather-panel .metric-cell :is(span, small), .weather-panel .mobile-weather-time { color: #e1f5fa; }
+.weather-panel .weather-effect strong { color: #96f4cd; }
+.weather-panel .weather-effect strong[data-negative=true] { color: #ffb9a9; }
+.weather-panel :is(.weather-icon, .weather-time strong, .weather-details-button) { color: #ffe09a; }
+.weather-panel .weather-details-button:hover { background: #ffffff25; }
+:root[data-theme] .auth-layout .auth-identity {
+  background: linear-gradient(135deg, #052b3fe8, #07485b88 56%, #063544d9),
+              url('/illustrations/biomes/b_001.webp') center / cover;
+  text-shadow: 0 1px 4px #042436;
+}
+.auth-introduction p, .auth-brand small, .auth-identity > p { color: #f1fcff; }
+.auth-introduction p { line-height: 1.65; }
+.auth-introduction li { background: #041d314d; }
+.auth-form .auth-submit { min-height: 46px; }
+
+/* The shell follows visualViewport when a software keyboard is open. */
+.app-shell {
+  top: var(--safe-top);
+  left: var(--safe-left);
+  right: var(--safe-right);
+  width: auto;
+  height: calc(var(--visual-viewport-height, 100dvh) - var(--safe-top) - var(--safe-bottom));
+}
+.auth-frame { padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+.page-scroll, .primary-nav { scroll-padding-block: 12px; }
+:is(.te-modal-backdrop, .vr-modal-backdrop, .xmas-modal-backdrop) {
+  padding: max(12px, var(--safe-top)) max(12px, var(--safe-right))
+           max(12px, var(--safe-bottom)) max(12px, var(--safe-left));
+}
+:is(.te-modal, .vr-modal, .xmas-modal, .weather-details-dialog, .daily-check-in-dialog) {
+  max-height: calc(var(--visual-viewport-height, 100dvh) - 32px - var(--safe-top) - var(--safe-bottom));
+  overscroll-behavior: contain;
+}
+@media (hover: none) {
+  .icon-button[aria-label]::after { display: none; }
+}
+@media (max-width: 900px) {
+  .auth-layout { grid-template-rows: auto 1fr; }
+  .auth-identity { min-height: 0; padding: 20px; gap: 16px; }
+  .auth-form-wrap { padding-top: 22px; }
+  .auth-form input:not([type=checkbox]) { min-height: 44px; font-size: 16px; }
+  .auth-heading { margin-bottom: 16px; }
+  .auth-theme-toggle { top: 20px; }
+  .tool-rail { width: min(366px, 100% - 44px); }
+  .brand-block { min-height: 0; padding-block: 6px; }
+  .brand-block .brand-lockup { width: 174px; }
+  .primary-nav { overscroll-behavior: contain; padding: 8px 10px 16px; }
+  .nav-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .nav-group-title { grid-column: 1 / -1; }
+  .nav-item { min-height: 44px; padding-inline: 8px; gap: 6px; background: var(--surface-soft); }
+  .nav-item small { font-size: 10px; }
+  .nav-item .nav-label { font-size: 13px; }
+  .daily-check-in-trigger, .menu-button { width: 40px; height: 40px; flex-basis: 40px; }
+  .topbar { grid-template-columns: 40px minmax(0, 1fr) auto auto; }
+  .fishing-dashboard { gap: 10px; padding-top: 6px; }
+  .weather-stack { gap: 4px; }
+  .fishing-biome-context > a { display: grid; align-items: center; min-height: 36px; }
+  .batch-panel { order: 2; }
+  .catch-panel { order: 3; min-height: 0; }
+  .harvest-panel { order: 4; }
+  .catch-content { min-height: 140px; }
+  .catch-copy { padding: 14px 0 14px 14px; }
+  .catch-reward { margin-top: 10px; }
+  .fish-visual img { max-height: 186px; }
+  .weather-details-button { width: 36px; height: 36px; flex-basis: 36px; }
+  .inventory-rarity-filter { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .inventory-rarity-filter button {
+    grid-template-columns: minmax(0, 1fr);
+    place-content: center;
+    padding: 5px 2px;
+    gap: 1px;
+    border-radius: 6px;
+  }
+  .inventory-rarity-filter button :is(span, strong) { justify-self: center; }
+  .inventory-rarity-filter button strong { white-space: normal; overflow-wrap: anywhere; }
+  .biome-heading { gap: 6px 10px; align-items: center; }
+  .biome-fishing-count { margin-left: auto; }
+  .biome-heading .biome-fishing-count .biome-fishing-count-tooltip {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+  .biome-fishing-count-tooltip::before { left: auto; right: 12px; }
+  .biome-action { padding: 12px; }
+  .biome-copy h2 { font-size: 18px; }
+  .biome-action > button { min-height: 44px; }
+}
+
+@media (max-width: 768px) {
+  .topbar {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    padding-inline: 8px;
+    gap: 8px;
+  }
+  .account-cluster { gap: 8px; }
+  .account-cluster .gold-value {
+    max-width: 32vw;
+    gap: 4px;
+    font-size: clamp(11px, 3.25vw, 14px);
+    overflow-wrap: anywhere;
+  }
+  .account-cluster .gold-value .resource-balance-tooltip {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+  .gold-value .resource-balance-tooltip::before { left: auto; right: 26px; }
+  .player-progress .player-name-name-line { gap: 4px; }
+  .global-notification-empty { padding-inline: 10px; }
+  .weather-panel { min-height: 72px; }
+  .weather-copy { padding: 4px 8px; }
+  .weather-title-row { gap: 0; }
+  .weather-copy h1 { font-size: 18px; }
+  .weather-panel .weather-details-button { width: 34px; height: 34px; flex-basis: 34px; }
+  .weather-panel .weather-effect strong { font-size: 16px; }
+  .batch-panel .panel-heading, .catch-panel .panel-heading { min-height: 40px; padding-inline: 12px; }
+  .batch-status-grid {
+    grid-template-columns: auto auto auto;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .batch-mode { padding-bottom: 6px; }
+  .batch-mode p { font-size: 12px; line-height: 1.5; }
+  .batch-progress, .batch-mastery-strip, .batch-route-plan, .batch-unlimited-status { margin-inline: 12px; }
+  .batch-number strong { font-size: 16px; white-space: normal; overflow-wrap: anywhere; }
+  .batch-mastery-strip { gap: 3px 7px; padding-block: 6px; }
+  .batch-mastery-strip strong { margin-left: 22px; }
+  .batch-actions { padding: 10px 12px 12px; gap: 8px; }
+  .batch-actions button { min-height: 44px; }
+  .harvest-panel-heading { flex-direction: row; align-items: center; gap: 4px; padding-inline: 6px 12px; }
+  .harvest-panel-heading > span { padding: 0; border: none; }
+  .harvest-tabs { flex: 1; }
+  .harvest-tabs button { padding-inline: 3px; }
+  .experience-section { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .experience-section .experience-label { display: flex; align-items: center; gap: 8px; }
+  .experience-bonus[data-timed=true] { width: 100%; min-height: 36px; }
+  .experience-bonus time { margin-left: auto; }
+  .experience-bonus .buff-tooltip { max-width: 100%; }
+  .shop-tabs { display: grid; grid-template-columns: 1fr 1.25fr .7fr 1fr; }
+  .shop-balance-strip > div { padding: 6px; gap: 4px; }
+  .shop-balance-strip :is(svg, img) { grid-row: 1; }
+  .shop-balance-strip strong { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .shop-tabs button, .shop-secondary-tabs button { min-width: 0; padding-inline: 2px; gap: 4px; font-size: 13px; }
+  .shop-product-grid > article > footer .primary-button,
+  .xmas-card-actions :is(.primary-button, .secondary-button) { min-height: 40px; }
+  .market-tabs button, .market-subtabs button { padding-inline: 2px; gap: 3px; min-height: 44px; }
+  .gear-batchbar > .gear-batch-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .gear-batch-actions > button { min-height: 42px; padding: 6px; font-size: 13px; }
+  .inventory-filterbar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .inventory-filterbar .search-field { grid-column: 1 / -1; }
+  .inventory-filter-field { grid-template-columns: auto minmax(0, 1fr); gap: 4px; }
+  .inventory-actionbar { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; }
+  .inventory-actionbar > :is(.inventory-result-summary, .fish-bulk-sale-control) { grid-column: 1 / -1; }
+  .inventory-actionbar > .secondary-button { min-height: 42px; padding-inline: 4px; gap: 4px; font-size: 12px; }
+  .inventory-rarity-heading { gap: 4px; }
+  .inventory-rarity-filter { margin-bottom: 10px; }
+  .inventory-filterbar :is(input, select), .market-filter-grid :is(input, select) { min-height: 42px; }
+  .search-field input, .market-filter-grid input, .market-ticket input { font-size: 16px; }
+  .daily-check-in-summary { flex-direction: row; align-items: center; }
+  .daily-check-in-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px; }
+  .daily-check-in-card { min-height: 0; border-radius: 8px; }
+  .daily-check-in-card[data-status=locked] { opacity: .85; }
+  .daily-check-in-card:nth-child(7) { grid-column: 1 / -1; }
+  .daily-check-in-card > header { min-height: 30px; padding-inline: 8px; }
+  .daily-check-in-reward-list { min-height: 56px; height: calc(100% - 30px); padding: 5px 3px; gap: 3px; }
+  .daily-check-in-reward-list b { font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+  .daily-check-in-dialog > header .icon-button { height: 40px; width: 40px; }
+}
+@media (max-width: 420px) {
+  :is(.market-tabs, .market-subtabs) button > svg { display: none; }
+  .shop-tabs button, .shop-secondary-tabs button { font-size: 12px; }
+  .biome-pagination .segmented-control button { min-width: 0; padding-inline: 4px; }
+  .topbar .player-name-level { font-size: 11px; }
+  .topbar .player-name-name-line > .player-name-text { font-size: 13px; }
+  .inventory-actionbar > .secondary-button > svg { display: none; }
+}
+@media (max-width: 359px) {
+  .nav-item { gap: 3px; padding-inline: 4px; }
+  .nav-item .nav-label { font-size: 12px; }
+  .topbar, .account-cluster { gap: 4px; }
+  .topbar .player-name-level { gap: 2px; }
+  .daily-check-in-tabs button, .events-view-tabs button { gap: 3px; padding-inline: 2px; font-size: 12px; }
+  .inventory-rarity-filter { gap: 4px; }
+  .inventory-filter-field select { padding-inline: 4px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .tool-rail .brand-block { display: none; }
+  .daily-check-in-dialog > header, .daily-check-in-tabs { position: static; }
+}
+
+/* Event sheets have a fixed header and tabs, with one scrollable body. */
+.vr-tabs, .vr-modal-header, .te-modal-head { flex-shrink: 0; }
+.vr-tab, .te-modal-head [data-te-close] { flex: none; min-height: 42px; }
+.vr-modal-body, .te-modal-body { min-height: 0; overscroll-behavior: contain; }
+.vr-modal-body > *, .te-modal-body > * { flex-shrink: 0; }
+.vr-close, .weather-details-close {
+  width: 40px;
+  height: 40px;
+  flex-basis: 40px;
+  border-radius: var(--ui-control);
+}
+@media (max-width: 640px) {
+  .xmas-modal-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    align-items: center;
+    padding-block: 8px;
+  }
+  .xmas-modal-header > div { display: contents !important; }
+  .xmas-modal-header .vr-close { grid-area: 1 / 2; justify-self: end; }
+  .xmas-modal-header .xmas-btn-sm { white-space: nowrap; min-height: 38px; }
+  .xmas-modal-header .vr-modal-sub { margin: 0; }
+  .vr-tabs { padding-inline: 6px; }
+  .vr-tab { padding-inline: 8px; }
+  .vr-modal-body, .te-modal-body { padding: 12px; }
+  .te-stance-row .te-stance-btn, .vr-fishing-card .vr-btn { min-height: 40px; }
+}
+@media (max-width: 640px) and (min-height: 520px) {
+  .vr-tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .vr-tab { grid-column: span 2; white-space: normal; padding: 5px 2px; }
+  .vr-tab:nth-child(-n+2), .xmas-tab { grid-column: span 3; }
+}
+@media (max-height: 440px) {
+  .vr-modal, .te-modal { overflow-y: auto; }
+  .vr-modal-body, .te-modal-body { flex: none; overflow: visible; }
+}
+@media (min-width: 901px) and (max-width: 1080px) {
+  .party-boat-row { grid-template-columns: minmax(0, 1fr) 160px minmax(0, 1.2fr) 164px; }
+  .boat-portrait { grid-template-columns: minmax(0, 1fr) 95px; padding-inline: 8px; }
+}
+@media (min-width: 901px) and (max-width: 960px) {
+  .fishing-dashboard { grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; }
+  .batch-status-grid { grid-template-columns: minmax(0, 1fr) repeat(3, max-content); gap: 8px; }
+}
