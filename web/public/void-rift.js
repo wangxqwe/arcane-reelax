@@ -287,9 +287,38 @@
     }
   }
 
+  const SIDEBAR_ID = 'void-rift';
+  const SIDEBAR_ICON_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a6 6 0 0 0 0 12 3 3 0 0 0 0-6"/><circle cx="12" cy="12" r="1.2"/></svg>';
+
+  function syncSidebarItem() {
+    if (!window.__REELAX_SIDEBAR__) return;
+    const ov = state.overview;
+    let badge = '';
+    let dot = false;
+    let dotLabel = '';
+    if (ov) {
+      const activeDepth = Number(ov.player?.activeDepth || 0);
+      const claimableCount = (ov.milestones || []).filter((m) => m.canClaim).length;
+      if (claimableCount > 0) {
+        badge = activeDepth > 0 ? '深潜中' : `可领 ${claimableCount}`;
+        dot = true;
+        dotLabel = `有 ${claimableCount} 项裂隙周里程碑可领取`;
+      } else if (activeDepth > 0) {
+        badge = activeDepth === 1 ? 'Ⅰ阶' : activeDepth === 2 ? 'Ⅱ阶' : 'Ⅲ阶';
+      }
+    }
+    window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
+      active: state.modalOpen,
+      badge,
+      dot,
+      dotLabel,
+    });
+  }
+
   function openModal(tab) {
     state.modalOpen = true;
     state.activeTab = tab || 'entry';
+    syncSidebarItem();
     void fetchOverview(true);
     if (state.activeTab === 'fishpedia') void fetchFishpedia();
     if (state.activeTab === 'leaderboard') void fetchLeaderboard();
@@ -300,6 +329,7 @@
     state.modalOpen = false;
     const el = document.getElementById(MODAL_ID);
     if (el) el.remove();
+    syncSidebarItem();
   }
 
   function buildCardHtml() {
@@ -344,9 +374,9 @@
   }
 
   function renderCard() {
-    const el = document.getElementById(CARD_ID);
-    if (!el) return;
-    el.innerHTML = buildCardHtml();
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    syncSidebarItem();
   }
 
   function buildEntryTabHtml(ov) {
@@ -726,52 +756,28 @@
     if (ev.key === 'Escape' && state.modalOpen) closeModal();
   });
 
-  let mountScheduled = false;
-
-  function ensureMounted() {
-    mountScheduled = false;
-    const configBody = document.querySelector('.fishing-page .config-body, .config-body');
-    if (!configBody) return;
-    if (document.getElementById(CARD_ID)) return;
-
-    const card = document.createElement('div');
-    card.id = CARD_ID;
-    card.className = 'vr-fishing-card';
-    const tePanel = document.getElementById('te-fishing-panel');
-    if (tePanel && tePanel.parentNode === configBody) {
-      tePanel.insertAdjacentElement('afterend', card);
-    } else {
-      configBody.appendChild(card);
+  function initSidebarEntry() {
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    if (window.__REELAX_SIDEBAR__) {
+      window.__REELAX_SIDEBAR__.register({
+        id: SIDEBAR_ID,
+        group: 'explore',
+        order: 30,
+        label: '虚空裂隙',
+        title: '虚空潮汐裂隙（每周轮换高转生终局海图与星尘商店）',
+        iconSvg: SIDEBAR_ICON_SVG,
+        onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
+        onClick: () => openModal('entry'),
+      });
+      syncSidebarItem();
     }
-    renderCard();
     void fetchOverview(false);
   }
 
-  function scheduleMount() {
-    if (mountScheduled) return;
-    mountScheduled = true;
-    window.requestAnimationFrame(ensureMounted);
-  }
-
-  const observer = new MutationObserver((mutations) => {
-    for (const m of mutations) {
-      if (m.target instanceof Element && (m.target.closest(`#${CARD_ID}`) || m.target.closest(`#${MODAL_ID}`))) {
-        continue;
-      }
-      if (!document.getElementById(CARD_ID) && document.querySelector('.config-body')) {
-        scheduleMount();
-        return;
-      }
-    }
-  });
-
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true });
-    scheduleMount();
+    initSidebarEntry();
   } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      observer.observe(document.body, { childList: true, subtree: true });
-      scheduleMount();
-    });
+    document.addEventListener('DOMContentLoaded', initSidebarEntry);
   }
 })();

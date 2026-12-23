@@ -220,9 +220,51 @@
     }
   }
 
+  const SIDEBAR_ID = 'phantom-tide';
+  const SIDEBAR_ICON_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2z"/><path d="M2 19c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0"/></svg>';
+
+  function syncSidebarItem() {
+    if (!window.__REELAX_SIDEBAR__) return;
+    const ov = state.overview;
+    let badge = '';
+    let dot = false;
+    let dotLabel = '';
+    if (ov) {
+      const readyCount = Number(ov.dispatches?.readyCount || 0);
+      const redDots = Number(ov.redDotCount || 0);
+      const totalEggs = Number(ov.spirits?.normalEggs || 0) + Number(ov.spirits?.rareEggs || 0);
+      if (readyCount > 0) {
+        badge = `巡游 ${readyCount}`;
+        dot = true;
+        dotLabel = `有 ${readyCount} 支海灵巡游可领取`;
+      } else if (ov.spirits?.canClaimStarterEgg) {
+        badge = '领灵蛋';
+        dot = true;
+        dotLabel = '可免费领取引导海灵蛋';
+      } else if (totalEggs > 0) {
+        badge = `灵蛋 ${totalEggs}`;
+        dot = true;
+        dotLabel = `有 ${totalEggs} 颗海灵蛋待孵化`;
+      } else if (redDots > 0) {
+        badge = `可领 ${redDots}`;
+        dot = true;
+        dotLabel = `有 ${redDots} 项海灵与异色奖励可领取`;
+      } else if (ov.spirits?.activeCompanion?.name) {
+        badge = ov.spirits.activeCompanion.name;
+      }
+    }
+    window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
+      active: state.modalOpen,
+      badge,
+      dot,
+      dotLabel,
+    });
+  }
+
   function openModal(tab) {
     state.modalOpen = true;
     if (tab) state.activeTab = tab;
+    syncSidebarItem();
     renderModal();
     void fetchOverview(true);
     if (state.activeTab === 'variants') void fetchVariants();
@@ -233,6 +275,7 @@
     state.modalOpen = false;
     const el = document.getElementById(MODAL_ID);
     if (el) el.remove();
+    syncSidebarItem();
   }
 
   // ---- Card on Fishing Page ----
@@ -306,25 +349,14 @@
   }
 
   function renderCard() {
-    const el = document.getElementById(CARD_ID);
-    if (!el) return;
-    el.innerHTML = buildCardHtml();
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    syncSidebarItem();
   }
 
   function renderFishpediaBanner() {
-    const el = document.getElementById(FISHPEDIA_BANNER_ID);
-    if (!el) return;
-    const ov = state.overview;
-    const combos = ov ? fmtNum(ov.variant.discoveredCombos) : '-';
-    const total = ov ? fmtNum(ov.variant.totalPossibleCombos) : '4,488';
-    const species = ov ? fmtNum(ov.variant.discoveredSpecies) : '-';
-    el.innerHTML = `
-      <div class="pt-fishpedia-banner-copy">
-        <strong>✨ 幻潮异色博物志（全图鉴 4 色生态变异）</strong>
-        <small>已点亮 ${combos} / ${total} 条四色变异（覆盖 ${species} 种鱼）· 0 消耗共鸣解锁海灵派遣槽、专属头像光环与动态称号</small>
-      </div>
-      <button type="button" class="pt-btn pt-btn--primary" data-pt-open="variants">查看异色博物志</button>
-    `;
+    const oldBanner = document.getElementById(FISHPEDIA_BANNER_ID);
+    if (oldBanner) oldBanner.remove();
   }
 
   // ---- Tab 1: Spirits & Hatching ----
@@ -1341,74 +1373,35 @@
     if (turnedReady) void fetchOverview(true);
   }, 1000);
 
-  // ---- Mount Observer (Fishing page card & Fishpedia page banner) ----
-  let mountScheduled = false;
+  // ---- Register Sidebar Entry (moved from Fishing & Fishpedia pages) ----
+  function initSidebarEntry() {
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    const oldBanner = document.getElementById(FISHPEDIA_BANNER_ID);
+    if (oldBanner) oldBanner.remove();
 
-  function ensureMounted() {
-    mountScheduled = false;
-
-    const configBody = document.querySelector('.fishing-page .config-body, .config-body');
-    if (configBody && !document.getElementById(CARD_ID)) {
-      const card = document.createElement('div');
-      card.id = CARD_ID;
-      card.className = 'pt-fishing-card';
-      const vrCard = document.getElementById('vr-fishing-card');
-      const tePanel = document.getElementById('te-fishing-panel');
-      if (vrCard && vrCard.parentNode === configBody) {
-        vrCard.insertAdjacentElement('afterend', card);
-      } else if (tePanel && tePanel.parentNode === configBody) {
-        tePanel.insertAdjacentElement('afterend', card);
-      } else {
-        configBody.appendChild(card);
-      }
-      renderCard();
-      void fetchOverview(false);
+    if (window.__REELAX_SIDEBAR__) {
+      window.__REELAX_SIDEBAR__.register({
+        id: SIDEBAR_ID,
+        group: 'explore',
+        order: 10,
+        label: '幻潮海灵',
+        title: '幻潮 · 海灵殿（生态异色、海灵伙伴与海域巡游）',
+        iconSvg: SIDEBAR_ICON_SVG,
+        onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
+        onClick: () => {
+          const readyCount = Number(state.overview?.dispatches?.readyCount || 0);
+          openModal(readyCount > 0 ? 'dispatches' : 'spirits');
+        },
+      });
+      syncSidebarItem();
     }
-
-    const fishpediaPage = document.querySelector('.fishpedia-page, .encyclopedia-page');
-    if (fishpediaPage && !document.getElementById(FISHPEDIA_BANNER_ID)) {
-      const banner = document.createElement('div');
-      banner.id = FISHPEDIA_BANNER_ID;
-      banner.className = 'pt-fishpedia-banner';
-      const teBanner = document.getElementById('te-fishpedia-banner');
-      if (teBanner && teBanner.parentNode) {
-        teBanner.insertAdjacentElement('afterend', banner);
-      } else {
-        const heading = fishpediaPage.querySelector('.page-heading');
-        if (heading && heading.parentNode) heading.insertAdjacentElement('afterend', banner);
-        else fishpediaPage.prepend(banner);
-      }
-      renderFishpediaBanner();
-      void fetchOverview(false);
-    }
+    void fetchOverview(false);
   }
-
-  function scheduleMount() {
-    if (mountScheduled) return;
-    mountScheduled = true;
-    window.requestAnimationFrame(ensureMounted);
-  }
-
-  const observer = new MutationObserver((mutations) => {
-    for (const m of mutations) {
-      if (m.target instanceof Element && (m.target.closest(`#${CARD_ID}`) || m.target.closest(`#${MODAL_ID}`) || m.target.closest(`#${FISHPEDIA_BANNER_ID}`))) {
-        continue;
-      }
-      if ((!document.getElementById(CARD_ID) && document.querySelector('.config-body')) ||
-          (!document.getElementById(FISHPEDIA_BANNER_ID) && document.querySelector('.fishpedia-page, .encyclopedia-page'))) {
-        scheduleMount();
-        return;
-      }
-    }
-  });
 
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true });
-    scheduleMount();
+    initSidebarEntry();
   } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      observer.observe(document.body, { childList: true, subtree: true });
-      scheduleMount();
-    });
+    document.addEventListener('DOMContentLoaded', initSidebarEntry);
   }
 })();

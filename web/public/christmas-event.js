@@ -229,30 +229,33 @@
     if (timer && blessing) timer.textContent = fmtCountdown(blessing.endsAt);
   }, 30_000);
 
-  function renderCard() {
-    const card = document.getElementById(CARD_ID);
-    if (!card) return;
+  const SIDEBAR_ID = 'christmas-event';
+  const SIDEBAR_ICON_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 5 11h3l-5 7h18l-5-7h3z"/><path d="M12 18v4"/></svg>';
+
+  function syncSidebarItem() {
+    if (!window.__REELAX_SIDEBAR__) return;
     const ov = state.overview;
     if (!ov || ov.phase === 'hidden' || ov.phase === 'ended') {
-      card.style.display = 'none';
+      window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, { hidden: true, active: false });
       return;
     }
-    card.style.display = '';
-    const p = ov.player;
-    const sub = ov.phase === 'preview' ? '共筑圣诞树 · 拆礼袜 · 收集限定鱼'
-      : ov.phase === 'grace' ? `雪屋积分 ${fmtNum(p.snowPoints)} · 礼袜 ${fmtNum(p.stockings)}`
-      : `圣诞树 ${ov.tree.currentStage} 阶 · 铃铛 ${fmtNum(p.bells)} · 礼袜 ${fmtNum(p.stockings)}`;
-    card.innerHTML = `
-      <div class="winter-scene xmas-card-inner">
-        <div class="winter-kicker">圣诞冬潮祭　·　<span class="winter-clock">${esc(phaseInfo(ov))}</span></div>
-        <strong class="winter-title">星雪极光夜</strong>
-        <div class="xmas-card-sub">${sub}</div>
-        <div class="xmas-card-actions">
-          <button type="button" class="primary-button winter-btn" data-xmas-open="tree">${ov.phase === 'preview' ? '预览活动' : '进入会场'}<span aria-hidden="true">→</span></button>
-          ${snowToggle()}
-          ${ov.hasRedDot ? '<span class="xmas-red-dot">可领取</span>' : ''}
-        </div>
-      </div>`;
+    const badge = ov.phase === 'preview' ? '预热'
+      : ov.phase === 'grace' ? '兑奖期'
+      : ov.hasRedDot ? '可领取'
+      : `${ov.tree?.currentStage ?? 0}阶`;
+    window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
+      hidden: false,
+      active: state.modalOpen,
+      badge,
+      dot: Boolean(ov.hasRedDot),
+      dotLabel: ov.hasRedDot ? '圣诞冬潮祭有可领取奖励' : '',
+    });
+  }
+
+  function renderCard() {
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    syncSidebarItem();
   }
 
   function renderTreeTab(ov) {
@@ -714,6 +717,7 @@
   function openModal(tab) {
     state.activeTab = tab || state.activeTab || 'tree';
     state.modalOpen = true;
+    syncSidebarItem();
     renderModal();
     void fetchOverview(true);
   }
@@ -723,6 +727,7 @@
     state.lastStockingDrops = null;
     state.lastWish = null;
     renderModal();
+    syncSidebarItem();
   }
 
   document.addEventListener('click', (ev) => {
@@ -860,58 +865,29 @@
     if (!document.hidden && state.modalOpen && !document.querySelector('dialog[open]')) void fetchOverview(false);
   }, 15000);
 
-  let mountScheduled = false;
-
-  function ensureMounted() {
-    mountScheduled = false;
-    const configBody = document.querySelector('.fishing-page .config-body, .config-body');
-    if (!configBody) return;
-    if (document.getElementById(CARD_ID)) return;
-
-    const card = document.createElement('div');
-    card.id = CARD_ID;
-    card.className = 'xmas-fishing-card';
-    card.style.display = 'none';
-    const firstChild = configBody.firstElementChild;
-    if (firstChild) {
-      configBody.insertBefore(card, firstChild);
-    } else {
-      configBody.appendChild(card);
+  function initSidebarEntry() {
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    if (window.__REELAX_SIDEBAR__) {
+      window.__REELAX_SIDEBAR__.register({
+        id: SIDEBAR_ID,
+        group: 'social',
+        order: 10,
+        label: '圣诞冬潮祭',
+        title: '星雪极光夜 · 圣诞冬潮祭（圣诞树、礼袜日历、极光许愿与限定鱼王）',
+        iconSvg: SIDEBAR_ICON_SVG,
+        hidden: true,
+        onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
+        onClick: () => openModal('tree'),
+      });
+      syncSidebarItem();
     }
-    renderCard();
     void fetchOverview(false);
   }
-
-  function scheduleMount() {
-    if (mountScheduled) return;
-    mountScheduled = true;
-    window.requestAnimationFrame(ensureMounted);
-  }
-
-  const observer = new MutationObserver((mutations) => {
-    for (const m of mutations) {
-      if (
-        m.target instanceof Element &&
-        (m.target.closest(`#${CARD_ID}`) || m.target.closest(`#${MODAL_ID}`) || m.target.closest(`#${SNOW_ID}`))
-      ) {
-        continue;
-      }
-      if (!document.getElementById(CARD_ID) && document.querySelector('.config-body')) {
-        scheduleMount();
-        return;
-      }
-    }
-  });
 
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true });
-    scheduleMount();
-    void fetchOverview(false);
+    initSidebarEntry();
   } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      observer.observe(document.body, { childList: true, subtree: true });
-      scheduleMount();
-      void fetchOverview(false);
-    });
+    document.addEventListener('DOMContentLoaded', initSidebarEntry);
   }
 })();

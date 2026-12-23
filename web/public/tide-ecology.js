@@ -202,8 +202,35 @@
     }
   }
 
+  const SIDEBAR_MIG_ID = 'tide-migration';
+  const SIDEBAR_BONDS_ID = 'fishpedia-bonds';
+  const SIDEBAR_MIG_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12c3-4 6-4 9 0s6 4 9 0"/><path d="M2 17c3-4 6-4 9 0s6 4 9 0"/><path d="M2 7c3-4 6-4 9 0s6 4 9 0"/></svg>';
+  const SIDEBAR_BONDS_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+
+  function syncSidebarItems() {
+    if (!window.__REELAX_SIDEBAR__) return;
+    const ov = state.overview;
+    const curMig = ov?.migration?.activeOnCurrentBiome;
+    const migCount = (ov?.migration?.active || []).length;
+    const bondSummary = state.bondsData?.summary || ov?.bondSummary;
+    const bondUnlocked = bondSummary?.unlockedTier1Count ?? 0;
+    const bondTotal = bondSummary?.totalBonds ?? 16;
+
+    window.__REELAX_SIDEBAR__.update(SIDEBAR_MIG_ID, {
+      active: state.openModal === 'migration',
+      badge: curMig ? curMig.name : (migCount > 0 ? `${migCount} 处` : ''),
+      dot: Boolean(curMig),
+      dotLabel: curMig ? `当前海域正处于「${curMig.name}」` : '',
+    });
+    window.__REELAX_SIDEBAR__.update(SIDEBAR_BONDS_ID, {
+      active: state.openModal === 'bonds',
+      badge: bondSummary ? `${bondUnlocked}/${bondTotal}` : '',
+    });
+  }
+
   function openModal(kind) {
     state.openModal = kind;
+    syncSidebarItems();
     if (kind === 'bonds') {
       void fetchBonds(false);
     } else if (kind === 'migration') {
@@ -216,6 +243,7 @@
     state.openModal = null;
     const el = document.getElementById(MODAL_ID);
     if (el) el.remove();
+    syncSidebarItems();
   }
 
   function renderFishingPanel() {
@@ -312,16 +340,6 @@
           ${activeStance && activeStance.id !== 'balanced' ? `<span class="te-tradeoff">（${esc(activeStance.tradeoffText)}）</span>` : ''}
         </div>
       </div>
-      <div class="te-eco-links">
-        ${migHtml}
-        <div class="te-chip te-chip--bonds" data-te-open="bonds" role="button" tabindex="0">
-          <div class="te-chip-main">
-            <strong>图鉴羁绊 ${bondUnlocked}/${bondTotal}${bondTier2 > 0 ? ` · 二阶 ${bondTier2}` : ''}</strong>
-            <span class="te-chip-sub">${esc(summarizeBonuses(bondSummary))}</span>
-          </div>
-          <span class="te-chip-meta">查看共鸣</span>
-        </div>
-      </div>
       ${statusHtml}
     `;
 
@@ -331,54 +349,13 @@
         if (sid) void handleSwitchStance(sid);
       });
     });
-    panel.querySelectorAll('[data-te-open]').forEach((el) => {
-      const kind = el.getAttribute('data-te-open');
-      el.addEventListener('click', () => openModal(kind));
-      el.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
-          openModal(kind);
-        }
-      });
-    });
+    syncSidebarItems();
   }
 
   function renderFishpediaBanner() {
-    const page = document.querySelector('.fishpedia-page');
-    const heading = page?.querySelector('header.page-heading');
     const existing = document.getElementById(FISHPEDIA_BANNER_ID);
-    if (!page || !heading) {
-      if (existing) existing.remove();
-      return;
-    }
-
-    let banner = existing;
-    if (!banner) {
-      banner = document.createElement('section');
-      banner.id = FISHPEDIA_BANNER_ID;
-      banner.className = 'te-fishpedia-banner';
-      banner.setAttribute('data-te-ui', '1');
-      heading.insertAdjacentElement('afterend', banner);
-    }
-
-    const summary = state.bondsData?.summary || state.overview?.bondSummary;
-    const u1 = summary?.unlockedTier1Count ?? 0;
-    const u2 = summary?.unlockedTier2Count ?? 0;
-    const total = summary?.totalBonds ?? 16;
-
-    banner.innerHTML = `
-      <div class="te-fp-left">
-        <div class="te-fp-title">
-          <strong>生态图鉴羁绊</strong>
-          <span class="te-tag te-tag--free">永久生效 · 零消耗</span>
-          <span class="te-tag">已点亮 ${u1}/${total}${u2 > 0 ? ` · 巨物二阶 ${u2}` : ''}</span>
-        </div>
-        <p class="te-fp-sub">历史累计钓获达标即可自动激活一阶精通（零消耗）；组内任意 4 种鱼钓出「巨物 / 传奇巨物」纪录自动激活二阶翻倍加成。当前生效：<b>${esc(summarizeBonuses(summary))}</b></p>
-      </div>
-      <button type="button" class="primary-button te-fp-btn" data-te-open-bonds>查看全部羁绊</button>
-    `;
-
-    banner.querySelector('[data-te-open-bonds]')?.addEventListener('click', () => openModal('bonds'));
+    if (existing) existing.remove();
+    syncSidebarItems();
   }
 
   function renderModal() {
@@ -612,18 +589,41 @@
     }
   }
 
+  function initSidebarEntries() {
+    if (window.__REELAX_SIDEBAR__) {
+      window.__REELAX_SIDEBAR__.register({
+        id: SIDEBAR_MIG_ID,
+        group: 'explore',
+        order: 40,
+        label: '鱼群迁徙',
+        title: '自然鱼群迁徙（每 2 小时轮换海域异象与一键前往）',
+        iconSvg: SIDEBAR_MIG_ICON,
+        onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
+        onClick: () => openModal('migration'),
+      });
+      window.__REELAX_SIDEBAR__.register({
+        id: SIDEBAR_BONDS_ID,
+        group: 'explore',
+        order: 50,
+        label: '图鉴羁绊',
+        title: '生态图鉴羁绊（16 组零消耗永久收集共鸣）',
+        iconSvg: SIDEBAR_BONDS_ICON,
+        onClick: () => openModal('bonds'),
+      });
+      syncSidebarItems();
+    }
+    void fetchOverview(false);
+  }
+
   let mountScheduled = false;
   function checkMount() {
     mountScheduled = false;
     const onFishing = Boolean(document.querySelector('.tool-panel.config-panel .config-body'));
-    const onFishpedia = Boolean(document.querySelector('.fishpedia-page header.page-heading'));
+    const oldBanner = document.getElementById(FISHPEDIA_BANNER_ID);
+    if (oldBanner) oldBanner.remove();
 
     if (onFishing && !document.getElementById(FISHING_PANEL_ID)) {
       renderFishingPanel();
-      void fetchOverview(false);
-    }
-    if (onFishpedia && !document.getElementById(FISHPEDIA_BANNER_ID)) {
-      renderFishpediaBanner();
       void fetchOverview(false);
     }
   }
@@ -639,10 +639,7 @@
       if (m.target instanceof Element && m.target.closest('[data-te-ui="1"]')) {
         continue;
       }
-      if (
-        (document.querySelector('.tool-panel.config-panel .config-body') && !document.getElementById(FISHING_PANEL_ID)) ||
-        (document.querySelector('.fishpedia-page header.page-heading') && !document.getElementById(FISHPEDIA_BANNER_ID))
-      ) {
+      if (document.querySelector('.tool-panel.config-panel .config-body') && !document.getElementById(FISHING_PANEL_ID)) {
         scheduleCheck();
         return;
       }
@@ -658,10 +655,12 @@
   window.setInterval(updateTimersTick, 1000);
 
   if (document.body) {
+    initSidebarEntries();
     observer.observe(document.body, { childList: true, subtree: true });
     scheduleCheck();
   } else {
     document.addEventListener('DOMContentLoaded', () => {
+      initSidebarEntries();
       observer.observe(document.body, { childList: true, subtree: true });
       scheduleCheck();
     });

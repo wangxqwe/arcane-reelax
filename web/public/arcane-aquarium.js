@@ -293,10 +293,44 @@
     }
   }
 
+  const SIDEBAR_ID = 'arcane-aquarium';
+  const SIDEBAR_ICON_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10c2.5-1.2 4.5 1.2 7 0s4.5-1.2 7 0 2.5 1.2 4 0"/><circle cx="9.5" cy="14.5" r="1.3"/><path d="M14 14.5c1.2-.8 2.4-.8 3.5 0"/></svg>';
+
+  function syncSidebarItem() {
+    if (!window.__REELAX_SIDEBAR__) return;
+    const ov = state.overview;
+    let badge = '';
+    let dot = false;
+    let dotLabel = '';
+    if (ov) {
+      const claimableMilestones = (ov.milestones || []).filter((m) => m.claimable).length;
+      const pendingPearl = Number(ov.harvest?.pendingPearl || 0);
+      const canHarvest = Boolean(ov.harvest?.canHarvest && pendingPearl > 0);
+      if (claimableMilestones > 0) {
+        badge = `可领 ${claimableMilestones}`;
+        dot = true;
+        dotLabel = `有 ${claimableMilestones} 项水族馆里程碑可领取`;
+      } else if (canHarvest) {
+        badge = `+${fmtNum(pendingPearl)}`;
+        dot = true;
+        dotLabel = `有 ${fmtNum(pendingPearl)} 海韵珠华待收获`;
+      } else if (ov.hall?.totalEcologyScore > 0) {
+        badge = `Lv.${ov.hallTier?.level ?? 1}`;
+      }
+    }
+    window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
+      active: state.modalOpen,
+      badge,
+      dot,
+      dotLabel,
+    });
+  }
+
   function openModal(opts) {
     state.modalOpen = true;
     if (opts?.tab) state.activeTab = opts.tab;
     state.selectedFishKey = null;
+    syncSidebarItem();
     renderModal();
     void fetchOverview(true);
     if (state.activeTab === 'picker') void fetchPool();
@@ -308,6 +342,7 @@
     stopLiveAnimation();
     const el = document.getElementById(MODAL_ID);
     if (el) el.remove();
+    syncSidebarItem();
   }
 
   window.__REELAX_OPEN_AQUARIUM__ = openModal;
@@ -627,89 +662,14 @@
   // RENDERING: FISHING PAGE CARD & FISHPEDIA BANNER
   // ==========================================================================
   function renderCard() {
-    const card = document.getElementById(CARD_ID);
-    if (!card) return;
-    const ov = state.overview;
-    if (!ov) {
-      card.innerHTML = `
-        <div class="aq-card-head">
-          <div class="aq-card-title">🏛️ 奥术水族馆</div>
-          <span class="aq-card-tier">生态展馆</span>
-        </div>
-        <div class="aq-mini-tank" data-aq-open="hall">
-          <div class="aq-mini-empty">点击进入你的动态奥术水族馆 · 放鱼展示、赢取常驻加成</div>
-        </div>
-        <div class="aq-card-actions">
-          <button type="button" class="aq-btn aq-btn--primary" data-aq-open="hall" style="flex:1">进入奥术水族馆</button>
-        </div>
-      `;
-      return;
-    }
-
-    const hall = ov.hall;
-    const tier = ov.hallTier;
-    const ab = ov.activeBonuses || {};
-    const harvest = ov.harvest;
-    const previewFish = [];
-    for (const tk of ov.tanks || []) {
-      for (const e of tk.entries || []) {
-        if (previewFish.length < 5) previewFish.push(e);
-      }
-    }
-
-    const miniSwimmersHtml = previewFish.length > 0
-      ? previewFish.map((f, i) => {
-          const ltr = i % 2 === 0;
-          const dur = 11 + i * 3.2;
-          const delay = -(i * 2.3);
-          const top = 6 + (i % 3) * 11;
-          return `<div class="aq-mini-swimmer ${ltr ? 'aq-mini-swimmer--ltr' : 'aq-mini-swimmer--rtl'}" style="top:${top}px;animation-duration:${dur}s;animation-delay:${delay}s;">
-            <img src="${esc(f.imagePath)}" alt="${esc(f.fishName)}" class="${fishImgClass(f)}" />
-          </div>`;
-        }).join('')
-      : `<div class="aq-mini-empty">缸内空荡荡 · 点击「进入水族馆」放鱼拿经验/金币加成！</div>`;
-
-    const claimableMilestones = (ov.milestones || []).filter((m) => m.claimable).length;
-    card.innerHTML = `
-      <div class="aq-card-head">
-        <div class="aq-card-title">🏛️ ${esc(hall.hallName)}</div>
-        <span class="aq-card-tier">Lv.${tier.level} ${esc(tier.name)}</span>
-      </div>
-      <div class="aq-mini-tank" data-aq-open="hall" title="点击打开奥术水族馆">
-        ${miniSwimmersHtml}
-      </div>
-      <div class="aq-card-stats">
-        ${ab.xpBonusPct > 0 ? `<span class="aq-stat-pill aq-stat-pill--glow">⚡经验 ${fmtPct(ab.xpBonusPct, 1)}</span>` : ''}
-        ${ab.goldBonusPct > 0 ? `<span class="aq-stat-pill aq-stat-pill--glow">🪙金币 ${fmtPct(ab.goldBonusPct, 1)}</span>` : ''}
-        ${ab.treasureBonusPct > 0 ? `<span class="aq-stat-pill">🎁寻宝 ${fmtPct(ab.treasureBonusPct, 1)}</span>` : ''}
-        ${ab.highRarityBonusPct > 0 ? `<span class="aq-stat-pill">✨高阶 ${fmtPct(ab.highRarityBonusPct, 1)}</span>` : ''}
-        ${ab.trophyRateBonusPct > 0 ? `<span class="aq-stat-pill">👑巨物 ${fmtPct(ab.trophyRateBonusPct, 1)}</span>` : ''}
-        <span class="aq-stat-pill">生态分 ${fmtNum(hall.totalEcologyScore)}</span>
-        <span class="aq-stat-pill">珠华 ${fmtNum(hall.pearlEssence)}</span>
-        ${claimableMilestones > 0 ? `<span class="aq-stat-pill aq-stat-pill--glow">🎁 ${claimableMilestones} 里程碑可领</span>` : ''}
-      </div>
-      <div class="aq-card-actions">
-        <button type="button" class="aq-btn aq-btn--primary" data-aq-open="hall" style="flex:1">进入水族馆</button>
-        <button type="button" class="aq-btn ${harvest.canHarvest ? 'aq-btn--gold' : ''}" data-aq-quick-harvest="1" ${harvest.canHarvest && !state.busy ? '' : 'disabled'}>
-          ${harvest.canHarvest ? `💧 收灵气 (+${fmtNum(harvest.pendingPearl)})` : '灵气凝聚中'}
-        </button>
-      </div>
-    `;
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    syncSidebarItem();
   }
 
   function renderFishpediaBanner() {
-    const banner = document.getElementById(FISHPEDIA_BANNER_ID);
-    if (!banner) return;
-    const ov = state.overview;
-    const score = ov?.hall?.totalEcologyScore ?? 0;
-    const tierName = ov?.hallTier?.name ?? '初建海馆';
-    banner.innerHTML = `
-      <div>
-        <div style="font-weight:800;font-size:14px;">🏛️ 奥术水族馆 · 让图鉴珍鱼、异色标本与巨物在你的海馆中畅游</div>
-        <div style="font-size:12px;opacity:0.84;margin-top:2px;">零消耗展示 · 当前「${esc(tierName)}」生态灵韵 <b>${fmtNum(score)}</b> 分 · 全服串门参观每日赞赏赢海韵珠华与幻潮微光</div>
-      </div>
-      <button type="button" class="aq-btn aq-btn--primary" data-aq-open="hall">打开奥术水族馆</button>
-    `;
+    const oldBanner = document.getElementById(FISHPEDIA_BANNER_ID);
+    if (oldBanner) oldBanner.remove();
   }
 
   // ==========================================================================
@@ -1687,77 +1647,32 @@
     if (ev.key === 'Escape' && state.modalOpen) closeModal();
   });
 
-  // ---- Mount Observer (Fishing page card & Fishpedia page banner) ----
-  let mountScheduled = false;
+  // ---- Register Sidebar Entry (moved from Fishing & Fishpedia pages) ----
+  function initSidebarEntry() {
+    const oldCard = document.getElementById(CARD_ID);
+    if (oldCard) oldCard.remove();
+    const oldBanner = document.getElementById(FISHPEDIA_BANNER_ID);
+    if (oldBanner) oldBanner.remove();
 
-  function ensureMounted() {
-    mountScheduled = false;
-
-    const configBody = document.querySelector('.fishing-page .config-body, .config-body');
-    if (configBody && !document.getElementById(CARD_ID)) {
-      const card = document.createElement('div');
-      card.id = CARD_ID;
-      card.className = 'aq-fishing-card';
-      const ptCard = document.getElementById('pt-fishing-card');
-      const vrCard = document.getElementById('vr-fishing-card');
-      const tePanel = document.getElementById('te-fishing-panel');
-      if (ptCard && ptCard.parentNode === configBody) {
-        ptCard.insertAdjacentElement('afterend', card);
-      } else if (vrCard && vrCard.parentNode === configBody) {
-        vrCard.insertAdjacentElement('afterend', card);
-      } else if (tePanel && tePanel.parentNode === configBody) {
-        tePanel.insertAdjacentElement('afterend', card);
-      } else {
-        configBody.appendChild(card);
-      }
-      renderCard();
-      void fetchOverview(false);
+    if (window.__REELAX_SIDEBAR__) {
+      window.__REELAX_SIDEBAR__.register({
+        id: SIDEBAR_ID,
+        group: 'explore',
+        order: 20,
+        label: '奥术水族馆',
+        title: '奥术水族馆（私人动态展缸、生态增益与好友串门）',
+        iconSvg: SIDEBAR_ICON_SVG,
+        onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
+        onClick: () => openModal({ tab: 'hall' }),
+      });
+      syncSidebarItem();
     }
-
-    const fishpediaPage = document.querySelector('.fishpedia-page, .encyclopedia-page');
-    if (fishpediaPage && !document.getElementById(FISHPEDIA_BANNER_ID)) {
-      const banner = document.createElement('div');
-      banner.id = FISHPEDIA_BANNER_ID;
-      banner.className = 'aq-fishpedia-banner';
-      const ptBanner = document.getElementById('pt-fishpedia-banner');
-      if (ptBanner && ptBanner.parentNode) {
-        ptBanner.insertAdjacentElement('afterend', banner);
-      } else {
-        const heading = fishpediaPage.querySelector('.page-heading');
-        if (heading && heading.parentNode) heading.insertAdjacentElement('afterend', banner);
-        else fishpediaPage.prepend(banner);
-      }
-      renderFishpediaBanner();
-      void fetchOverview(false);
-    }
+    void fetchOverview(false);
   }
-
-  function scheduleMount() {
-    if (mountScheduled) return;
-    mountScheduled = true;
-    window.requestAnimationFrame(ensureMounted);
-  }
-
-  const observer = new MutationObserver((mutations) => {
-    for (const m of mutations) {
-      if (m.target instanceof Element && (m.target.closest(`#${CARD_ID}`) || m.target.closest(`#${MODAL_ID}`) || m.target.closest(`#${FISHPEDIA_BANNER_ID}`))) {
-        continue;
-      }
-      if ((!document.getElementById(CARD_ID) && document.querySelector('.config-body')) ||
-          (!document.getElementById(FISHPEDIA_BANNER_ID) && document.querySelector('.fishpedia-page, .encyclopedia-page'))) {
-        scheduleMount();
-        return;
-      }
-    }
-  });
 
   if (document.body) {
-    observer.observe(document.body, { childList: true, subtree: true });
-    scheduleMount();
+    initSidebarEntry();
   } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      observer.observe(document.body, { childList: true, subtree: true });
-      scheduleMount();
-    });
+    document.addEventListener('DOMContentLoaded', initSidebarEntry);
   }
 })();
