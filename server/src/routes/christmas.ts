@@ -10,6 +10,7 @@ import {
   exchangeChristmasFish,
   getChristmasEventOverview,
   openChristmasStockings,
+  performFestivalAction,
   redeemChristmasShopItem,
 } from '../services/christmasEvent.js';
 
@@ -17,6 +18,23 @@ export async function registerChristmasRoutes(app: FastifyInstance) {
   app.get('/api/events/christmas/state', async (req, reply) => {
     const player = await requireAuth(req, reply);
     return getChristmasEventOverview(player.id);
+  });
+
+  app.post('/api/events/christmas/wish', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const body = z.object({
+      count: z.union([z.literal(1), z.literal(10)]),
+      expectedWishes: z.number().int().nonnegative(),
+    }).parse(req.body);
+    const result = await performFestivalAction(player.id, { kind: 'wish', ...body });
+    return { ...result, overview: await getChristmasEventOverview(player.id) };
+  });
+
+  app.post('/api/events/christmas/festival/claim', async (req, reply) => {
+    const player = await requireAuth(req, reply);
+    const { id } = z.object({ id: z.string().min(1).max(32) }).parse(req.body);
+    const result = await performFestivalAction(player.id, { kind: 'claim', id });
+    return { ...result, overview: await getChristmasEventOverview(player.id) };
   });
 
   app.post('/api/events/christmas/tree/decorate', async (req, reply) => {

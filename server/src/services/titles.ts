@@ -146,6 +146,18 @@ export const CHRISTMAS_TITLE_DEFS: readonly CanonicalTitleDef[] = [
     style: { textColor: '#E0F2FE', backgroundColor: '#172554', borderColor: '#38BDF8', borderEffect: 'aurora' },
     orderIndex: 232,
   },
+  {
+    id: 'winter_guardian', name: '圣诞守护者', imagePath: '',
+    description: '在 2026 圣诞冬潮祭累计装点 5,000 枚铃铛。',
+    style: { textColor: '#FFE79C', backgroundColor: '#154838', borderColor: '#FFBC57', borderEffect: 'shimmer' },
+    orderIndex: 233,
+  },
+  {
+    id: 'polar_wisher', name: '极夜许愿者', imagePath: '',
+    description: '在 2026 圣诞冬潮祭累计极光许愿 60 次。',
+    style: { textColor: '#DBFAFF', backgroundColor: '#302764', borderColor: '#95E7F5', borderEffect: 'aurora' },
+    orderIndex: 234,
+  },
 ];
 
 export const WEEKLY_SHOP_TITLE_DEFS: readonly CanonicalTitleDef[] = [
@@ -224,6 +236,8 @@ const NAMED_TITLE_VISUALS: Record<string, { imagePath?: string; style?: TitleSty
   weekly_shop_stellar_guide: { style: WEEKLY_SHOP_TITLE_DEFS[2]!.style },
   weekly_shop_all_tides_sovereign: { style: WEEKLY_SHOP_TITLE_DEFS[3]!.style },
   winter_giftbearer: { style: CHRISTMAS_TITLE_DEFS[0]!.style },
+  winter_guardian: { style: CHRISTMAS_TITLE_DEFS[2]!.style },
+  polar_wisher: { style: CHRISTMAS_TITLE_DEFS[3]!.style },
   aurora_christmas_star: { style: CHRISTMAS_TITLE_DEFS[1]!.style },
   rift_wanderer: {
     style: {
@@ -240,6 +254,15 @@ const NAMED_TITLE_VISUALS: Record<string, { imagePath?: string; style?: TitleSty
       borderColor: VOID_RIFT_TITLE_DEFS[1].borderColor,
       borderEffect: VOID_RIFT_TITLE_DEFS[1].borderEffect,
     },
+  },
+  phantom_glimpse: {
+    style: { textColor: '#bae6fd', backgroundColor: '#0c4a6e', borderColor: '#38bdf8', borderEffect: 'starlight' },
+  },
+  four_hue_seeker: {
+    style: { textColor: '#f5d0fe', backgroundColor: '#4a044e', borderColor: '#e879f9', borderEffect: 'wave' },
+  },
+  myriad_variants_chronicle: {
+    style: { textColor: '#fef08a', backgroundColor: '#1e1b4b', borderColor: '#f59e0b', borderEffect: 'aurora' },
   },
 };
 
@@ -334,12 +357,43 @@ export function formatTitlePublic(
   };
 }
 
+export const PHANTOM_TIDE_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
+  {
+    id: 'phantom_glimpse',
+    name: '初窥幻潮',
+    description: '异色博物志累计点亮 15 条生态变异条目后解锁。',
+    imagePath: '',
+    style: { textColor: '#bae6fd', backgroundColor: '#0c4a6e', borderColor: '#38bdf8', borderEffect: 'starlight' },
+    isInternal: false,
+    orderIndex: 930,
+  },
+  {
+    id: 'four_hue_seeker',
+    name: '四色寻潮者',
+    description: '异色博物志累计点亮 180 条生态变异条目后解锁。',
+    imagePath: '',
+    style: { textColor: '#f5d0fe', backgroundColor: '#4a044e', borderColor: '#e879f9', borderEffect: 'wave' },
+    isInternal: false,
+    orderIndex: 935,
+  },
+  {
+    id: 'myriad_variants_chronicle',
+    name: '万潮异色录',
+    description: '异色博物志累计点亮 500 条生态变异条目后解锁，见证四色幻潮之极境。',
+    imagePath: '',
+    style: { textColor: '#fef08a', backgroundColor: '#1e1b4b', borderColor: '#f59e0b', borderEffect: 'aurora' },
+    isInternal: false,
+    orderIndex: 940,
+  },
+];
+
 export const ALL_SPECIAL_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
   GM_TITLE,
   ...LIGHTHOUSE_TITLE_DEFS,
   ...WORLD_BOSS_TITLE_DEFS,
   ...WEEKLY_SHOP_TITLE_DEFS,
   ...CHRISTMAS_TITLE_DEFS,
+  ...PHANTOM_TIDE_CANONICAL_TITLES,
   ...VOID_RIFT_TITLE_DEFS.map((t) => ({
     id: t.id,
     name: t.name,

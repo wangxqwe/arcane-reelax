@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeEffectiveVariantHardPity,
+  computeUnlockedDispatchSlots,
+  computeVariantPityReductionPct,
+  computeVariantSoftPityMultiplier,
+  computeVariantWeights,
+  gleamPerVariantFish,
+  pickVariantType,
+  rollEcologicalVariant,
+  VARIANT_BASE_HARD_PITY,
+  VARIANT_MILESTONES,
+  VARIANT_TYPES,
+} from './variantFish.js';
+
+describe('variantFish service (Phantom Tide)', () => {
+  it('maps all 9 game weathers cleanly across the 4 ecological variant types', () => {
+    const allWeathers = VARIANT_TYPES.flatMap((v) => [...v.affinityWeathers]);
+    expect(new Set(allWeathers).size).toBe(9);
+    for (const w of ['clear', 'rain', 'gale', 'mist', 'heatwave', 'tempest', 'wither_tide', 'gilded_current', 'arcane_surge']) {
+      expect(allWeathers).toContain(w);
+    }
+  });
+
+  it('computes directional variant weights from weather, companion, and elixir', () => {
+    const base = computeVariantWeights({});
+    expect(base).toEqual({ starlight: 25, glaze: 25, gilded_tide: 25, abyss_shade: 25 });
+
+    const focused = computeVariantWeights({
+      weatherId: 'arcane_surge',
+      companionAffinity: 'starlight',
+      elixirVariantType: 'starlight',
+    });
+    expect(focused.starlight).toBe(25 + 50 + 50 + 150);
+    expect(focused.glaze).toBe(25);
+    expect(pickVariantType(focused, () => 0.01)).toBe('starlight');
+  });
+
+  it('guarantees a variant trigger on hard pity and resets dryCasts', () => {
+    const res = rollEcologicalVariant({
+      rarity: 'common',
+      dryCasts: 1999,
+      hardPity: 2000,
+      weatherId: 'rain',
+      elixirCharges: 0,
+      elixirVariantType: null,
+      rng: () => 0.9999,
+    });
+    expect(res.triggered).toBe(true);
+    expect(res.hitHardPity).toBe(true);
+    expect(res.variantType).not.toBeNull();
+    expect(res.nextDryCasts).toBe(0);
+  });
+
+  it('advances dryCasts on miss, consumes elixir charges, and ramps soft pity smoothly', () => {
+    expect(computeVariantSoftPityMultiplier(0, 2000)).toBe(1);
+    expect(computeVariantSoftPityMultiplier(1400, 2000)).toBe(1);
+    expect(computeVariantSoftPityMultiplier(1700, 2000)).toBeCloseTo(2.5, 2);
+    expect(computeVariantSoftPityMultiplier(2000, 2000)).toBeCloseTo(4.0, 2);
+
+    const miss = rollEcologicalVariant({
+      rarity: 'common',
+      dryCasts: 10,
+      hardPity: 2000,
+      elixirCharges: 2,
+      elixirVariantType: 'glaze',
+      rng: () => 0.99,
+    });
+    expect(miss.triggered).toBe(false);
+    expect(miss.nextDryCasts).toBe(11);
+    expect(miss.elixirConsumed).toBe(true);
+    expect(miss.nextElixirCharges).toBe(1);
+    expect(miss.nextElixirVariantType).toBe('glaze');
+
+    const lastCharge = rollEcologicalVariant({
+      rarity: 'common',
+      dryCasts: 11,
+      hardPity: 2000,
+      elixirCharges: 1,
+      elixirVariantType: 'glaze',
+      rng: () => 0.99,
+    });
+    expect(lastCharge.nextElixirCharges).toBe(0);
+    expect(lastCharge.nextElixirVariantType).toBeNull();
+  });
+
+  it('unlocks dispatch slots and caps pity reduction accurately across milestones', () => {
+    expect(computeUnlockedDispatchSlots(0)).toBe(1);
+    expect(computeUnlockedDispatchSlots(14)).toBe(1);
+    expect(computeUnlockedDispatchSlots(15)).toBe(2);
+    expect(computeUnlockedDispatchSlots(59)).toBe(2);
+    expect(computeUnlockedDispatchSlots(60)).toBe(3);
+
+    expect(computeVariantPityReductionPct(0)).toBe(0);
+    expect(computeEffectiveVariantHardPity(0)).toBe(VARIANT_BASE_HARD_PITY);
+    expect(computeEffectiveVariantHardPity(35)).toBe(1900);
+    expect(computeEffectiveVariantHardPity(100)).toBe(1800);
+    expect(computeEffectiveVariantHardPity(180)).toBe(1700);
+    expect(computeEffectiveVariantHardPity(300)).toBe(1600);
+    expect(computeEffectiveVariantHardPity(999)).toBe(1600);
+
+    expect(VARIANT_MILESTONES.length).toBeGreaterThanOrEqual(8);
+    expect(gleamPerVariantFish('arcane')).toBeGreaterThan(gleamPerVariantFish('common'));
+  });
+});

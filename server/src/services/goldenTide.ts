@@ -602,11 +602,13 @@ let activeCache: {
   activeByBiome: Map<string, { endsAtMs: number; eligibleIds: Set<string>; remainingTotal: number }>;
 } | null = null;
 
+type GoldenTideBiome = Pick<typeof schema.biomes.$inferSelect, 'id' | 'name' | 'requiredLevel' | 'requiredReincarnationRound' | 'orderIndex'>;
+
 let overviewCache: {
   loadedAt: number;
   config: GoldenTideConfig;
   state: GoldenTideState;
-  biomes: Array<{ id: string; name: string; requiredLevel: number; orderIndex: number }>;
+  biomes: GoldenTideBiome[];
 } | null = null;
 
 export function invalidateGoldenTideCache() {
@@ -897,14 +899,17 @@ export async function getGoldenTideOverview(playerId?: string | null) {
   const sched = getGoldenTideScheduleInfo(now);
   let config: GoldenTideConfig;
   let state: GoldenTideState;
-  let biomes: Array<{ id: string; name: string; requiredLevel: number; orderIndex: number }>;
+  let biomes: GoldenTideBiome[];
   if (overviewCache && nowMs - overviewCache.loadedAt < 3_000) {
     ({ config, state, biomes } = overviewCache);
   } else {
     [config, state, biomes] = await Promise.all([
       loadGoldenTideConfig(),
       loadStateRaw(),
-      db.select({ id: schema.biomes.id, name: schema.biomes.name, requiredLevel: schema.biomes.requiredLevel, orderIndex: schema.biomes.orderIndex })
+      db.select({
+        id: schema.biomes.id, name: schema.biomes.name, requiredLevel: schema.biomes.requiredLevel,
+        requiredReincarnationRound: schema.biomes.requiredReincarnationRound, orderIndex: schema.biomes.orderIndex,
+      })
         .from(schema.biomes),
     ]);
     overviewCache = { loadedAt: nowMs, config, state, biomes };
@@ -1012,6 +1017,14 @@ async function addPlayerItemTx(tx: any, playerId: string, itemId: string, qty: n
     .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value: prev, updatedAt: new Date() } });
 }
 
+// Same access rule as switching maps. Keep player-specific data out of overviewCache.
+export async function loadGoldenTideUnlockedBiomeIds(playerId: string, conn: Pick<typeof db, 'select'> = db) {
+  const rows = await conn.select({ biomeId: schema.playerBiomes.biomeId })
+    .from(schema.playerBiomes)
+    .where(and(eq(schema.playerBiomes.playerId, playerId), eq(schema.playerBiomes.isUnlocked, true)));
+  return [...new Set(['b_001', ...rows.map(row => row.biomeId)])];
+}
+
 export async function contributeGoldenTideGold(params: {
   playerId: string;
   biomeId: string;
@@ -1042,6 +1055,10 @@ export async function contributeGoldenTideGold(params: {
   if (!biomeRow) throw new AppError('BIOME_NOT_FOUND', '地图不存在。');
 
   return withPlayerLock(playerId, async (tx) => {
+    const unlocked = await loadGoldenTideUnlockedBiomeIds(playerId, tx);
+    if (!unlocked.includes(biomeId)) {
+      throw new AppError('BIOME_LOCKED', `请先解锁【${biomeRow.name}】再撒金，本次未扣除金币。`);
+    }
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${GOLDEN_TIDE_STATE_KEY})::bigint)`);
     const now = new Date();
     const state = await loadStateRaw(tx);

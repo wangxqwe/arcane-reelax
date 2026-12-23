@@ -6,6 +6,7 @@ import {
 import {
   contributeGoldenTideGold,
   getGoldenTideOverview,
+  loadGoldenTideUnlockedBiomeIds,
 } from '../services/goldenTide.js';
 import {
   getPlayerGoldenTideShopOverview,
@@ -1757,9 +1758,9 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
 
   app.get('/api/events/golden-tide', async (req, reply) => {
     const player = await requireAuth(req, reply);
-    const [overview, unlockedRows, playerRow] = await Promise.all([
+    const [overview, unlockedBiomeIds, playerRow] = await Promise.all([
       getGoldenTideOverview(player.id),
-      db.select({ biomeId: schema.playerBiomes.biomeId }).from(schema.playerBiomes).where(eq(schema.playerBiomes.playerId, player.id)),
+      loadGoldenTideUnlockedBiomeIds(player.id),
       db.select({ gold: schema.players.gold, currentBiomeId: schema.players.currentBiomeId, level: schema.players.level })
         .from(schema.players).where(eq(schema.players.id, player.id)).limit(1).then((r) => r[0]),
     ]);
@@ -1769,7 +1770,7 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
         gold: Number(playerRow?.gold ?? 0),
         currentBiomeId: playerRow?.currentBiomeId ?? 'b_001',
         level: Number(playerRow?.level ?? 1),
-        unlockedBiomeIds: unlockedRows.map((r) => r.biomeId),
+        unlockedBiomeIds,
       },
     };
   });

@@ -12,7 +12,12 @@ export type AvatarFrameId =
   | 'omniverse_crown'
   | 'rift_sovereign'
   | 'snow_wreath'
-  | 'aurora_antler';
+  | 'aurora_antler'
+  | 'eternal_night'
+  | 'starlit_tree'
+  | 'phantom_ripple'
+  | 'glaze_prism'
+  | 'abyss_eclipse';
 
 export interface AvatarFrameDefinition {
   id: AvatarFrameId;
@@ -105,6 +110,48 @@ export const AVATAR_FRAMES: readonly AvatarFrameDefinition[] = [
     temporary: false,
     stardustCost: null,
     sortOrder: 80,
+  },
+  {
+    id: 'eternal_night', name: '永恒圣夜', tier: 'arcane',
+    description: '弯月托起紫晶，极光与星轨在漫长的圣夜中交错。',
+    sourceLabel: '圣诞冬潮祭 · 累计极光许愿 100 次',
+    temporary: false, stardustCost: null, sortOrder: 90,
+  },
+  {
+    id: 'starlit_tree', name: '星耀圣诞树', tier: 'arcane',
+    description: '金星照亮常青松枝，红宝石铃铛点缀其间。',
+    sourceLabel: '圣诞冬潮祭 · 个人累计装点 12,000 枚铃铛',
+    temporary: false, stardustCost: null, sortOrder: 100,
+  },
+  {
+    id: 'phantom_ripple',
+    name: '幻潮星涟',
+    tier: 'epic',
+    description: '青蓝星汐水波在头像边缘轻柔荡漾，献给初踏四色幻潮的寻秘者。',
+    sourceLabel: '幻潮博物志 · 累计点亮 60 条生态变异鱼',
+    temporary: false,
+    stardustCost: null,
+    sortOrder: 110,
+  },
+  {
+    id: 'glaze_prism',
+    name: '琉璃秘境',
+    tier: 'legendary',
+    description: '粉紫琉璃与星海折光交织流转，映照跨海寻访的百色收藏。',
+    sourceLabel: '幻潮博物志 · 累计点亮 180 条生态变异鱼',
+    temporary: false,
+    stardustCost: null,
+    sortOrder: 120,
+  },
+  {
+    id: 'abyss_eclipse',
+    name: '蚀影星穹',
+    tier: 'arcane',
+    description: '幽紫深渊霓光与鎏金星环双轨共鸣，见证万象幻潮的终极典藏。',
+    sourceLabel: '幻潮博物志 · 累计点亮 300 条生态变异鱼',
+    temporary: false,
+    stardustCost: null,
+    sortOrder: 130,
   },
 ] as const;
 

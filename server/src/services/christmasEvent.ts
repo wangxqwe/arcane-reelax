@@ -1,3 +1,7 @@
+import {
+  CONTRIBUTIONS, KINGS, KING_CHANCE, KING_PITY, SUPER_POOL, WISH_COST, WISH_MILESTONES,
+  drawFestivalRewards, newFestivalRecord, rollKings, wishPool, type FestivalRecord,
+} from './christmasFestival.js';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
@@ -44,8 +48,14 @@ export interface ChristmasEventConfig {
 export type ChristmasPhase = 'hidden' | 'preview' | 'active' | 'grace' | 'ended';
 
 export const DAILY_BELL_DROP_CAP = 600;
-export const DAILY_STOCKING_DROP_CAP = 6;
-export const CHRISTMAS_FISH_PITY_CASTS = 120;
+export const DAILY_STOCKING_DROP_CAP = 12;
+const GOLDEN_STOCKING_DROP_CAP = 18;
+const STOCKING_DROP_BP = 80;
+const STOCKING_EXOTIC_BP = 100;
+const STOCKING_GUIDANCE_BP = 30;
+// Keep the random chance and the hard guarantee in balance across cast batches.
+const CHRISTMAS_FISH_DROP_BP = 18;
+export const CHRISTMAS_FISH_PITY_CASTS = 600;
 export const TREE_REPEAT_BLESSING_STEP = 30_000;
 
 export interface ChristmasRewardBundle {
@@ -298,6 +308,10 @@ export const CHRISTMAS_CALENDAR_DAYS: readonly ChristmasCalendarDayDef[] = [
 
 export const CHRISTMAS_CALENDAR_DAY_MAP = new Map(CHRISTMAS_CALENDAR_DAYS.map((d) => [d.date, d]));
 
+export function dailyStockingCap(chinaDay: string) {
+  return CHRISTMAS_CALENDAR_DAY_MAP.get(chinaDay)?.isGolden ? GOLDEN_STOCKING_DROP_CAP : DAILY_STOCKING_DROP_CAP;
+}
+
 export interface ChristmasCalendarMilestoneDef {
   requiredDays: number;
   title: string;
@@ -307,7 +321,7 @@ export interface ChristmasCalendarMilestoneDef {
 export const CHRISTMAS_CALENDAR_MILESTONES: readonly ChristmasCalendarMilestoneDef[] = [
   { requiredDays: 3, title: '累计拆袜 3 天', rewards: { giftBoxes: 4, furnaceCarbon: 20, lighthouseDraws: 2 } },
   { requiredDays: 5, title: '累计拆袜 5 天', rewards: { mythicCrystal: 2, legendaryCrystal: 4, fishEssence: 300 } },
-  { requiredDays: 7, title: '累计拆袜 7 天', rewards: { exoticCrystal: 1, arcaneGuidance: 1, lighthouseDraws: 4 } },
+  { requiredDays: 7, title: '累计拆袜 7 天', rewards: { exoticCrystal: 2, lighthouseDraws: 4 } },
 ];
 
 export interface ChristmasShopItemDef {
@@ -417,7 +431,7 @@ export const CHRISTMAS_SHOP_ITEMS: readonly ChristmasShopItemDef[] = [
     category: 'supply',
     description: '使用后下一杆必定钓得当前地图奥秘鱼 1 条，可在道具市场交易。',
     cost: 480,
-    limit: 2,
+    limit: 1,
     rewards: { arcaneGuidance: 1 },
   },
   {
@@ -483,6 +497,10 @@ export function formatChristmasRewardText(b: ChristmasRewardBundle): string {
   if (b.avatarFrameId === 'aurora_antler') parts.push('光环边框「极光驯鹿冠」');
   if (b.titleId === 'winter_giftbearer') parts.push('限定称号「冬夜赠礼人」');
   if (b.titleId === 'aurora_christmas_star') parts.push('限定称号「极光圣诞之星」');
+  if (b.avatarFrameId === 'eternal_night') parts.push('永久头像框「永恒圣夜」');
+  if (b.avatarFrameId === 'starlit_tree') parts.push('永久头像框「星耀圣诞树」');
+  if (b.titleId === 'polar_wisher') parts.push('限定称号「极夜许愿者」');
+  if (b.titleId === 'winter_guardian') parts.push('限定称号「圣诞守护者」');
   return parts.join('、');
 }
 
@@ -500,10 +518,10 @@ export function rollSingleStockingReward(rng: () => number = Math.random): {
   label: string;
 } {
   const r = rng() * 100;
-  if (r < 1) {
+  if (r < STOCKING_EXOTIC_BP / 100) {
     return { bundle: { exoticCrystal: 1 }, isJackpot: true, label: '奇异结晶 ×1' };
   }
-  if (r < 3) {
+  if (r < (STOCKING_EXOTIC_BP + STOCKING_GUIDANCE_BP) / 100) {
     return { bundle: { arcaneGuidance: 1 }, isJackpot: true, label: '奥秘指引 ×1' };
   }
   if (r < 8) {
@@ -552,6 +570,7 @@ export function pickChristmasFish(
 
 export function rollChristmasCastDrops(params: {
   castCount: number;
+  chinaDay?: string;
   dailyBellsDropped: number;
   dailyStockingsDropped: number;
   fishPityCasts: number;
@@ -567,11 +586,12 @@ export function rollChristmasCastDrops(params: {
   const rng = params.rng ?? Math.random;
   const casts = Math.max(0, Math.floor(params.castCount));
   let bellsRemaining = Math.max(0, DAILY_BELL_DROP_CAP - params.dailyBellsDropped);
-  let stockingsRemaining = Math.max(0, DAILY_STOCKING_DROP_CAP - params.dailyStockingsDropped);
+  const cap = dailyStockingCap(params.chinaDay ?? '');
+  let stockingsRemaining = Math.max(0, cap - params.dailyStockingsDropped);
   let bellsGained = 0;
   let stockingsGained = 0;
   let pity = Math.max(0, Math.floor(params.fishPityCasts));
-  const fishChance = params.blessingActive ? 0.018 : 0.009;
+  const fishChance = CHRISTMAS_FISH_DROP_BP * (params.blessingActive ? 2 : 1) / 10_000;
   const discoveredCopy: Record<string, number> = { ...params.fishDiscovered };
   const caughtFishIds: string[] = [];
 
@@ -581,7 +601,7 @@ export function rollChristmasCastDrops(params: {
       bellsGained += gain;
       bellsRemaining -= gain;
     }
-    if (stockingsRemaining > 0 && rng() < 0.008) {
+    if (stockingsRemaining > 0 && rng() < STOCKING_DROP_BP / 10_000) {
       stockingsGained += 1;
       stockingsRemaining -= 1;
     }
@@ -850,6 +870,84 @@ async function grantChristmasBundleTx(
   }
 }
 
+// The existing player lock serializes fishing, spending and claims across API nodes.
+const festivalKey = (playerId: string) => `christmas-2026:festival:${playerId}`;
+
+async function readFestival(conn: typeof db | Pick<typeof db, 'select'>, playerId: string) {
+  const [row] = await conn.select({ value: schema.globalSettings.value }).from(schema.globalSettings)
+    .where(eq(schema.globalSettings.key, festivalKey(playerId)));
+  return (row?.value as FestivalRecord | undefined) ?? newFestivalRecord();
+}
+
+async function saveFestival(tx: any, playerId: string, value: FestivalRecord) {
+  await tx.insert(schema.globalSettings).values({ key: festivalKey(playerId), value })
+    .onConflictDoUpdate({ target: schema.globalSettings.key, set: { value, updatedAt: new Date() } });
+}
+
+function festivalOverview(record: FestivalRecord, donated: number, stage: number, phase: ChristmasPhase, now: Date) {
+  const redeemable = phase === 'active' || phase === 'grace';
+  function reward(id: string, unlocked: boolean, rewards: ChristmasRewardBundle, superStockings = 0) {
+    const claimed = record.claimed.includes(id);
+    const rewardText = superStockings ? `圣诞超级礼袜 ×${superStockings}（领取即开）` : formatChristmasRewardText(rewards);
+    return { id, rewards, superStockings, rewardText, claimed, canClaim: redeemable && unlocked && !claimed };
+  }
+  const odds = (pool: typeof SUPER_POOL) => pool.map(d => ({ bp: d.bp, label: formatChristmasRewardText(d.rewards) }));
+  return {
+    contribution: CONTRIBUTIONS.map(m => ({
+      threshold: m.threshold, ...reward('bells-' + m.threshold, donated >= m.threshold, m.rewards),
+    })),
+    wishes: record.wishes, cost: WISH_COST, canWish: redeemable && stage >= 5,
+    guideWon: record.guideWon, odds: odds(wishPool(record.guideWon)), superOdds: odds(SUPER_POOL),
+    milestones: WISH_MILESTONES.map(m => ({
+      threshold: m.threshold, ...reward('wish-' + m.threshold, record.wishes >= m.threshold, m.rewards, m.superStockings),
+    })),
+    kingPity: record.pity, kingTarget: KING_PITY, kingChance: KING_CHANCE,
+    kings: KINGS.map(k => ({
+      key: k.id, name: k.name, start: k.start, upcoming: !!k.start && now.getTime() < Date.parse(k.start),
+      count: record.kings[k.id]?.count ?? 0, bestGrams: record.kings[k.id]?.bestGrams ?? 0,
+      ...reward('king-' + k.id, !!record.kings[k.id]?.count, k.rewards),
+    })),
+  };
+}
+
+type FestivalAction = { kind: 'wish'; count: 1 | 10; expectedWishes: number } | { kind: 'claim'; id: string };
+
+export async function performFestivalAction(playerId: string, action: FestivalAction) {
+  await ensureChristmasTables();
+  await ensureVoidRiftTables();
+  await ensureCanonicalTitles();
+  return withPlayerLock(playerId, async tx => {
+    const config = await loadChristmasConfig(tx);
+    const now = new Date();
+    const phase = resolveChristmasPhase(config, now);
+    if (phase !== 'active' && phase !== 'grace') throw new AppError('CHRISTMAS_CLOSED', '当前不在活动或兑换期内。', 409);
+    const row = await ensurePlayerChristmasRowTx(tx, playerId);
+    const tree = await ensureTreeRowTx(tx);
+    const record = await readFestival(tx, playerId);
+    const festival = festivalOverview(record, Number(row.bellsDonated), computeTreeStageForBells(Number(tree.totalBells)), phase, now);
+    let bundle: ChristmasRewardBundle;
+    if (action.kind === 'wish') {
+      if (!festival.canWish) throw new AppError('TREE_LOCKED', '全服圣诞树点亮五阶后可许愿。', 409);
+      if (action.count !== 1 && action.count !== 10) throw new AppError('INVALID_COUNT', '请选择许愿一次或十次。', 400);
+      if (record.wishes !== action.expectedWishes) throw new AppError('STALE_WISH', '许愿次数已变动，请核对最新进度。', 409);
+      const cost = WISH_COST * action.count;
+      if (Number(row.snowPoints) < cost) throw new AppError('NO_POINTS', '雪屋积分不足，请先装点圣诞树。', 409);
+      await tx.update(schema.playerChristmasState).set({
+        snowPoints: sql`${schema.playerChristmasState.snowPoints} - ${cost}`, updatedAt: now,
+      }).where(and(eq(schema.playerChristmasState.eventKey, CHRISTMAS_EVENT_KEY), eq(schema.playerChristmasState.playerId, playerId)));
+      bundle = drawFestivalRewards(record, action.count);
+    } else {
+      const target = [...festival.contribution, ...festival.milestones, ...festival.kings].find(m => m.id === action.id);
+      if (!target?.canClaim) throw new AppError('NOT_CLAIMABLE', target?.claimed ? '已领取过该奖励。' : '尚未达成领取条件。', 409);
+      record.claimed.push(target.id);
+      bundle = target.superStockings ? drawFestivalRewards(record, target.superStockings, true) : target.rewards;
+    }
+    await grantChristmasBundleTx(tx, playerId, bundle, row);
+    await saveFestival(tx, playerId, record);
+    return { rewardText: formatChristmasRewardText(bundle) };
+  });
+}
+
 // ============ Fishing Integration ============
 
 export async function tryDropChristmasEventRewardsTx(
@@ -872,6 +970,7 @@ export async function tryDropChristmasEventRewardsTx(
 
   const rolled = rollChristmasCastDrops({
     castCount: params.castCount,
+    chinaDay: today,
     dailyBellsDropped: dailyBells,
     dailyStockingsDropped: dailyStockings,
     fishPityCasts: Number(row.fishPityCasts ?? 0),
@@ -906,6 +1005,12 @@ export async function tryDropChristmasEventRewardsTx(
     eq(schema.playerChristmasState.playerId, params.playerId),
   ));
 
+  if (rolled.caughtFishIds.length) {
+    const record = await readFestival(tx, params.playerId);
+    caughtFishNames.push(...rollKings(record, rolled.caughtFishIds.length, now));
+    await saveFestival(tx, params.playerId, record);
+  }
+
   return {
     bellsGained: rolled.bellsGained,
     stockingsGained: rolled.stockingsGained,
@@ -924,7 +1029,7 @@ export async function getChristmasEventOverview(playerId: string, now: Date = ne
   const phase = resolveChristmasPhase(cfg, now);
   const today = chinaDateKey(now);
 
-  const [treeRows, playerRows, riftStateRows, ownedTitles] = await Promise.all([
+  const [treeRows, playerRows, riftStateRows, ownedTitles, record] = await Promise.all([
     db.select().from(schema.christmasTreeState).where(eq(schema.christmasTreeState.eventKey, CHRISTMAS_EVENT_KEY)),
     db.select().from(schema.playerChristmasState).where(and(
       eq(schema.playerChristmasState.eventKey, CHRISTMAS_EVENT_KEY),
@@ -934,6 +1039,7 @@ export async function getChristmasEventOverview(playerId: string, now: Date = ne
       .from(schema.playerRiftState)
       .where(eq(schema.playerRiftState.playerId, playerId)),
     loadOwnedLighthouseAndShopTitleIds(playerId),
+    readFestival(db, playerId),
   ]);
 
   const tree = treeRows[0];
@@ -1039,7 +1145,9 @@ export async function getChristmasEventOverview(playerId: string, now: Date = ne
     };
   });
 
+  const festival = festivalOverview(record, bellsDonated, currentStage, phase, now);
   const hasRedDot =
+    [...festival.contribution, ...festival.milestones, ...festival.kings].some(m => m.canClaim) ||
     calendarDays.some((d) => d.canClaim) ||
     calendarMilestones.some((m) => m.canClaim) ||
     treeStages.some((s) => s.canClaim) ||
@@ -1057,6 +1165,7 @@ export async function getChristmasEventOverview(playerId: string, now: Date = ne
     config: cfg,
     today,
     hasRedDot,
+    festival,
     player: {
       bells,
       snowPoints,
@@ -1066,7 +1175,11 @@ export async function getChristmasEventOverview(playerId: string, now: Date = ne
       dailyBellsDropped,
       dailyBellCap: DAILY_BELL_DROP_CAP,
       dailyStockingsDropped,
-      dailyStockingCap: DAILY_STOCKING_DROP_CAP,
+      dailyStockingCap: dailyStockingCap(today),
+      stockingDropBp: STOCKING_DROP_BP,
+      stockingExoticBp: STOCKING_EXOTIC_BP,
+      stockingGuidanceBp: STOCKING_GUIDANCE_BP,
+      fishDropBp: CHRISTMAS_FISH_DROP_BP,
       fishPityCasts,
       fishPityTarget: CHRISTMAS_FISH_PITY_CASTS,
     },

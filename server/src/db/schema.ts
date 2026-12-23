@@ -1232,3 +1232,95 @@ export const playerChristmasState = pgTable('player_christmas_state', {
   primaryKey({ columns: [t.eventKey, t.playerId] }),
   index('player_christmas_state_player_idx').on(t.playerId),
 ]);
+
+// ============ PHANTOM TIDE (ECOLOGICAL VARIANTS) & SEA SPIRITS ============
+
+export const playerVariantState = pgTable('player_variant_state', {
+  playerId: uuid('player_id').primaryKey().references(() => players.id, { onDelete: 'cascade' }),
+  dryCasts: integer('dry_casts').notNull().default(0),
+  phantomGleam: bigint('phantom_gleam', { mode: 'number' }).notNull().default(0),
+  elixirCharges: integer('elixir_charges').notNull().default(0),
+  elixirVariantType: varchar('elixir_variant_type', { length: 24 }),
+  totalDiscoveredCombos: integer('total_discovered_combos').notNull().default(0),
+  totalDiscoveredSpecies: integer('total_discovered_species').notNull().default(0),
+  claimedMilestones: jsonb('claimed_milestones').$type<string[]>().notNull().default([]),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const playerVariantFish = pgTable('player_variant_fish', {
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  fishId: varchar('fish_id', { length: 64 }).notNull().references(() => fish.id, { onDelete: 'cascade' }),
+  variantType: varchar('variant_type', { length: 24 }).notNull(),
+  quantity: bigint('quantity', { mode: 'number' }).notNull().default(0),
+  totalCaught: bigint('total_caught', { mode: 'number' }).notNull().default(0),
+  bestWeightGrams: integer('best_weight_grams').notNull().default(0),
+  isLocked: boolean('is_locked').notNull().default(false),
+  firstCaughtAt: timestamp('first_caught_at').notNull().defaultNow(),
+  lastCaughtAt: timestamp('last_caught_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.playerId, t.fishId, t.variantType] }),
+  index('player_variant_fish_player_idx').on(t.playerId),
+  index('player_variant_fish_recent_idx').on(t.lastCaughtAt),
+]);
+
+export const playerSpiritState = pgTable('player_spirit_state', {
+  playerId: uuid('player_id').primaryKey().references(() => players.id, { onDelete: 'cascade' }),
+  eggDryCasts: integer('egg_dry_casts').notNull().default(0),
+  shinyEggPity: integer('shiny_egg_pity').notNull().default(0),
+  starterEggClaimed: boolean('starter_egg_claimed').notNull().default(false),
+  normalEggs: integer('normal_eggs').notNull().default(0),
+  rareEggs: integer('rare_eggs').notNull().default(0),
+  spiritDew: bigint('spirit_dew', { mode: 'number' }).notNull().default(0),
+  spiritMarks: bigint('spirit_marks', { mode: 'number' }).notNull().default(0),
+  activeSpiritId: uuid('active_spirit_id'),
+  dailyDispatchDate: varchar('daily_dispatch_date', { length: 10 }),
+  dailyDispatchClaims: integer('daily_dispatch_claims').notNull().default(0),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export interface SeaSpiritTrait {
+  id: string;
+  tier: 'rare' | 'epic' | 'legendary';
+  value: number;
+}
+
+export const playerSeaSpirits = pgTable('player_sea_spirits', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  speciesId: varchar('species_id', { length: 32 }).notNull(),
+  nickname: varchar('nickname', { length: 24 }),
+  isShiny: boolean('is_shiny').notNull().default(false),
+  level: integer('level').notNull().default(1),
+  exp: bigint('exp', { mode: 'number' }).notNull().default(0),
+  stars: integer('stars').notNull().default(0),
+  starShards: integer('star_shards').notNull().default(0),
+  traits: jsonb('traits').$type<SeaSpiritTrait[]>().notNull().default([]),
+  status: varchar('status', { length: 16 }).notNull().default('idle'),
+  acquiredAt: timestamp('acquired_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('player_sea_spirits_player_species_idx').on(t.playerId, t.speciesId),
+  index('player_sea_spirits_player_idx').on(t.playerId),
+]);
+
+export const playerSpiritDispatches = pgTable('player_spirit_dispatches', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  spiritId: uuid('spirit_id').notNull().references(() => playerSeaSpirits.id, { onDelete: 'cascade' }),
+  slotIndex: integer('slot_index').notNull(),
+  biomeId: varchar('biome_id', { length: 16 }).notNull().references(() => biomes.id),
+  durationHours: integer('duration_hours').notNull(),
+  status: varchar('status', { length: 16 }).notNull().default('active'),
+  startedAt: timestamp('started_at').notNull().defaultNow(),
+  endsAt: timestamp('ends_at').notNull(),
+  rewardResult: jsonb('reward_result').$type<Record<string, unknown> | null>(),
+  claimedAt: timestamp('claimed_at'),
+}, (t) => [
+  uniqueIndex('player_spirit_dispatches_active_slot_idx')
+    .on(t.playerId, t.slotIndex)
+    .where(sql`${t.status} = 'active'`),
+  uniqueIndex('player_spirit_dispatches_active_spirit_idx')
+    .on(t.spiritId)
+    .where(sql`${t.status} = 'active'`),
+  index('player_spirit_dispatches_player_idx').on(t.playerId, t.status),
+]);

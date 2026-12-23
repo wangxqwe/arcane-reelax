@@ -542,6 +542,31 @@
     return root;
   }
 
+  // Preview only. The equip and redemption endpoints are never used here.
+  document.addEventListener('click', event => {
+    const trigger = event.target instanceof Element && event.target.closest('[data-frame-preview]');
+    if (!trigger || document.querySelector('.frame-try-dialog')) return;
+    const portrait = trigger.querySelector('[data-avatar-frame]');
+    if (!portrait) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'frame-try-dialog';
+    dialog.setAttribute('aria-labelledby', 'frame-try-title');
+    dialog.innerHTML = `
+      <button type="button" aria-label="关闭试戴" class="vr-close">×</button>
+      <div class="frame-try-orbit"></div>
+      <h3 id="frame-try-title"></h3>
+      <p>试戴预览 · 不会更换当前头像框</p>
+    `;
+    dialog.querySelector('h3').textContent = trigger.dataset.framePreview;
+    dialog.querySelector('.frame-try-orbit').append(portrait.cloneNode(true));
+    dialog.addEventListener('click', e => {
+      if (e.target.closest('button') || e.target === dialog) dialog.close();
+    });
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  });
+
   function createFramePanel() {
     const root = document.createElement('div');
     root.id = FRAME_PANEL_ID;
@@ -580,9 +605,11 @@
           : f.sourceLabel;
         return `
           <div class="vr-fp-item ${f.equipped ? 'is-equipped' : ''} ${!f.unlocked ? 'is-locked' : ''}">
-            <span class="vr-frame-preview" data-avatar-frame="${escHtml(f.id)}">
-              <img src="${escHtml(imgSrc)}" alt="" />
-            </span>
+            <button type="button" class="frame-try-small" data-frame-preview="${escHtml(f.name)}" aria-label="试戴${escHtml(f.name)}">
+              <span class="vr-frame-preview" data-avatar-frame="${escHtml(f.id)}">
+                <img src="${escHtml(imgSrc)}" alt="" />
+              </span>
+            </button>
             <div class="vr-fp-info">
               <div class="vr-fp-name">
                 <strong>${escHtml(f.name)}</strong>
@@ -591,13 +618,11 @@
               <div class="vr-fp-desc">${escHtml(f.description)}</div>
               <div class="vr-fp-src">${escHtml(expText)}</div>
             </div>
-            <div class="vr-fp-act">
+            ${f.equipped || f.unlocked ? `<div class="vr-fp-act">
               ${f.equipped
                 ? `<button type="button" class="vr-fp-btn" data-vr-equip-frame="" ${fState.busy ? 'disabled' : ''}>卸下</button>`
-                : f.unlocked
-                  ? `<button type="button" class="vr-fp-btn vr-fp-btn--primary" data-vr-equip-frame="${escHtml(f.id)}" ${fState.busy ? 'disabled' : ''}>佩戴</button>`
-                  : `<button type="button" class="vr-fp-btn" disabled>未解锁</button>`}
-            </div>
+                : `<button type="button" class="vr-fp-btn vr-fp-btn--primary" data-vr-equip-frame="${escHtml(f.id)}" ${fState.busy ? 'disabled' : ''}>佩戴</button>`}
+            </div>` : ''}
           </div>
         `;
       }).join('');
@@ -606,7 +631,7 @@
         <div class="vr-fp-head">
           <div>
             <strong>头像光环边框</strong>
-            <span class="vr-fp-sub">在「虚空潮汐裂隙」解锁或兑换后可自由切换，全服头像与排行榜实时可见</span>
+            <span class="vr-fp-sub">点击头像放大试戴，解锁后可佩戴。</span>
           </div>
           ${fState.equippedFrameId ? `<button type="button" class="vr-fp-btn" data-vr-equip-frame="" ${fState.busy ? 'disabled' : ''}>卸下当前光环</button>` : ''}
         </div>

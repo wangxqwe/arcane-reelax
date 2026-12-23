@@ -68,6 +68,22 @@ import {
   tryDropChristmasEventRewardsTx,
 } from '../services/christmasEvent.js';
 import {
+  isValidVariantType,
+  loadGlobalVariantRateMultiplier,
+  persistVariantBatchTx,
+  rollEcologicalVariant,
+  VARIANT_TYPE_MAP,
+  type PendingVariantCatch,
+  type VariantTypeId,
+} from '../services/variantFish.js';
+import {
+  loadPlayerPhantomRuntimeTx,
+  persistSpiritDropsTx,
+  rollSpiritEggDrop,
+  SEA_SPIRIT_SPECIES_MAP,
+  type CompanionRuntimeModifiers,
+} from '../services/seaSpirits.js';
+import {
   getPlayerTideCompassOverview,
   getTideCompassModifiers,
   getTideCompassStance,
@@ -1054,6 +1070,20 @@ interface BatchRollContext {
     crossBiomeBonusBasisPoints: number;
   };
   christmasBlessing: ActiveChristmasBlessing | null;
+  phantomVariantDryCasts: number;
+  phantomVariantDryCastsInitial: number;
+  phantomVariantHardPity: number;
+  phantomElixirCharges: number;
+  phantomElixirChargesInitial: number;
+  phantomElixirVariantType: VariantTypeId | null;
+  phantomGlobalRateMult: number;
+  phantomCompanionMods: CompanionRuntimeModifiers;
+  pendingVariantCatches: PendingVariantCatch[];
+  phantomEggDryCasts: number;
+  phantomEggDryCastsInitial: number;
+  phantomNormalEggsDelta: number;
+  phantomRareEggsDelta: number;
+  phantomSpiritDewDelta: number;
 }
 
 async function loadBatchRollContextTx(
@@ -1195,13 +1225,15 @@ async function loadBatchRollContextTx(
     }
   }
 
-  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses, reincRoundMap, christmasBlessing] = await Promise.all([
+  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses, reincRoundMap, christmasBlessing, phantomRuntime, phantomGlobalRateMult] = await Promise.all([
     loadArcaneGuidanceCharges(playerId, tx),
     loadPlayerSpecialBaitState(playerId, tx),
     loadPlayerTideCompassState(playerId, tx),
     getPlayerFishpediaBondBonuses(playerId, tx),
     loadReincarnationRoundMap([playerId], tx),
     loadActiveChristmasBlessing(new Date(), tx),
+    loadPlayerPhantomRuntimeTx(tx, playerId),
+    loadGlobalVariantRateMultiplier(tx),
   ]);
   const riftCtx = await loadPlayerRiftRuntimeContext(
     playerId,
@@ -1288,6 +1320,20 @@ async function loadBatchRollContextTx(
     pendingGearInserts: [],
     partyBoat,
     christmasBlessing,
+    phantomVariantDryCasts: Number(phantomRuntime.variantState.dryCasts ?? 0),
+    phantomVariantDryCastsInitial: Number(phantomRuntime.variantState.dryCasts ?? 0),
+    phantomVariantHardPity: phantomRuntime.hardPity,
+    phantomElixirCharges: Number(phantomRuntime.variantState.elixirCharges ?? 0),
+    phantomElixirChargesInitial: Number(phantomRuntime.variantState.elixirCharges ?? 0),
+    phantomElixirVariantType: (phantomRuntime.variantState.elixirVariantType as VariantTypeId | null) ?? null,
+    phantomGlobalRateMult,
+    phantomCompanionMods: phantomRuntime.companionModifiers,
+    pendingVariantCatches: [],
+    phantomEggDryCasts: Number(phantomRuntime.spiritState.eggDryCasts ?? 0),
+    phantomEggDryCastsInitial: Number(phantomRuntime.spiritState.eggDryCasts ?? 0),
+    phantomNormalEggsDelta: 0,
+    phantomRareEggsDelta: 0,
+    phantomSpiritDewDelta: 0,
   };
 }
 
@@ -1587,7 +1633,8 @@ function rollCastInMemory(
     bondWeightMult *
     voidResonanceWeightMult *
     (migPhen?.weightMult ?? 1) *
-    (riftEffects ? 1 + riftEffects.weightBonusBp / 10_000 : 1);
+    (riftEffects ? 1 + riftEffects.weightBonusBp / 10_000 : 1) *
+    ctx.phantomCompanionMods.weightMult;
   const ecologyTrophyRateMult =
     compassMods.trophyRateMult *
     (migPhen?.trophyRateMult ?? 1) *
@@ -1906,11 +1953,81 @@ function rollCastInMemory(
     }
   }
 
+  let variantCatch: { fishId: string; fishName: string; variantType: VariantTypeId; variantName: string; accentColor: string } | null = null;
+  let spiritEggDrop: 'normal' | 'rare' | null = null;
+  let spiritDewBonus = 0;
+
+  if (resultKind === 'fish' && fishRow && !mutatedRiftFish) {
+    const vRoll = rollEcologicalVariant({
+      rarity,
+      dryCasts: ctx.phantomVariantDryCasts,
+      hardPity: ctx.phantomVariantHardPity,
+      weatherId,
+      companionAffinity: ctx.phantomCompanionMods.affinityVariant,
+      companionRateMult: ctx.phantomCompanionMods.variantRateMult,
+      companionExtraPityChance: ctx.phantomCompanionMods.extraPityChanceByWeather(weatherId),
+      elixirCharges: ctx.phantomElixirCharges,
+      elixirVariantType: ctx.phantomElixirVariantType,
+      globalRateMultiplier: ctx.phantomGlobalRateMult,
+    });
+    ctx.phantomVariantDryCasts = vRoll.nextDryCasts;
+    ctx.phantomElixirCharges = vRoll.nextElixirCharges;
+    ctx.phantomElixirVariantType = vRoll.nextElixirVariantType;
+    if (vRoll.triggered && vRoll.variantType) {
+      const vDef = VARIANT_TYPE_MAP.get(vRoll.variantType);
+      const rolledSpecWeight = rollSingleFishWeight(
+        rarity,
+        Number(b.orderIndex ?? 1),
+        ecologyWeightMult,
+        ecologyTrophyRateMult,
+      );
+      ctx.pendingVariantCatches.push({
+        fishId: fishRow.id,
+        fishName: fishRow.name,
+        rarity,
+        biomeId,
+        variantType: vRoll.variantType,
+        weightGrams: rolledSpecWeight.weightGrams,
+        caughtAt: castTime,
+      });
+      variantCatch = {
+        fishId: fishRow.id,
+        fishName: fishRow.name,
+        variantType: vRoll.variantType,
+        variantName: vDef?.shortName ?? vRoll.variantType,
+        accentColor: vDef?.accentColor ?? '#38bdf8',
+      };
+    }
+  }
+
+  const eggRoll = rollSpiritEggDrop({
+    eggDryCasts: ctx.phantomEggDryCasts,
+    biomeId,
+    inVoidRift: Boolean(activeRiftDepth),
+  });
+  ctx.phantomEggDryCasts = eggRoll.nextEggDryCasts;
+  if (eggRoll.normalEggDropped) {
+    ctx.phantomNormalEggsDelta += 1;
+    spiritEggDrop = 'normal';
+  }
+  if (eggRoll.rareEggDropped) {
+    ctx.phantomRareEggsDelta += 1;
+    spiritEggDrop = 'rare';
+  }
+  const dewChance = ctx.phantomCompanionMods.bonusDewChanceByWeather(weatherId);
+  if (dewChance > 0 && Math.random() < dewChance) {
+    ctx.phantomSpiritDewDelta += 1;
+    spiritDewBonus = 1;
+  }
+
   return {
     id: randomUUID(),
     kind: resultKind,
     fishId: mutatedRiftFish ? null : (fishRow?.id ?? null),
     ...(mutatedRiftFish ? { isRiftFish: true, riftFishId: mutatedRiftFish.id, riftFishWeightGrams, riftFishTier } : {}),
+    ...(variantCatch ? { variantCatch } : {}),
+    ...(spiritEggDrop ? { spiritEggDrop } : {}),
+    ...(spiritDewBonus > 0 ? { spiritDewBonus } : {}),
     name: mutatedRiftFish
       ? `【裂隙】${mutatedRiftFish.name}`
       : (fishRow?.name ?? (resultKind === 'artifact' ? (artifactName ?? '神器') : resultKind === 'carbon' ? '炉岩碳' : resultKind === 'relic' ? '遗物' : resultKind === 'chest' ? '金币宝箱' : '装备')),
@@ -2059,6 +2176,37 @@ async function flushBatchRollContextTx(tx: any, ctx: BatchRollContext): Promise<
         endsAt: new Date(now.getTime() + 60_000),
       });
     }
+  }
+
+  if (
+    ctx.pendingVariantCatches.length > 0 ||
+    ctx.phantomVariantDryCasts !== ctx.phantomVariantDryCastsInitial ||
+    ctx.phantomElixirCharges !== ctx.phantomElixirChargesInitial
+  ) {
+    await persistVariantBatchTx(tx, {
+      playerId: ctx.playerId,
+      catches: ctx.pendingVariantCatches,
+      nextDryCasts: ctx.phantomVariantDryCasts,
+      nextElixirCharges: ctx.phantomElixirCharges,
+      nextElixirVariantType: ctx.phantomElixirVariantType,
+      now: new Date(),
+    });
+  }
+
+  if (
+    ctx.phantomEggDryCasts !== ctx.phantomEggDryCastsInitial ||
+    ctx.phantomNormalEggsDelta > 0 ||
+    ctx.phantomRareEggsDelta > 0 ||
+    ctx.phantomSpiritDewDelta > 0
+  ) {
+    await persistSpiritDropsTx(tx, {
+      playerId: ctx.playerId,
+      nextEggDryCasts: ctx.phantomEggDryCasts,
+      normalEggsAdded: ctx.phantomNormalEggsDelta,
+      rareEggsAdded: ctx.phantomRareEggsDelta,
+      spiritDewAdded: ctx.phantomSpiritDewDelta,
+      now: new Date(),
+    });
   }
 }
 
@@ -3668,6 +3816,9 @@ async function currentGlobalNotification(conn: any = db) {
     if (row.kind === 'christmas_tree_stage' || row.kind === 'christmas_jackpot') {
       return true;
     }
+    if (row.kind === 'phantom_variant_catch' || row.kind === 'phantom_shiny_spirit') {
+      return true;
+    }
     if (row.kind !== 'rare_catch' || !row.fishId) {
       return row.kind === 'arcane_surge_gift_box' || row.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
     }
@@ -3681,13 +3832,25 @@ async function currentGlobalNotification(conn: any = db) {
   const isRiftTrueGod = n.kind === 'void_rift_true_god';
   const isXmasTreeStage = n.kind === 'christmas_tree_stage';
   const isXmasJackpot = n.kind === 'christmas_jackpot';
+  const isPhantomVariant = n.kind === 'phantom_variant_catch';
+  const isPhantomShinySpirit = n.kind === 'phantom_shiny_spirit';
   const xmasStageDef = isXmasTreeStage ? CHRISTMAS_TREE_STAGES.find((s) => s.stage === Number(n.quantity ?? 0)) ?? null : null;
   const riftFishDef = isRiftTrueGod && n.fishId ? VOID_RIFT_FISH_MAP.get(n.fishId) ?? null : null;
-  const fishRow = !isRiftTrueGod && !isXmasTreeStage && !isXmasJackpot && n.fishId ? fishMap.get(n.fishId) : null;
+  let phantomFishRow: typeof schema.fish.$inferSelect | null = null;
+  let phantomVariantLabel = '幻潮';
+  if (isPhantomVariant && n.fishId) {
+    const [rawFid, rawVt] = n.fishId.split('|');
+    phantomFishRow = fishMap.get(rawFid ?? '') ?? null;
+    if (rawVt && isValidVariantType(rawVt)) {
+      phantomVariantLabel = VARIANT_TYPE_MAP.get(rawVt)?.shortName ?? '幻潮';
+    }
+  }
+  const phantomSpiritDef = isPhantomShinySpirit && n.fishId ? SEA_SPIRIT_SPECIES_MAP.get(n.fishId) ?? null : null;
+  const fishRow = !isRiftTrueGod && !isXmasTreeStage && !isXmasJackpot && !isPhantomVariant && !isPhantomShinySpirit && n.fishId ? fishMap.get(n.fishId) : null;
   const isGuidance = n.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
   return {
     id: n.id,
-    kind: (isGuidance || isXmasJackpot) ? 'arcane_surge_gift_box' : (isRiftTrueGod || isXmasTreeStage) ? 'rare_catch' : n.kind,
+    kind: (isGuidance || isXmasJackpot) ? 'arcane_surge_gift_box' : (isRiftTrueGod || isXmasTreeStage || isPhantomVariant || isPhantomShinySpirit) ? 'rare_catch' : n.kind,
     startsAt: n.startsAt.toISOString(),
     endsAt: n.endsAt.toISOString(),
     identity: player ? {
@@ -3702,11 +3865,15 @@ async function currentGlobalNotification(conn: any = db) {
     } : null,
     fish: riftFishDef
       ? { id: riftFishDef.id, name: `【虚空真神】${riftFishDef.name}`, biomeId: 'void_rift', biomeName: '虚空潮汐裂隙 · Ⅲ 阶', rarity: 'arcane' }
-      : isXmasTreeStage
-        ? { id: 'christmas_tree', name: `点亮星辉圣诞树 · ${xmasStageDef ? `${xmasStageDef.name}（${xmasStageDef.blessingName}）` : '奇迹回响'}`, biomeId: 'christmas_2026', biomeName: '圣诞冬潮祭全服祝福', rarity: 'arcane' }
-        : fishRow
-          ? { id: fishRow.id, name: fishRow.name, biomeId: fishRow.biomeId, biomeName: await biomeNameOf(fishRow.biomeId, conn), rarity: fishRow.rarity }
-          : null,
+      : isPhantomVariant && phantomFishRow
+        ? { id: phantomFishRow.id, name: `【${phantomVariantLabel}异色】${phantomFishRow.name}`, biomeId: phantomFishRow.biomeId, biomeName: await biomeNameOf(phantomFishRow.biomeId, conn), rarity: phantomFishRow.rarity }
+        : isPhantomShinySpirit && phantomSpiritDef
+          ? { id: phantomSpiritDef.id, name: `【闪光海灵】${phantomSpiritDef.name}`, biomeId: 'phantom_tide', biomeName: '幻潮与海灵 · 灵蛋孵化', rarity: 'arcane' }
+          : isXmasTreeStage
+            ? { id: 'christmas_tree', name: `点亮星辉圣诞树 · ${xmasStageDef ? `${xmasStageDef.name}（${xmasStageDef.blessingName}）` : '奇迹回响'}`, biomeId: 'christmas_2026', biomeName: '圣诞冬潮祭全服祝福', rarity: 'arcane' }
+            : fishRow
+              ? { id: fishRow.id, name: fishRow.name, biomeId: fishRow.biomeId, biomeName: await biomeNameOf(fishRow.biomeId, conn), rarity: fishRow.rarity }
+              : null,
     item: isGuidance
       ? { id: ARCANE_GUIDANCE_ITEM_ID, name: ARCANE_GUIDANCE_ITEM_META.name, imagePath: ARCANE_GUIDANCE_ITEM_META.imagePath }
       : isXmasJackpot

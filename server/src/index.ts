@@ -38,6 +38,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerLighthouseRoutes } from './routes/lighthouse.js';
 import { registerWorldBossRoutes } from './routes/worldBoss.js';
 import { registerChristmasRoutes } from './routes/christmas.js';
+import { registerPhantomTideRoutes } from './routes/phantomTide.js';
 import { startScheduledJobs } from './services/jobs.js';
 import { db, pool } from './db/client.js';
 import * as schema from './db/schema.js';
@@ -257,6 +258,7 @@ export async function buildServer() {
   await registerLighthouseRoutes(app);
   await registerWorldBossRoutes(app);
   await registerChristmasRoutes(app);
+  await registerPhantomTideRoutes(app);
 
   if (ENABLE_JOBS) {
     startScheduledJobs();

@@ -4,6 +4,8 @@ import {
   CHRISTMAS_FISH_DEFS,
   CHRISTMAS_FISH_PITY_CASTS,
   CHRISTMAS_TREE_STAGES,
+  chinaDateKey,
+  dailyStockingCap,
   computeTreeStageForBells,
   DAILY_BELL_DROP_CAP,
   DAILY_STOCKING_DROP_CAP,
@@ -37,7 +39,7 @@ describe('christmasEvent core logic', () => {
     expect(CHRISTMAS_TREE_STAGES).toHaveLength(5);
   });
 
-  it('respects daily bell/stocking drop caps and triggers 120-cast fish pity', () => {
+  it('respects daily bell/stocking drop caps and triggers fish pity', () => {
     const res = rollChristmasCastDrops({
       castCount: CHRISTMAS_FISH_PITY_CASTS,
       dailyBellsDropped: DAILY_BELL_DROP_CAP - 3,
@@ -64,6 +66,41 @@ describe('christmasEvent core logic', () => {
     expect(pityRes.nextFishPityCasts).toBe(0);
   });
 
+  it.each([
+    [false, 0.0018],
+    [true, 0.0036],
+  ] as const)('uses the intended fish rate with blessing=%s', (blessingActive, chance) => {
+    const cast = (roll: number) => rollChristmasCastDrops({
+      castCount: 1,
+      dailyBellsDropped: DAILY_BELL_DROP_CAP,
+      dailyStockingsDropped: DAILY_STOCKING_DROP_CAP,
+      fishPityCasts: 119,
+      fishDiscovered: {},
+      blessingActive,
+      rng: () => roll,
+    });
+    expect(cast(chance - 0.000001).caughtFishIds).toHaveLength(1);
+    expect(cast(chance).caughtFishIds).toHaveLength(0);
+    expect(cast(chance).nextFishPityCasts).toBe(120);
+  });
+
+  it('carries missed casts across batches and guarantees one fish every 600 misses', () => {
+    const batch = (fishPityCasts: number, castCount: number) => rollChristmasCastDrops({
+      castCount, fishPityCasts,
+      dailyBellsDropped: DAILY_BELL_DROP_CAP,
+      dailyStockingsDropped: DAILY_STOCKING_DROP_CAP,
+      fishDiscovered: {},
+      blessingActive: true,
+      rng: () => 0.99,
+    });
+    const before = batch(117, 482);
+    expect(before.caughtFishIds).toHaveLength(0);
+    expect(before.nextFishPityCasts).toBe(599);
+    const after = batch(before.nextFishPityCasts, 602);
+    expect(after.caughtFishIds).toHaveLength(2);
+    expect(after.nextFishPityCasts).toBe(1);
+  });
+
   it('boosts undiscovered Christmas fish weight and covers all 6 species', () => {
     expect(CHRISTMAS_FISH_DEFS).toHaveLength(6);
     const almostAll = {
@@ -77,9 +114,43 @@ describe('christmasEvent core logic', () => {
     expect(picked.id).toBe('xmas_starlight_dragon');
   });
 
+  it.each([
+    ['2026-12-23T15:59:59.999Z', 12],
+    ['2026-12-23T16:00:00Z', 18],
+    ['2026-12-24T16:00:00Z', 18],
+    ['2026-12-25T16:00:00Z', 12],
+    ['2026-12-31T15:59:59Z', 12],
+    ['2026-12-31T16:00:00Z', 18],
+    ['2027-01-01T16:00:00Z', 12],
+  ] as const)('caps fishing stockings using Beijing date at %s', (instant, cap) => {
+    const chinaDay = chinaDateKey(new Date(instant));
+    expect(dailyStockingCap(chinaDay)).toBe(cap);
+    const batch = (dailyStockingsDropped: number, roll: number) => rollChristmasCastDrops({
+      chinaDay, dailyStockingsDropped, castCount: 100, fishPityCasts: 0,
+      fishDiscovered: {}, dailyBellsDropped: DAILY_BELL_DROP_CAP, blessingActive: true,
+      rng: () => roll,
+    });
+    expect(batch(0, 0.008).stockingsGained).toBe(0);
+    expect(batch(6, 0.00799).stockingsGained).toBe(cap - 6);
+    expect(batch(cap, 0).stockingsGained).toBe(0);
+  });
+
+  it('reserves 1% for exotic crystals and 0.3% for guidance in regular stockings', () => {
+    let exotic = 0, guidance = 0;
+    for (let i = 0; i < 10_000; i++) {
+      const { bundle } = rollSingleStockingReward(() => (i + 0.5) / 10_000);
+      exotic += bundle.exoticCrystal ?? 0;
+      guidance += bundle.arcaneGuidance ?? 0;
+    }
+    expect(exotic).toBe(100);
+    expect(guidance).toBe(30);
+    expect(rollSingleStockingReward(() => 0.013).bundle.mythicCrystal).toBe(1);
+  });
+
   it('rolls valid stocking rewards across probability buckets', () => {
     expect(rollSingleStockingReward(() => 0.005).bundle.exoticCrystal).toBe(1);
-    expect(rollSingleStockingReward(() => 0.02).bundle.arcaneGuidance).toBe(1);
+    expect(rollSingleStockingReward(() => 0.012).bundle.arcaneGuidance).toBe(1);
+    expect(rollSingleStockingReward(() => 0.015).bundle.mythicCrystal).toBe(1);
     expect(rollSingleStockingReward(() => 0.05).bundle.mythicCrystal).toBe(1);
     expect(rollSingleStockingReward(() => 0.12).bundle.lighthouseDraws).toBeGreaterThanOrEqual(1);
     expect(rollSingleStockingReward(() => 0.2).bundle.legendaryCrystal).toBeGreaterThanOrEqual(1);

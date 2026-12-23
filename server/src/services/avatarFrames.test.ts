@@ -7,10 +7,10 @@ import {
 } from './avatarFrames.js';
 
 describe('avatarFrames service', () => {
-  it('defines all 8 distinct avatar halo frames including Christmas frames', () => {
-    expect(AVATAR_FRAMES).toHaveLength(8);
+  it('defines all 13 distinct avatar halo frames including Christmas and Phantom Tide frames', () => {
+    expect(AVATAR_FRAMES).toHaveLength(13);
     const ids = new Set(AVATAR_FRAMES.map((f) => f.id));
-    expect(ids.size).toBe(8);
+    expect(ids.size).toBe(13);
     expect(ids.has('tide_mist')).toBe(true);
     expect(ids.has('ember_flame')).toBe(true);
     expect(ids.has('chrono_orbit')).toBe(true);
@@ -19,6 +19,11 @@ describe('avatarFrames service', () => {
     expect(ids.has('rift_sovereign')).toBe(true);
     expect(ids.has('snow_wreath')).toBe(true);
     expect(ids.has('aurora_antler')).toBe(true);
+    expect(ids.has('eternal_night')).toBe(true);
+    expect(ids.has('starlit_tree')).toBe(true);
+    expect(ids.has('phantom_ripple')).toBe(true);
+    expect(ids.has('glaze_prism')).toBe(true);
+    expect(ids.has('abyss_eclipse')).toBe(true);
   });
 
   it('validates frame ids and normalizes unlocked arrays', () => {

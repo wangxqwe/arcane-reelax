@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-72 -72 144 144" fill="none">
+  <style>.skin{display:none}.skin:target{display:inline}</style>
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#fffcd4"/><stop offset=".25" stop-color="#ffc147"/><stop offset=".53" stop-color="#fff4a0"/><stop offset=".81" stop-color="#e39422"/><stop offset="1" stop-color="#ffed9a"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".5" y2="1">
+      <stop stop-color="white"/><stop offset=".42" stop-color="#70faff"/><stop offset=".68" stop-color="#2288ee"/><stop offset="1" stop-color="#c9fcff"/>
+    </linearGradient>
+    <linearGradient id="aurora" x2=".82" y2=".95">
+      <stop stop-color="#ffd367"/><stop offset=".23" stop-color="#ff789c"/><stop offset=".45" stop-color="#ac61ff"/><stop offset=".67" stop-color="#48edff"/><stop offset=".85" stop-color="#2affab"/><stop offset="1" stop-color="#ffea76"/>
+    </linearGradient>
+    <linearGradient id="fire" x2="0" y2="1"><stop stop-color="#ffe887"/><stop offset=".5" stop-color="#ff530a"/><stop offset="1" stop-color="#bf1231"/></linearGradient>
+    <path id="shine" fill="#fffde5" d="M0-10 2-2 9 0 2 2 0 10-2 2-9 0-2-2Z"/>
+    <g id="star">
+      <path fill="url(#gold)" stroke="#9b5617" d="M0-12 3-4 11-4 5 2 7 10 0 6-7 10-5 2-11-4-3-4Z"/>
+      <use xlink:href="#shine" transform="scale(.68)"/>
+    </g>
+    <g id="jewel">
+      <path d="M0-11 9 0 0 11-9 0Z" fill="currentColor" stroke="url(#gold)" stroke-width="2"/>
+      <path fill="#fff" opacity=".7" d="M0-9 0 0-7 0Z"/><path fill="#222252" d="M0 9 0 0 7 0Z" opacity=".4"/>
+    </g>
+    <g id="sprig">
+      <path d="M-2-51Q9-65 20-56L11-53 17-49 3-47Z" fill="#098978" stroke="#003e58" stroke-width="1.2"/>
+      <path d="M0-51Q8-62 19-56Q13-56 0-51" fill="#c8ffff"/>
+      <circle cx="0" cy="-53" r="3.4" fill="#fa254f" stroke="#ffde99" stroke-width="1.4"/>
+    </g>
+    <g id="leaf"><use xlink:href="#sprig"/><use xlink:href="#sprig" transform="rotate(18)"/><use xlink:href="#sprig" transform="rotate(36)"/><use xlink:href="#sprig" transform="rotate(54)"/><use xlink:href="#sprig" transform="rotate(72)"/></g>
+    <g id="snow" stroke-linecap="round">
+      <path id="arm" d="M0-14V14M-4-10 0-6 4-10M-4 10 0 6 4 10"/>
+      <use xlink:href="#arm" transform="rotate(60)"/><use xlink:href="#arm" transform="rotate(120)"/>
+    </g>
+    <g id="horn" stroke-linecap="round" stroke-linejoin="round">
+      <path id="rack" d="M-14-44Q-27-53-38-50Q-54-49-57-66M-39-50Q-48-55-45-68M-31-51Q-37-59-32-65M-48-52Q-59-48-65-55"/>
+      <use xlink:href="#rack" stroke="#673c15" stroke-width="7.2"/>
+      <use xlink:href="#rack" stroke="url(#gold)" stroke-width="5"/>
+      <use xlink:href="#rack" stroke="#fffdda" stroke-width="1.4" y="-1"/>
+      <path fill="#0eca9d" stroke="url(#gold)" stroke-width="2" d="M-34-36Q-43-50-58-40Q-50-27-34-36Z"/>
+      <path d="M-35-36-54-40" stroke="#fff7ba" stroke-width="1.5"/>
+    </g>
+    <g id="wing" fill="url(#gold)" stroke="#82431d" stroke-width=".75">
+      <path d="M-12 47Q-56 48-68 4L-52 18-62-3Q-56 3-49 5Q-43 38-12 47Z"/>
+      <path d="M-22 48Q-50 52-59 30L-35 40Z"/>
+    </g>
+    <g id="crest"><use xlink:href="#wing"/><use xlink:href="#wing" transform="scale(-1 1)"/></g>
+    <g id="flare"><path fill="url(#fire)" d="M-24 46Q-68 23-58-15Q-56 2-51 4Q-59-29-35-46Q-46-30-42-21L-32-30Q-55 7-24 46Z"/>
+    <path fill="#fff390" d="M-33 37Q-55 20-53-3L-49 4-48-18Q-41 15-33 37Z"/></g>
+  </defs>
+  <g id="snow_wreath" class="skin">
+    <circle r="51" stroke="url(#ice)" stroke-width="9"/>
+    <use xlink:href="#leaf"/><use xlink:href="#leaf" transform="rotate(90)"/><use xlink:href="#leaf" transform="rotate(180)"/><use xlink:href="#leaf" transform="rotate(270)"/>
+    <circle r="46.5" stroke="#efffff" stroke-width="2.2"/>
+    <g stroke="#1484cb" stroke-width="6"><use xlink:href="#snow" y="-53"/><use xlink:href="#snow" x="-53" transform="scale(.94)"/><use xlink:href="#snow" x="53" transform="scale(.94)"/></g>
+    <g stroke="#eeffff" stroke-width="3"><use xlink:href="#snow" y="-53"/><use xlink:href="#snow" x="-53" transform="scale(.94)"/><use xlink:href="#snow" x="53" transform="scale(.94)"/></g>
+    <path fill="#db184c" stroke="#ffdf85" stroke-width="1.6" d="M0 51Q-26 29-22 56Q-20 63-8 55L-14 67-4 64 0 55 5 65 15 67 8 55Q24 67 22 48Q22 35 0 51Z"/>
+    <use xlink:href="#star" y="52"/>
+  </g>
+  <g id="aurora_antler" class="skin">
+    <circle r="51" stroke="#004653" stroke-width="11"/>
+    <circle r="54" stroke="url(#gold)" stroke-width="3"/>
+    <circle r="48.5" stroke="#42ffd0" stroke-width="5"/>
+    <circle r="46.5" stroke="#fdffbe" stroke-width="1.7"/>
+    <use xlink:href="#crest"/>
+    <use xlink:href="#horn"/><use xlink:href="#horn" transform="scale(-1 1)"/>
+    <path fill="#107563" stroke="url(#gold)" stroke-width="2.5" d="M-25-41-26-58-12-50 0-68 12-50 26-58 25-41Q0-52-25-41Z"/>
+    <use xlink:href="#jewel" color="#42ffd0" y="-55"/>
+    <use xlink:href="#star" y="52"/>
+    <g fill="#fffadc"><circle cx="-53" cy="-11" r="3"/><circle cx="53" cy="-11" r="3"/></g>
+  </g>
+  <g class="skin" id="tide_mist">
+    <circle r="49" stroke="url(#ice)" stroke-width="4"/>
+    <path d="M-51 19Q-40 54 0 55Q44 54 55 9M-36-37Q-2-64 37-36" stroke="#13dfeb" stroke-width="3.5" stroke-linecap="round"/>
+    <use xlink:href="#shine" x="34" y="-36"/><use xlink:href="#jewel" y="52" color="#4edfff"/>
+  </g>
+  <g class="skin" id="ember_flame">
+    <circle r="49" stroke="url(#fire)" stroke-width="7"/>
+    <use xlink:href="#flare"/><use xlink:href="#flare" transform="scale(-1 1)"/>
+    <circle r="46.5" stroke="#ffdf6b" stroke-width="2"/>
+    <use xlink:href="#jewel" y="50" color="#ff320e"/>
+  </g>
+  <g class="skin" id="chrono_orbit">
+    <circle r="49" stroke="#233a9b" stroke-width="6"/><circle r="48" stroke="url(#ice)" stroke-width="3"/>
+    <circle r="54" stroke="#c7edff" stroke-dasharray="2 5.07" stroke-width="5"/>
+    <ellipse rx="67" ry="44" stroke="url(#ice)" stroke-width="2.5" transform="rotate(-34)"/>
+    <use xlink:href="#shine" x="44" y="-48"/><use xlink:href="#jewel" y="-52" color="#5587ff"/>
+  </g>
+  <g class="skin" id="void_star">
+    <circle r="51" stroke="#721be5" stroke-width="7"/><circle r="47.5" stroke="#fbcbff" stroke-width="2"/>
+    <path fill="#9a63ff" stroke="#efc4ff" d="M0-68 9-50 0-42-9-50ZM0 68 9 50 0 42-9 50ZM-67 0-50-8-44 0-50 8ZM67 0 50-8 44 0 50 8Z"/>
+    <use xlink:href="#shine" y="-52"/><use xlink:href="#shine" y="52"/><use xlink:href="#shine" x="52"/><use xlink:href="#shine" x="-52"/>
+  </g>
+  <g class="skin" id="omniverse_crown">
+    <circle r="52" stroke="url(#aurora)" stroke-width="12"/><circle r="47" stroke="#fff4db" stroke-width="2"/>
+    <circle r="59" stroke="url(#aurora)" stroke-dasharray="14 5" stroke-width="2.5"/>
+    <path fill="url(#aurora)" stroke="url(#gold)" stroke-width="2" d="M-33-36-37-60-14-50 0-69 14-50 37-60 33-36Q0-56-33-36Z"/>
+    <use xlink:href="#jewel" y="-55" color="#9a48ff"/><use xlink:href="#star" y="53"/>
+    <use xlink:href="#shine" x="-54"/><use xlink:href="#shine" x="54"/>
+  </g>
+  <g class="skin" id="rift_sovereign">
+    <circle r="51" stroke="url(#gold)" stroke-width="9"/><circle r="48" stroke="#be65ff" stroke-width="3"/>
+    <use xlink:href="#crest"/>
+    <path fill="#5d218c" stroke="url(#gold)" stroke-width="4" d="M-33-37-42-54-23-46-24-63-10-51 0-69 10-51 24-63 23-46 42-54 33-37Q0-54-33-37Z"/>
+    <use xlink:href="#jewel" color="#e888ff" y="-55"/><use xlink:href="#jewel" color="#b837fc" y="51"/>
+  </g>
+  <g id="eternal_night" class="skin">
+    <circle r="50" stroke="url(#ice)" stroke-width="3"/>
+    <circle r="54" stroke="url(#aurora)" stroke-width="5" stroke-dasharray="32 6 3 5"/>
+    <path fill="url(#gold)" d="M-27-48Q0-34 27-48Q0-25-27-48M-47 6Q-30 74 34 42Q-40 86-47 6"/>
+    <use xlink:href="#jewel" transform="translate(0 -53) scale(1.42)" color="#a641ff"/>
+    <use xlink:href="#shine" transform="translate(-54 -14)"/>
+    <use xlink:href="#shine" transform="translate(48 28) scale(1.3)"/>
+    <use xlink:href="#star" transform="translate(36 -42) scale(.85)"/>
+    <use xlink:href="#jewel" transform="translate(0 54)" color="#643fff"/>
+  </g>
+  <g id="starlit_tree" class="skin">
+    <circle r="51" stroke="url(#gold)" stroke-width="7"/>
+    <use xlink:href="#leaf"/><use xlink:href="#leaf" transform="rotate(90)"/>
+    <use xlink:href="#leaf" transform="rotate(180)"/><use xlink:href="#leaf" transform="rotate(270)"/>
+    <path fill="#04b58e" stroke="url(#gold)" stroke-width="2" d="M0-66 16-53H10L23-42H-23L-10-53H-16Z"/>
+    <use xlink:href="#star" transform="translate(0 -60)"/>
+    <use xlink:href="#jewel" transform="translate(0 54) scale(1.35)" color="#ee164e"/>
+    <use xlink:href="#star" transform="translate(-53 0) scale(.85)"/>
+    <use xlink:href="#star" transform="translate(53 0) scale(.85)"/>
+  </g>
+</svg>
