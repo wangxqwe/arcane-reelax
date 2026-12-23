@@ -1,0 +1,169 @@
+/* Exploration uses the shell scroll container and the original heading and tabs. */
+.nav-item[data-reelax-nav] .feature-icon { display: inline-flex; flex-shrink: 0; }
+.nav-item[data-reelax-nav] .feature-indicator {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.nav-item[data-reelax-nav] small {
+  min-width: 0;
+  max-width: 65px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
+.nav-item[data-reelax-nav].active small { color: inherit; }
+.explore-page {
+  width: min(1380px, 100%);
+  margin: 0 auto;
+  padding: 22px 24px 36px;
+  overflow-wrap: anywhere;
+}
+.explore-page .shop-page-heading { gap: 8px; padding-block: 6px; }
+.explore-page .shop-page-heading svg { flex-shrink: 0; }
+.explore-page .shop-page-heading > strong {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--tide-deep);
+  flex: none;
+}
+.explore-page .shop-tabs { display: flex; }
+.explore-page .shop-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.explore-page .shop-tabs small {
+  padding: 1px 5px;
+  background: var(--ui-action);
+  color: white;
+  font-size: 11px;
+  border-radius: 10px;
+}
+.explore-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.explore-page[data-explore="arcane-aquarium"] .explore-content { display: block; }
+.explore-page :is(.pt-section-card,.pt-egg-card,.pt-stat-box,.aq-action-bar,.vr-depth-card,
+  .vr-fish-card,.vr-shop-card,.te-mig-card,.te-bond-card,.te-upcoming-box,.explore-guide) {
+  border-radius: var(--ui-radius);
+  background: var(--surface);
+  border-color: var(--border);
+}
+.explore-page :is(.pt-stat-box strong, .te-bond-summary b, .te-mig-effect) {
+  color: var(--tide-deep);
+  font-variant-numeric: tabular-nums;
+}
+.explore-page :is(.te-mig-card.is-here,.vr-depth-card.is-active,.aq-tank-pill.is-active,.vr-chip.is-active) {
+  color: var(--tide-deep);
+  background: var(--tide-surface);
+  border-color: var(--tide-border);
+}
+.explore-content :is(button, input, select) { max-width: 100%; }
+.explore-content :is(.pt-btn,.aq-btn,.vr-btn,.vr-chip,.aq-input,.te-travel-btn,.aq-tank-pill) {
+  min-height: 36px;
+  border-radius: var(--ui-control);
+  white-space: normal;
+}
+:root[data-theme] .explore-content :is(.aq-btn--primary,.pt-btn--accent,.pt-btn--primary,.vr-btn--primary) {
+  background: var(--ui-action);
+  border-color: #096e7c;
+  color: white;
+  box-shadow: var(--ui-lift);
+}
+.explore-content .pt-field { min-width: 0; }
+.explore-content .pt-vcell-actions { flex-wrap: wrap; justify-content: center; }
+.explore-content .pt-icon-btn { min-height: 30px; font-size: 12px; }
+.explore-content .aq-slot-card--empty { color: var(--muted); }
+.explore-content .te-mig-grid { grid-template-columns: repeat(auto-fit, minmax(min(300px,100%),1fr)); }
+.explore-content .te-mig-card { padding: 0 14px 14px; overflow: hidden; }
+.te-mig-card > img {
+  width: calc(100% + 28px);
+  max-width: none;
+  height: clamp(100px, 11vw, 156px);
+  margin: 0 -14px 6px;
+  object-fit: cover;
+}
+.explore-content .te-mig-card-top { gap: 8px; }
+.explore-guide {
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.65;
+  border: 1px solid var(--border);
+  padding: 10px 14px;
+}
+.explore-guide summary { cursor: pointer; color: var(--tide-deep); font-weight: 700; }
+.explore-guide p { margin-top: 6px; }
+.explore-error, .explore-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--tide-border);
+  background: var(--tide-surface);
+  color: var(--tide-deep);
+  padding: 10px 14px;
+  border-radius: var(--ui-control);
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.explore-status { position: sticky; top: 6px; z-index: 4; box-shadow: var(--ui-lift); }
+.explore-page [role=alert] { background: var(--surface); color: var(--danger); border-color: currentColor; }
+.explore-error button { flex-shrink: 0; }
+.explore-content .vr-table-wrap { margin: 0; padding: 0; }
+.explore-content .aq-stage-wrap { background: #0e4159; }
+.explore-confirm {
+  margin: auto;
+  width: min(400px, calc(100vw - 32px));
+  border-radius: var(--ui-radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 20px;
+}
+.explore-confirm::backdrop { background: rgb(4 22 35 / 52%); }
+.explore-confirm h2 { font-size: 18px; }
+.explore-confirm p { margin: 12px 0 20px; font-size: 14px; line-height: 1.65; }
+.explore-confirm footer { display: flex; gap: 10px; justify-content: end; }
+.explore-confirm button { min-height: 42px; }
+.explore-content .pt-spirit-card { color: inherit; text-align: left; }
+.explore-content .pt-spirit-card:disabled { cursor: default; }
+@media (min-width: 901px) and (max-width: 1279px) {
+  .nav-item[data-reelax-nav] .feature-indicator { display: contents; }
+}
+@media (max-width: 960px) {
+  .nav-item[data-reelax-nav] small { max-width: 42px; }
+  .explore-page { padding: 12px 9px 26px; }
+  .explore-page .shop-tabs button { min-width: 0; padding-inline: 4px; flex: 1; }
+  .explore-content :is(.pt-btn,.aq-btn,.vr-btn,.te-travel-btn,.aq-tank-pill,.vr-chip,select,input:not([type=checkbox])) {
+    min-height: 42px;
+  }
+  .explore-content :is(.pt-filter-bar,.aq-filter-bar) > :is(input,select) { flex: 1 1 130px; min-width: 0; }
+  .explore-content .aq-settings-row > :is(input,button) { width: 100% !important; }
+}
+@media (max-width: 640px) {
+  .explore-page .shop-page-heading { flex-wrap: wrap; }
+  .explore-page .shop-page-heading > strong { font-size: 12px; }
+  .explore-content { gap: 10px; }
+  .explore-page .shop-tabs button { gap: 2px; font-size: 12px; padding-inline: 1px; white-space: nowrap; }
+  .explore-page .shop-tabs small { font-size: 10px; padding-inline: 3px; }
+  .explore-content .pt-stat-strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+  .explore-content .pt-stat-box:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .explore-content .pt-stat-box { padding: 8px; }
+  .explore-content .pt-egg-card { flex-direction: row; }
+  .explore-content .pt-egg-card img { width: 52px; height: 52px; }
+  .explore-content .pt-egg-btns .pt-btn { flex: 1; padding-inline: 3px; }
+  .explore-content .pt-fish-variants { grid-template-columns: 1fr 1fr; }
+  .explore-content .pt-icon-btn { min-width: 38px; min-height: 38px; }
+  .explore-content .pt-section-card { padding: 12px; }
+  .explore-content .te-mig-card-top { align-items: end; }
+  .explore-content .te-mig-card-top h4 { font-size: 14px; }
+  .explore-content .te-bond-summary { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .explore-content .te-bond-head { flex-wrap: wrap; }
+}
+@media (max-width: 370px) {
+  .nav-item[data-reelax-nav] small { display: none; }
+  .explore-page .shop-tabs:has(:nth-child(5)) { display: grid; grid-template-columns: repeat(6,1fr); }
+  .explore-page .shop-tabs:has(:nth-child(5)) button { grid-column: span 2; }
+  .explore-page .shop-tabs:has(:nth-child(5)) button:nth-child(n+4) { grid-column: span 3; }
+}

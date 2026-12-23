@@ -4,7 +4,7 @@
 
   const CARD_ID = 'aq-fishing-card';
   const FISHPEDIA_BANNER_ID = 'aq-fishpedia-banner';
-  const MODAL_ID = 'aq-modal-backdrop';
+  const pages = window.__REELAX_SIDEBAR__;
 
   const RARITY_LABELS = {
     common: '普通',
@@ -34,7 +34,7 @@
     overview: null,
     overviewFetchedAt: 0,
     overviewLoading: false,
-    modalOpen: false,
+    pageOpen: false,
     activeTab: 'hall', // 'hall' | 'picker' | 'workshop' | 'showcase' | 'visit'
     selectedTankIndex: 1,
     targetSlot: null, // null = first empty slot, or number = replace that slot
@@ -133,7 +133,7 @@
     return `
       <div class="aq-bonuses-panel">
         <div class="aq-bonuses-head">
-          <span>📈 缸内鱼群实时加成（品质 × 重量直接决定）</span>
+          <span>缸内鱼群实时加成（品质 × 重量直接决定）</span>
           <span class="aq-section-sub">${esc(subtitle || `已入馆 ${ab.displayedFishCount || 0} 尾 · 总重 ${fmtWeight(ab.totalWeightGrams)} · 钓获更重鱼王自动实时提升`)}</span>
         </div>
         <div class="aq-bonuses-grid">
@@ -157,12 +157,12 @@
   function setToast(kind, msg) {
     state.toastKind = kind;
     state.toast = msg;
-    renderModal();
+    renderPage();
     if (msg) {
       window.setTimeout(() => {
         if (state.toast === msg) {
           state.toast = null;
-          renderModal();
+          renderPage();
         }
       }, 4800);
     }
@@ -185,15 +185,14 @@
   }
 
   function refreshFishingState() {
-    if (typeof window.__REELAX_REFRESH_FISHING_STATE__ === 'function') {
-      try { window.__REELAX_REFRESH_FISHING_STATE__(); } catch {}
-    }
+    pages.refreshPlayer();
   }
 
   async function fetchOverview(force) {
     if (state.overviewLoading) return;
     if (!force && state.overview && Date.now() - state.overviewFetchedAt < 30_000) return;
     state.overviewLoading = true;
+    state.loadError = null;
     try {
       const data = await apiJson('/api/aquarium/overview', { method: 'GET' });
       state.overview = data;
@@ -201,21 +200,18 @@
       if (state.selectedTankIndex > (data.hall?.unlockedTanks || 1)) {
         state.selectedTankIndex = 1;
       }
-    } catch {
-      // unauthenticated or transient
+    } catch (err) {
+      state.loadError = err.message || '加载失败，请稍后重试';
     } finally {
       state.overviewLoading = false;
       renderCard();
       renderFishpediaBanner();
-      if (state.modalOpen) renderModal();
+      if (state.pageOpen) renderPage();
     }
   }
 
-  async function fetchPool() {
-    if (state.poolLoading) return;
-    state.poolLoading = true;
-    if (state.modalOpen) renderModal();
-    try {
+  function fetchPool() {
+    return pages.loadSection(state, 'picker', 'pool', () => {
       const f = state.poolFilter;
       const qs = new URLSearchParams({
         tankIndex: String(state.selectedTankIndex),
@@ -227,50 +223,41 @@
       if (f.onlyTrophy) qs.set('onlyTrophy', '1');
       if (f.onlyUnplaced) qs.set('onlyUnplaced', '1');
       if (f.search.trim()) qs.set('search', f.search.trim());
-      state.pool = await apiJson(`/api/aquarium/pool?${qs.toString()}`, { method: 'GET' });
-    } catch (err) {
-      setToast('error', err.message || '加载收藏图库失败');
-    } finally {
-      state.poolLoading = false;
-      if (state.modalOpen) renderModal();
-    }
+      return apiJson(`/api/aquarium/pool?${qs.toString()}`, { method: 'GET' });
+    }, renderPage);
   }
 
-  async function fetchShowcase() {
-    if (state.showcaseLoading) return;
-    state.showcaseLoading = true;
-    if (state.modalOpen) renderModal();
-    try {
-      state.showcase = await apiJson(`/api/aquarium/showcase?sortBy=${encodeURIComponent(state.showcaseSort)}&limit=30`, { method: 'GET' });
-    } catch (err) {
-      setToast('error', err.message || '加载全服名馆榜失败');
-    } finally {
-      state.showcaseLoading = false;
-      if (state.modalOpen) renderModal();
-    }
+  function fetchShowcase() {
+    return pages.loadSection(state, 'showcase', 'showcase', () => {
+      return apiJson(`/api/aquarium/showcase?sortBy=${encodeURIComponent(state.showcaseSort)}&limit=30`, { method: 'GET' });
+    }, renderPage);
   }
 
+  let visitRequest = 0;
   async function openVisitHall(hostPlayerId) {
+    const request = ++visitRequest;
     state.visitLoading = true;
     state.activeTab = 'visit';
     state.visitTankIndex = 1;
     state.selectedFishKey = null;
-    renderModal();
+    renderPage();
     try {
-      state.visitData = await apiJson(`/api/aquarium/visit/${encodeURIComponent(hostPlayerId)}`, { method: 'GET' });
+      const data = await apiJson(`/api/aquarium/visit/${encodeURIComponent(hostPlayerId)}`, { method: 'GET' });
+      if (request === visitRequest) state.visitData = data;
     } catch (err) {
+      if (request !== visitRequest || !state.pageOpen) return;
       setToast('error', err.message || '无法进入该海馆参观');
-      state.activeTab = 'showcase';
+      pages.open(SIDEBAR_ID, 'showcase', {}, true);
     } finally {
-      state.visitLoading = false;
-      renderModal();
+      if (request === visitRequest) state.visitLoading = false;
+      renderPage();
     }
   }
 
   async function runAction(fn, successMsg, afterFn) {
     if (state.busy) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const res = await fn();
       if (res && res.overview) {
@@ -289,7 +276,7 @@
       setToast('error', err.message || '操作失败');
     } finally {
       state.busy = false;
-      renderModal();
+      renderPage();
     }
   }
 
@@ -319,33 +306,46 @@
       }
     }
     window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
-      active: state.modalOpen,
       badge,
       dot,
       dotLabel,
     });
   }
 
-  function openModal(opts) {
-    state.modalOpen = true;
-    if (opts?.tab) state.activeTab = opts.tab;
+  function showPage(params) {
+    const tab = params.get('tab');
+    const entering = !state.pageOpen;
+    state.pageOpen = true;
+    state.activeTab = ['hall', 'picker', 'workshop', 'showcase'].includes(tab) ? tab : 'hall';
+    const tank = Number(params.get('tank'));
+    if (Number.isInteger(tank) && tank >= 1 && tank <= 3) state.selectedTankIndex = tank;
+    if (entering) void fetchOverview(true);
+    window.clearTimeout(searchTimer);
+    visitRequest++;
     state.selectedFishKey = null;
-    syncSidebarItem();
-    renderModal();
-    void fetchOverview(true);
-    if (state.activeTab === 'picker') void fetchPool();
-    if (state.activeTab === 'showcase') void fetchShowcase();
+    if (state.activeTab === 'picker') {
+      state.poolFilter.page = 1;
+      const slot = Number(params.get('slot'));
+      state.targetSlot = params.has('slot') && Number.isInteger(slot) && slot >= 0 && slot < 12 ? slot : null;
+      void fetchPool();
+    }
+    if (state.activeTab === 'showcase') {
+      const host = params.get('host');
+      if (host) void openVisitHall(host);
+      else void fetchShowcase();
+    }
+    renderPage();
   }
 
-  function closeModal() {
-    state.modalOpen = false;
+  function hidePage() {
+    state.pageOpen = false;
+    state.toast = null;
     stopLiveAnimation();
-    const el = document.getElementById(MODAL_ID);
-    if (el) el.remove();
-    syncSidebarItem();
+    state.draft = null;
+    window.clearTimeout(searchTimer);
   }
 
-  window.__REELAX_OPEN_AQUARIUM__ = openModal;
+  window.__REELAX_OPEN_AQUARIUM__ = opts => pages.open(SIDEBAR_ID, opts?.tab || 'hall');
 
   // ==========================================================================
   // LIVE 60FPS UNDERWATER ANIMATION ENGINE
@@ -451,7 +451,7 @@
     if (!anim.rafId) {
       anim.lastFrameMs = performance.now();
       const tick = (now) => {
-        if (!state.modalOpen || !anim.stageEl || !document.body.contains(anim.stageEl)) {
+        if (!state.pageOpen || !anim.stageEl || !document.body.contains(anim.stageEl)) {
           stopLiveAnimation();
           return;
         }
@@ -673,7 +673,7 @@
   }
 
   // ==========================================================================
-  // RENDERING: MODAL TABS
+  // Aquarium page sections
   // ==========================================================================
   function renderLiveStageHtml(tank, isReadOnly) {
     if (!tank) return '';
@@ -748,9 +748,9 @@
           </div>
           <div class="aq-stage-hud-top">
             <div class="aq-hud-group">
-              <span class="aq-hud-chip">🌊 ${esc(tank.name)} · ${esc(tank.themeName)}</span>
+              <span class="aq-hud-chip">${esc(tank.name)} · ${esc(tank.themeName)}</span>
               <span class="aq-hud-chip aq-hud-chip--score">✦ ${fmtNum(tank.finalScore)} 分${tank.totalSynergyBonusPct > 0 ? ` (+${tank.totalSynergyBonusPct}% 共鸣)` : ''}</span>
-              <span class="aq-hud-chip">🐟 ${entries.length}/${tank.capacity}</span>
+              <span class="aq-hud-chip">${entries.length}/${tank.capacity}</span>
             </div>
             <div class="aq-hud-group">
               <button type="button" class="aq-hud-btn" data-aq-toggle-zen="1">${state.zenMode ? '退出大屏观鱼' : '🔭 大屏观鱼'}</button>
@@ -763,10 +763,10 @@
           ${entries.length === 0 && !g ? `
             <div class="aq-stage-empty">
               <div style="font-size:28px;">🐠</div>
-              <p>${isReadOnly ? '馆主尚未在这座展缸放入观赏鱼。' : '这座展缸正等待第一批珍稀海洋生灵入驻！放入异色标本、巨物与虚空异兽可大幅提升生态灵韵分。'}</p>
+              <p>${isReadOnly ? '馆主尚未在这座展缸放入观赏鱼。' : '放入异色鱼、巨物或虚空异兽，提升展缸生态分。'}</p>
               ${!isReadOnly ? `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
-                <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" ${state.busy ? 'disabled' : ''}>✨ 智能一键布缸</button>
-                <button type="button" class="aq-btn" data-aq-open-picker="1">🐟 手动挑选入缸</button>
+                <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" ${state.busy ? 'disabled' : ''}>智能一键布缸</button>
+                <button type="button" class="aq-btn" data-aq-open-picker="1">手动挑选入缸</button>
               </div>` : ''}
             </div>
           ` : ''}
@@ -778,7 +778,7 @@
   }
 
   function renderHallTab(ov) {
-    const hall = ov.hall;
+    const hall = { ...ov.hall, ...state.draft };
     const harvest = ov.harvest;
     const tanks = ov.tanks || [];
     const activeTank = tanks.find((t) => t.tankIndex === state.selectedTankIndex) || tanks[0];
@@ -802,11 +802,11 @@
       const entry = (activeTank.entries || []).find((e) => e.slot === slotIdx);
       if (!entry) {
         return `
-          <div class="aq-slot-card aq-slot-card--empty" data-aq-pick-slot="${slotIdx}">
+          <button type="button" class="aq-slot-card aq-slot-card--empty" data-aq-pick-slot="${slotIdx}">
             <div style="font-size:20px;margin-bottom:4px;">＋</div>
             <div>空展位 #${slotIdx + 1}</div>
             <div style="font-size:11px;opacity:0.75;">点击选鱼入驻</div>
-          </div>
+          </button>
         `;
       }
       return `
@@ -888,9 +888,9 @@
 
       <div class="aq-action-bar">
         <div class="aq-action-group">
-          <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" ${state.busy ? 'disabled' : ''}>✨ 智能一键布缸</button>
-          <button type="button" class="aq-btn" data-aq-open-picker="1">🐟 选鱼入缸</button>
-          <button type="button" class="aq-btn" data-aq-tab="workshop">🎨 水景与海韵商店</button>
+          <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" ${state.busy ? 'disabled' : ''}>智能一键布缸</button>
+          <button type="button" class="aq-btn" data-aq-open-picker="1">选鱼入缸</button>
+          <button type="button" class="aq-btn" data-aq-tab="workshop">水景与海韵商店</button>
         </div>
         <div class="aq-harvest-box">
           <div class="aq-harvest-meta">
@@ -907,7 +907,7 @@
       </div>
 
       <div class="aq-section-title">
-        <span>✨ 本缸生态景致共鸣（已激活 ${activeSynergiesCount}/7 · 总加成 +${activeTank.totalSynergyBonusPct}%）</span>
+        <span>本缸生态景致共鸣（已激活 ${activeSynergiesCount}/7 · 总加成 +${activeTank.totalSynergyBonusPct}%）</span>
         <span class="aq-section-sub">基础分 ${fmtNum(activeTank.baseScore)} → 共鸣后 ${fmtNum(activeTank.finalScore)}</span>
       </div>
       <div class="aq-synergy-grid">
@@ -928,7 +928,7 @@
       ${guardianStripHtml}
 
       <div class="aq-section-title">
-        <span>🐟 当前展缸席位（${activeTank.entries.length}/${activeTank.capacity}）</span>
+        <span>当前展缸席位（${activeTank.entries.length}/${activeTank.capacity}）</span>
         <span class="aq-section-sub">零消耗展示 · 自动继承该鱼历史最佳巨物体型</span>
       </div>
       <div class="aq-slots-grid">
@@ -936,7 +936,7 @@
       </div>
 
       <div class="aq-section-title">
-        <span>⚙️ 海馆铭牌与公开设置</span>
+        <span>海馆铭牌与公开设置</span>
       </div>
       <div class="aq-settings-row">
         <input id="aq-hall-name-input" class="aq-input" type="text" maxlength="28" value="${esc(hall.hallName)}" placeholder="输入你的海馆名称" style="width:170px" />
@@ -954,7 +954,8 @@
     const activeTank = tanks.find((t) => t.tankIndex === state.selectedTankIndex) || tanks[0];
     const f = state.poolFilter;
     const pool = state.pool;
-    const slotNote = state.targetSlot !== null ? `替换 #${state.targetSlot + 1} 号展位` : '放入首个空展位';
+    const slotFilled = activeTank?.entries.some(entry => entry.slot === state.targetSlot);
+    const slotNote = state.targetSlot !== null ? `${slotFilled ? '替换' : '放入'} #${state.targetSlot + 1} 号展位` : '放入首个空展位';
 
     return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
@@ -968,9 +969,9 @@
       <div class="aq-filter-bar">
         <select class="aq-input" data-aq-pool-filter="source">
           <option value="all" ${f.source === 'all' ? 'selected' : ''}>全部来源</option>
-          <option value="variant" ${f.source === 'variant' ? 'selected' : ''}>✨ 生态异色标本 (1.8×)</option>
+          <option value="variant" ${f.source === 'variant' ? 'selected' : ''}>生态异色标本 (1.8×)</option>
           <option value="rift" ${f.source === 'rift' ? 'selected' : ''}>🌀 虚空裂隙异兽 (2.1×)</option>
-          <option value="normal" ${f.source === 'normal' ? 'selected' : ''}>🐟 常规图鉴鱼 (1.0×)</option>
+          <option value="normal" ${f.source === 'normal' ? 'selected' : ''}>常规图鉴鱼 (1.0×)</option>
         </select>
         <select class="aq-input" data-aq-pool-filter="rarity">
           <option value="all" ${f.rarity === 'all' ? 'selected' : ''}>全部稀有度</option>
@@ -1033,7 +1034,7 @@
       ${renderActiveBonusesBarHtml(ov.activeBonuses, '每条鱼的品质 × 重量（kg）× 巨物/异色形态 × 本缸共鸣与海灵增幅 = 实时生效加成')}
 
       <div class="aq-section-title" style="margin-top:0;">
-        <span>🏛️ 海馆荣誉阶位（生态分决定离线海灵露产出与扩缸资格 · 当前 Lv.${tier.level} ${esc(tier.name)}）</span>
+        <span>海馆荣誉阶位（生态分决定离线海灵露产出与扩缸资格 · 当前 Lv.${tier.level} ${esc(tier.name)}）</span>
         <span class="aq-section-sub">总生态分 ${fmtNum(hall.totalEcologyScore)}${tier.nextLevelRequiredScore ? ` / 下一阶 ${fmtNum(tier.nextLevelRequiredScore)}` : ' (已满阶)'}</span>
       </div>
       <div class="aq-tier-strip">
@@ -1047,7 +1048,7 @@
       </div>
 
       <div class="aq-section-title">
-        <span>🎁 馆藏生态里程碑（0 消耗领取专属称号与琉璃海镜头像框）</span>
+        <span>馆藏生态里程碑（0 消耗领取专属称号与琉璃海镜头像框）</span>
       </div>
       <div class="aq-grid-3">
         ${(ov.milestones || []).map((m) => `
@@ -1065,7 +1066,7 @@
       </div>
 
       <div class="aq-section-title">
-        <span>🎨 6 套沉浸式生态水景主题（永久解锁，可应用于任意展缸）</span>
+        <span>6 套沉浸式生态水景主题（永久解锁，可应用于任意展缸）</span>
       </div>
       <div class="aq-grid-3">
         ${(ov.themes || []).map((th) => {
@@ -1205,7 +1206,7 @@
       ${host.activeBonuses ? renderActiveBonusesBarHtml(host.activeBonuses, `馆主当前全馆 ${host.activeBonuses.displayedFishCount || 0} 尾鱼 · 总重 ${fmtWeight(host.activeBonuses.totalWeightGrams)} 提供的实时加成`) : ''}
 
       <div class="aq-section-title">
-        <span>✨ 展缸已激活共鸣（+${activeTank?.totalSynergyBonusPct || 0}%）</span>
+        <span>展缸已激活共鸣（+${activeTank?.totalSynergyBonusPct || 0}%）</span>
       </div>
       <div class="aq-synergy-grid">
         ${(activeTank?.synergies || []).filter((s) => s.active).map((s) => `
@@ -1221,16 +1222,8 @@
     `;
   }
 
-  function renderModal() {
-    if (!state.modalOpen) return;
-    let backdrop = document.getElementById(MODAL_ID);
-    if (!backdrop) {
-      backdrop = document.createElement('div');
-      backdrop.id = MODAL_ID;
-      backdrop.className = 'aq-modal-backdrop';
-      document.body.appendChild(backdrop);
-    }
-
+  function renderPage() {
+    if (!state.pageOpen) return;
     const ov = state.overview;
     const hall = ov?.hall;
     const tier = ov?.hallTier;
@@ -1251,35 +1244,18 @@
       bodyHtml = renderVisitTab();
     }
 
-    backdrop.innerHTML = `
-      <div class="aq-modal" role="dialog" aria-modal="true" aria-label="奥术水族馆">
-        <div class="aq-modal-header">
-          <div class="aq-header-left">
-            <div class="aq-header-title">
-              <span>🏛️ 奥术水族馆</span>
-              ${tier ? `<span class="aq-card-tier">Lv.${tier.level} ${esc(tier.name)}</span>` : ''}
-            </div>
-            <div class="aq-header-sub">
-              ${hall ? `${esc(hall.hallName)} · 总生态分 ${fmtNum(hall.totalEcologyScore)} · 获赞 💖 ${fmtNum(hall.totalLikes)}` : '零消耗动态水景展馆 · 巨物 / 异色 / 海灵全生态联动'}
-            </div>
-          </div>
-          <div class="aq-header-right">
-            ${hall ? `<span class="aq-currency-pill">🫧 海韵珠华 ${fmtNum(hall.pearlEssence)}</span>` : ''}
-            <button type="button" class="aq-close-btn" data-aq-close="1" aria-label="关闭">×</button>
-          </div>
-        </div>
-        <div class="aq-tabs">
-          <button type="button" class="aq-tab ${state.activeTab === 'hall' ? 'is-active' : ''}" data-aq-tab="hall">🐠 我的海馆</button>
-          <button type="button" class="aq-tab ${state.activeTab === 'picker' ? 'is-active' : ''}" data-aq-tab="picker">🐟 选鱼图库</button>
-          <button type="button" class="aq-tab ${state.activeTab === 'workshop' ? 'is-active' : ''}" data-aq-tab="workshop">✨ 水景与海韵商店${claimableMilestones > 0 ? '<span class="aq-tab-dot"></span>' : ''}</button>
-          <button type="button" class="aq-tab ${state.activeTab === 'showcase' || state.activeTab === 'visit' ? 'is-active' : ''}" data-aq-tab="showcase">🌐 名馆巡礼 · 串门</button>
-        </div>
-        <div class="aq-modal-body">
-          ${state.toast ? `<div class="aq-toast aq-toast--${esc(state.toastKind)}">${esc(state.toast)}</div>` : ''}
-          ${bodyHtml}
-        </div>
-      </div>
-    `;
+    pages.render(SIDEBAR_ID, {
+      subtitle: hall
+        ? `${esc(hall.hallName)} · Lv.${fmtNum(tier?.level || 1)} ${esc(tier?.name)} · 生态分 ${fmtNum(hall.totalEcologyScore)} · 获赞 ${fmtNum(hall.totalLikes)}`
+        : '布置展缸、收取珠华，与其他馆主互动',
+      meta: hall ? `海韵珠华 ${fmtNum(hall.pearlEssence)}` : '',
+      active: state.activeTab === 'visit' ? 'showcase' : state.activeTab,
+      tabs: [
+        ['hall', '我的海馆'], ['picker', '选鱼图库'],
+        ['workshop', '水景商店', claimableMilestones], ['showcase', '名馆巡礼'],
+      ],
+      body: bodyHtml, error: state.loadError, retry: () => fetchOverview(true), state,
+    });
 
     // Kick off or sync the live animated aquarium stage if visible
     if (state.activeTab === 'hall' && ov) {
@@ -1300,17 +1276,6 @@
     const t = ev.target instanceof Element ? ev.target : null;
     if (!t) return;
 
-    if (t.id === MODAL_ID) {
-      closeModal();
-      return;
-    }
-
-    const openBtn = t.closest('[data-aq-open]');
-    if (openBtn) {
-      openModal({ tab: openBtn.getAttribute('data-aq-open') || 'hall' });
-      return;
-    }
-
     if (t.closest('[data-aq-quick-harvest]')) {
       ev.stopPropagation();
       void runAction(
@@ -1320,35 +1285,17 @@
       return;
     }
 
-    if (!state.modalOpen) return;
-
-    if (t.closest('[data-aq-close]')) {
-      closeModal();
-      return;
-    }
+    if (!state.pageOpen) return;
 
     const tabBtn = t.closest('[data-aq-tab]');
     if (tabBtn) {
-      const next = tabBtn.getAttribute('data-aq-tab');
-      if (next) {
-        state.activeTab = next;
-        state.selectedFishKey = null;
-        if (next === 'picker') {
-          state.targetSlot = null;
-          void fetchPool();
-        } else if (next === 'showcase') {
-          void fetchShowcase();
-        }
-        renderModal();
-      }
+      pages.open(SIDEBAR_ID, tabBtn.dataset.aqTab);
       return;
     }
 
     const selectTankBtn = t.closest('[data-aq-select-tank]');
     if (selectTankBtn) {
-      state.selectedTankIndex = Number(selectTankBtn.getAttribute('data-aq-select-tank') || 1);
-      state.selectedFishKey = null;
-      renderModal();
+      pages.open(SIDEBAR_ID, 'hall', { tank: selectTankBtn.dataset.aqSelectTank }, true);
       return;
     }
 
@@ -1356,19 +1303,19 @@
     if (visitTankBtn) {
       state.visitTankIndex = Number(visitTankBtn.getAttribute('data-aq-visit-tank') || 1);
       state.selectedFishKey = null;
-      renderModal();
+      renderPage();
       return;
     }
 
     if (t.closest('[data-aq-toggle-zen]')) {
       state.zenMode = !state.zenMode;
-      renderModal();
+      renderPage();
       return;
     }
 
     if (t.closest('[data-aq-clear-inspect]')) {
       state.selectedFishKey = null;
-      renderModal();
+      renderPage();
       return;
     }
 
@@ -1377,7 +1324,7 @@
       ev.stopPropagation();
       const key = swimmerEl.getAttribute('data-aq-swim-key');
       state.selectedFishKey = state.selectedFishKey === key ? null : key;
-      renderModal();
+      renderPage();
       return;
     }
 
@@ -1399,20 +1346,10 @@
       return;
     }
 
-    if (t.closest('[data-aq-open-picker]')) {
-      state.targetSlot = null;
-      state.activeTab = 'picker';
-      renderModal();
-      void fetchPool();
-      return;
-    }
-
-    const pickSlotBtn = t.closest('[data-aq-pick-slot]');
-    if (pickSlotBtn) {
-      state.targetSlot = Number(pickSlotBtn.getAttribute('data-aq-pick-slot'));
-      state.activeTab = 'picker';
-      renderModal();
-      void fetchPool();
+    const pick = t.closest('[data-aq-open-picker], [data-aq-pick-slot]');
+    if (pick) {
+      const slot = pick.dataset.aqPickSlot;
+      pages.open(SIDEBAR_ID, 'picker', slot == null ? {} : { slot });
       return;
     }
 
@@ -1431,7 +1368,7 @@
         '🐟 已放入展缸！',
         () => {
           state.targetSlot = null;
-          state.activeTab = 'hall';
+          if (state.pageOpen && state.activeTab === 'picker') pages.open(SIDEBAR_ID, 'hall', {}, true);
         },
       );
       return;
@@ -1506,6 +1443,7 @@
           }),
         }),
         '海馆铭牌与公开设置已保存。',
+        () => { state.draft = null; },
       );
       return;
     }
@@ -1529,7 +1467,7 @@
           body: JSON.stringify({ tankIndex: state.selectedTankIndex, themeId }),
         }),
         '🌊 已为当前展缸更换生态水景！',
-        () => { state.activeTab = 'hall'; },
+        () => { if (state.pageOpen && state.activeTab === 'workshop') pages.open(SIDEBAR_ID, 'hall', {}, true); },
       );
       return;
     }
@@ -1559,6 +1497,7 @@
       const p = Number(pageBtn.getAttribute('data-aq-pool-page') || 1);
       if (p >= 1) {
         state.poolFilter.page = p;
+        document.querySelector('.aq-filter-bar')?.scrollIntoView({ block: 'start' });
         void fetchPool();
       }
       return;
@@ -1574,7 +1513,7 @@
     const visitHostBtn = t.closest('[data-aq-visit-host]');
     if (visitHostBtn) {
       const hostId = visitHostBtn.getAttribute('data-aq-visit-host');
-      if (hostId) void openVisitHall(hostId);
+      if (hostId) pages.open(SIDEBAR_ID, 'showcase', { host: hostId });
       return;
     }
 
@@ -1597,7 +1536,7 @@
 
   document.addEventListener('change', (ev) => {
     const t = ev.target instanceof Element ? ev.target : null;
-    if (!t || !state.modalOpen) return;
+    if (!t || !state.pageOpen) return;
 
     if (t.matches('[data-aq-quick-theme]')) {
       const themeId = t.value;
@@ -1634,17 +1573,20 @@
   let searchTimer = 0;
   document.addEventListener('input', (ev) => {
     const t = ev.target instanceof Element ? ev.target : null;
-    if (!t || !state.modalOpen) return;
+    if (!t || !state.pageOpen) return;
+    if (t.matches('.aq-settings-row input')) {
+      state.draft = {
+        hallName: document.getElementById('aq-hall-name-input').value,
+        hallMotto: document.getElementById('aq-hall-motto-input').value,
+        isPublic: document.getElementById('aq-hall-public-input').checked,
+      };
+    }
     if (t.matches('[data-aq-pool-search]')) {
       state.poolFilter.search = t.value || '';
       state.poolFilter.page = 1;
       window.clearTimeout(searchTimer);
       searchTimer = window.setTimeout(() => { void fetchPool(); }, 260);
     }
-  });
-
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.modalOpen) closeModal();
   });
 
   // ---- Register Sidebar Entry (moved from Fishing & Fishpedia pages) ----
@@ -1663,11 +1605,12 @@
         title: '奥术水族馆（私人动态展缸、生态增益与好友串门）',
         iconSvg: SIDEBAR_ICON_SVG,
         onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
-        onClick: () => openModal({ tab: 'hall' }),
+        context: () => ({ tank: state.selectedTankIndex }),
+        onShow: showPage,
+        onHide: hidePage,
       });
       syncSidebarItem();
     }
-    void fetchOverview(false);
   }
 
   if (document.body) {

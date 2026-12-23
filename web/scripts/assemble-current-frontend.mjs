@@ -35,32 +35,27 @@ const dist = path.join(root, 'dist');
 let index = fs.readFileSync(path.join(recovered, 'index.html'), 'utf8');
 index = index.replaceAll('https://static.reelax.cn', '');
 index = index.replace(/<link rel="canonical"[^>]*>/i, '');
-index = index.replace('index-barter-lock-82627974d0c8.js?v=20261207-4', `index-barter-lock-82627974d0c8.js?v=${playerRelease.version}-${createHash('sha256').update(JSON.stringify(playerRelease)).digest('hex').slice(0, 8)}`);
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261215-1"></script>\n</body>');
-const sidebarJs = fs.readFileSync(path.join(root, 'public', 'sidebar-features.js'));
-const sidebarJsHash = createHash('sha256').update(sidebarJs).digest('hex').slice(0, 12);
-if (!index.includes('/sidebar-features.js')) index = index.replace('</body>', `  <script src="/sidebar-features.js?v=${sidebarJsHash}"></script>\n</body>`);
+function featureAsset(file) {
+  const data = fs.readFileSync(path.join(root, 'public', file));
+  fs.writeFileSync(path.join(dist, file), data);
+  const hash = createHash('sha256').update(data).digest('hex').slice(0, 12);
+  return `/${file}?v=${hash}`;
+}
+index = index.replace('</body>', `  <script src="${featureAsset('sidebar-features.js')}"></script>\n</body>`);
 if (!index.includes('/golden-tide.css')) index = index.replace('</head>', '  <link rel="stylesheet" href="/golden-tide.css?v=20261222-6" />\n</head>');
 if (!index.includes('/golden-tide.js')) index = index.replace('</body>', '  <script src="/golden-tide.js?v=20261222-6"></script>\n</body>');
 if (!index.includes('/crystal-exchange.js')) index = index.replace('</body>', '  <script src="/crystal-exchange.js?v=20261214-1"></script>\n</body>');
 if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/bait-workshop.js')) index = index.replace('</body>', '  <script src="/bait-workshop.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/custom-avatar.js')) index = index.replace('</body>', '  <script src="/custom-avatar.js?v=20261222-3"></script>\n</body>');
-if (!index.includes('/tide-ecology.js')) index = index.replace('</body>', '  <script src="/tide-ecology.js?v=20261223-1"></script>\n</body>');
-if (!index.includes('/void-rift.js')) index = index.replace('</body>', '  <script src="/void-rift.js?v=20261223-1"></script>\n</body>');
+for (const file of ['tide-ecology.js', 'void-rift.js', 'phantom-tide.js', 'arcane-aquarium.js']) {
+  index = index.replace('</body>', `  <script src="${featureAsset(file)}"></script>\n</body>`);
+}
 if (!index.includes('/christmas-event.js')) index = index.replace('</body>', '  <script src="/christmas-event.js?v=20261223-3"></script>\n</body>');
-const phantomCss = fs.readFileSync(path.join(root, 'public', 'phantom-tide.css'));
-const phantomCssHash = createHash('sha256').update(phantomCss).digest('hex').slice(0, 12);
-const phantomJs = fs.readFileSync(path.join(root, 'public', 'phantom-tide.js'));
-const phantomJsHash = createHash('sha256').update(phantomJs).digest('hex').slice(0, 12);
-if (!index.includes('/phantom-tide.css')) index = index.replace('</head>', `  <link rel="stylesheet" href="/phantom-tide.css?v=${phantomCssHash}" />\n</head>`);
-if (!index.includes('/phantom-tide.js')) index = index.replace('</body>', `  <script src="/phantom-tide.js?v=${phantomJsHash}"></script>\n</body>`);
-const aqCss = fs.readFileSync(path.join(root, 'public', 'arcane-aquarium.css'));
-const aqCssHash = createHash('sha256').update(aqCss).digest('hex').slice(0, 12);
-const aqJs = fs.readFileSync(path.join(root, 'public', 'arcane-aquarium.js'));
-const aqJsHash = createHash('sha256').update(aqJs).digest('hex').slice(0, 12);
-if (!index.includes('/arcane-aquarium.css')) index = index.replace('</head>', `  <link rel="stylesheet" href="/arcane-aquarium.css?v=${aqCssHash}" />\n</head>`);
-if (!index.includes('/arcane-aquarium.js')) index = index.replace('</body>', `  <script src="/arcane-aquarium.js?v=${aqJsHash}"></script>\n</body>`);
+for (const file of ['phantom-tide.css', 'arcane-aquarium.css', 'explore.css']) {
+  index = index.replace('</head>', `  <link rel="stylesheet" href="${featureAsset(file)}" />\n</head>`);
+}
 // Keep the player theme after the recovered bundle and event styles.
 const theme = fs.readFileSync(path.join(root, 'public', 'player-ui.css'));
 const version = createHash('sha256').update(theme).digest('hex').slice(0, 12);
@@ -70,7 +65,7 @@ const winter = path.join(root, 'public', 'winter');
 fs.cpSync(winter, path.join(dist, 'winter'), { recursive: true });
 const winterVersion = createHash('sha256').update(fs.readFileSync(path.join(winter, 'festival.css'))).digest('hex').slice(0, 12);
 index = index.replace('</head>', `    <link rel="stylesheet" href="/winter/festival.css?v=${winterVersion}" />\n</head>`);
-fs.writeFileSync(path.join(dist, 'index.html'), index);
+
 fs.writeFileSync(path.join(dist, 'frontend-version.json'), JSON.stringify({ version: playerRelease.version }));
 fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
 for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
@@ -230,11 +225,11 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
       .replaceAll('note:""}],available:!1}', 'note:""}],available:!0}')
       .replace(
         'const NS=[{version:"0.26.1",releasedAt:"2026-10-26",',
-        'const NS=[{version:"0.8.1",releasedAt:"2026-12-19",title:"圣诞冬潮祭即将启幕与称号系统全面修复",summary:"2026「星雪极光夜 · 圣诞冬潮祭」上线预热（12/23 00:00 正式开启，01/03 23:59 结束），带来全服共筑星辉圣诞树、12 天圣诞日历与礼袜盲盒、6 种圣诞限定鱼、2 款限定动态头像光环与 2 个特效称号；同步全面修复称号获取、装备与样式显示问题。",changes:[{kind:"feature",description:"上线「星雪极光夜 · 圣诞冬潮祭」（12/19~12/22 预热预览，12/23 00:00~01/03 23:59 正式开启，01/04~01/05 兑奖宽限期）：钓鱼自动掉落圣诞铃铛、圣诞礼袜与 6 种独立圣诞限定鱼（120 杆保底）；全服共筑 5 阶星辉圣诞树激活全服极光祝福；12 天日历含平安夜/圣诞节/元旦金色超级礼袜；新增限定光环「星雪花环」「极光驯鹿冠」、限定称号「冬夜赠礼人」「极光圣诞之星」与可开关的全站飘雪特效。"},{kind:"fix",description:"修复灯塔限定 4 称号与世界 BOSS 遗珍 4 称号缺失无法装备的问题，并回填历史灯塔抽奖遗漏的称号记录；修复个人资料编辑页混入未解锁称号与成就领奖覆盖称号缓存的问题，全站补齐 169 个称号的 SVG 图标、配色与动态流光边框。"},{kind:"fix",description:"修复「溪谷博物志」「百川典藏家」「潮市行家」「百炼钓匠」「奥秘见证者」等成就无法完成或漏判的问题，并回填全服历史市场交易计数；「同行里程碑」5 个称号现支持累计心意值或抛竿数双途径解锁。"}]},{version:"0.8.0",releasedAt:"2026-12-19",title:"高转生终局玩法「虚空潮汐裂隙」上线、全服动态头像光环与爆率明细全面修复",summary:"新增每周轮换高转生终局异界海图「虚空潮汐裂隙」（3 阶深度门槛 + 6 大主题词缀 + 21 条账号绑定裂隙限定特殊鱼 + 周里程碑/星尘商店/深潜榜）与 6 款全服可见动态头像光环边框；同步修复生态与特制鱼饵爆率权重未计入概率数值、额外+1条鱼无触发提示及「其他加成」缺失等问题。",changes:[{kind:"feature",description:"新增高转生终局玩法「虚空潮汐裂隙」：开放 Ⅰ 阶浅层（3转 Lv.5,000 / 4转+）、Ⅱ 阶深层（5转 Lv.5,000 / 6转+）、Ⅲ 阶虚空（8转 Lv.5,000 / 9转+），每周一 00:00 轮换 6 大异界主题词缀（极重深渊 / 星流回响 / 永烬熔炉 / 岁海狂潮 / 双生镜像 / 万龙星界），混合高阶鱼池且普通/优秀鱼权重 -20%，裂隙内独立结算不触发千金引潮与个人/公会赛积分。"},{kind:"feature",description:"新增 21 条账号绑定裂隙限定特殊鱼（6 主题 × 3 + Ⅲ 阶专属 3 条虚空真神）：内建防非保底（神话 4 / 奇异 3 / 奥秘 2）、首获丰厚奖励、虚空图鉴永久共鸣（6/12/18/21 零消耗解锁全海图加成、专属称号与光环），多余特殊鱼支持锁定保护、高价 NPC 出售或分解为裂隙星尘与鱼肉精粹。"},{kind:"feature",description:"新增 6 款全服动态「头像光环边框」：潮汐微光环 / 永烬烈焰环 / 时镜流光环（星尘商店兑换）、虚空星环 / 万界归一环（虚空图鉴 18/21 与 21/21 解锁）、本周裂隙主宰（周深潜榜前 3 限时 7 天），可在「个人资料 → 头像」自由佩戴切换，排行榜/公会/船队/世界首领/全服播报实时可见。"},{kind:"fix",description:"修复奇异鱼/奥秘鱼（及传说/神话）高阶爆率权重未反映到「当前鱼获稀有度概率」数值且顶级饵下被加法稀释的问题：特制鱼饵（寻秘诱饵 +20%）、潮汐罗盘（寻秘 +8%）、生态图鉴羁绊、虚空裂隙与虚空共鸣现改为独立足额乘法乘区，并在钓鱼页概率面板实时精确显示。"},{kind:"fix",description:"修复「额外 +1 条鱼」（丰收鱼群 / 双生镜像）与「赛场逆潮」触发时未在最新鱼获中体现的问题，现触发后将在单杆鱼获旁醒目标注来源与额外数量；同时补全全部 4 种特制鱼饵及生态加成到钓鱼页「其他加成」列表，切换特制鱼饵即时刷新面板。"}]},{version:"0.7.3",releasedAt:"2026-12-18",title:"三大零消耗生态新玩法上线：图鉴羁绊、潮汐罗盘与鱼群迁徙",summary:"新增「生态图鉴羁绊（16 组永久收集共鸣）」「潮汐罗盘（5 种免费流派姿态）」「自然鱼群迁徙（每 2 小时自动轮换 3 处海域异象）」，零货币消耗、极低操作负担，并同步纳入钓鱼页经验/金币倍率明细展示。",changes:[{kind:"feature",description:"新增「生态图鉴羁绊」：覆盖全部 17 张海域共 16 组生态主题羁绊，无需消耗鱼类或金币，历史钓获即可自动激活一阶永久加成；组内任意 3 种鱼达到「肥硕」及以上体重可激活二阶翻倍巨物共鸣。"},{kind:"feature",description:"新增「潮汐罗盘（免费流派姿态）」：钓鱼页新增平潮、悟道（+8% 经验）、寻宝（+10% 装备/宝箱/遗物）、巨物（+8% 体重/+35% 巨物概率）、寻秘（+8% 传说~奥秘）5 种免费指针，支持按需随时切换并实时刷新倍率显示。"},{kind:"feature",description:"新增「自然鱼群迁徙」：每 2 小时免费轮换 3 处海域（丰收鱼群 / 巨兽巡游 / 古物暗流 / 灵汐涌动）并附下轮预告，已解锁海域支持一键切图前往。"},{kind:"improvement",description:"钓鱼页「经验加成 / 金币加成」及「经验倍率详情」现已完整展示潮汐罗盘、图鉴羁绊与自然迁徙的独立乘区，并修复自定义头像上传异常。"}]},{version:"0.7.2",releasedAt:"2026-12-17",title:"自定义头像上线、全站转生显示与公会赛奖励提升",summary:"新增自定义头像上传与服务端自动压缩（首次免费，后续每次修改消耗 1,000 遗物）；全站所有等级展示统一补齐转生徽章；公会赛金库金币奖励提升至 3 倍，并修复巨物鱼王榜操作卡死与高并发卡顿问题。",changes:[{kind:"feature",description:"新增自定义头像功能：可在「个人主页 → 编辑资料 → 头像」上传 JPG / PNG / WebP / GIF（≤ 2 MB、64×64 ~ 2048×2048），服务端自动居中裁切并压缩为 256×256 WebP；首次上传免费，之后每次修改消耗 1,000 遗物，已上传与自带头像间切换免费。"},{kind:"improvement",description:"全站所有显示等级的位置统一展示转生等级：补齐个人主页等级条与统计项、个人赛/公会赛/周赛榜、公会名录与入会申请、船队名录与成员、世界 BOSS、奥秘献祭、每日签到榜及全服播报等转生徽章。"},{kind:"improvement",description:"公会赛金库金币奖励大幅提升至 3 倍，回馈积极参与公会赛事的成员。"},{kind:"fix",description:"修复巨物鱼王榜与千金引潮页面操作时偶发卡死的问题，并全面优化服务端多进程并发与数据库查询性能。"}]},{version:"0.7.1",releasedAt:"2026-12-14",title:"特制鱼饵工坊上线与巨物称重体系优化",summary:"商店新增「鱼饵工坊」支持分解多余鱼获提炼鱼肉精粹并合成 4 种策略特制鱼饵；同步优化巨物称重概率、统一巨物破纪录无上限奖励，并将每周巨物赛移入赛事页。",changes:[{kind:"feature",description:"商店新增「鱼饵工坊」：可将背包内普通~传说未锁定鱼获一键分解为鱼肉精粹，合成「巨物诱饵」「聚宝诱饵」「顿悟诱饵」「寻秘诱饵」，独立于常规鱼饵叠加生效并在钓鱼页一键切换。"},{kind:"feature",description:"钓鱼页「最新鱼获」卡片新增鱼重量与品相展示；「每周巨物赛」移至赛事页独立分页，世界事件「巨物鱼王榜」聚焦海域鱼王纪录与全服巨物墙。"},{kind:"improvement",description:"巨物破纪录即时奖励改为钓起巨物或传奇巨物并刷新全服纪录时统一发放（神话结晶×1 + 传说结晶×2 + 灯塔抽奖×1 + 炉岩碳×3），去除每日领奖次数限制，并展示个人当日领奖明细。"},{kind:"improvement",description:"调整称重为每杆 1 次并优化巨物/传奇巨物触发概率，避免多鱼数量异常放大爆率；全服破纪录播报降噪并下移悬浮弹窗位置。"}]},{version:"0.7.0",releasedAt:"2026-12-14",title:"巨物称重、海域鱼王榜与结晶兑换上线",summary:"新增「巨物称重 & 海域鱼王榜」与每周巨物锦标赛、商店「结晶兑换」、千金引潮多地图与积分商店，并修复多项体验与数值问题。",changes:[{kind:"feature",description:"世界事件新增「巨物鱼王榜」：每次抛竿均会称重并划分普通/肥硕/巨物/传奇巨物 4 档品相，刷新全服鱼种纪录可获即时奖励并全服播报。"},{kind:"feature",description:"新增「每周巨物锦标赛」：每周自动轮换目标鱼种，比拼单条最重体重，周日 23:59 自动结算发放奇异/神话/传说结晶、灯塔抽奖、碎片礼盒与炉岩碳奖励。"},{kind:"feature",description:"商店 → 兑换新增「结晶兑换」：支持 7 传说结晶 → 1 神话结晶、5 神话结晶 → 1 奇异结晶、1 奇异结晶 → 4 神话结晶，无每周额度限制。"},{kind:"feature",description:"千金引潮支持多地图同时开启，新增排名积分与积分兑换商店，并优化分段钓位概率与冷却机制。"},{kind:"fix",description:"修复千金引潮面板按钮无法点击、转生等级排行榜排序、转生魔法石词条与拆卸异常等问题。"}]},{version:"0.26.1",releasedAt:"2026-10-26",',
+        'const NS=[{version:"0.8.2",releasedAt:"2026-12-23",title:"圣诞冬潮祭 · 极光许愿与圣诞鱼王",summary:"各位钓友，圣诞树的个人贡献奖励可以领取了！此前挂过的铃铛全部计入。刷新游戏，前往「圣诞树 → 个人贡献」查看进度。",changes:[{kind:"feature",description:"累计装点 500 枚铃铛即可领取首档奖励，共 6 档。达到 5,000 枚解锁称号「圣诞守护者」，12,000 枚解锁永久头像框「星耀圣诞树」。"},{kind:"feature",description:"全服圣诞树达到五阶后开放极光许愿。每次消耗 100 雪屋积分，支持十连。累计许愿 60 次可领「极夜许愿者」称号，100 次可领「永恒圣夜」头像框。"},{kind:"feature",description:"每钓到一条圣诞限定鱼，额外有 2% 机会钓到鱼王，最多 50 条必出。首钓可领奖，图鉴记录个人最大重量。跨年限定「时间圣龙」将于北京时间 12 月 31 日零点登场。"},{kind:"improvement",description:"每日钓鱼礼袜上限提高至 12 只，平安夜、圣诞节和元旦为 18 只，每杆掉率仍为 0.8%。普通礼袜开出奥秘指引的概率调至 0.3%，奇异结晶仍为 1%。"},{kind:"improvement",description:"圣诞限定鱼每杆概率调至 0.18%，祝福期间为 0.36%，保底调至 600 杆。已累计的保底杆数保留，鱼王仍按每条限定鱼独立判定。"},{kind:"improvement",description:"奥秘指引在雪屋限兑 1 件。累计拆袜 7 天的指引改为奇异结晶。许愿获取指引的概率为 0.3%，每人活动期间最多许愿获得 1 件。已获得的道具保留。"},{kind:"improvement",description:"优化手机端活动导航、飘雪效果和头像框试戴。垂钓与装点持续至 1 月 3 日，1 月 4 日至 5 日仍可许愿、领奖和兑换。"}]},{version:"0.8.1",releasedAt:"2026-12-19",title:"圣诞冬潮祭即将启幕与称号系统全面修复",summary:"2026「星雪极光夜 · 圣诞冬潮祭」上线预热（12/23 00:00 正式开启，01/03 23:59 结束），带来全服共筑星辉圣诞树、12 天圣诞日历与礼袜盲盒、6 种圣诞限定鱼、2 款限定动态头像光环与 2 个特效称号；同步全面修复称号获取、装备与样式显示问题。",changes:[{kind:"feature",description:"上线「星雪极光夜 · 圣诞冬潮祭」（12/19~12/22 预热预览，12/23 00:00~01/03 23:59 正式开启，01/04~01/05 兑奖宽限期）：钓鱼自动掉落圣诞铃铛、圣诞礼袜与 6 种独立圣诞限定鱼（120 杆保底）；全服共筑 5 阶星辉圣诞树激活全服极光祝福；12 天日历含平安夜/圣诞节/元旦金色超级礼袜；新增限定光环「星雪花环」「极光驯鹿冠」、限定称号「冬夜赠礼人」「极光圣诞之星」与可开关的全站飘雪特效。"},{kind:"fix",description:"修复灯塔限定 4 称号与世界 BOSS 遗珍 4 称号缺失无法装备的问题，并回填历史灯塔抽奖遗漏的称号记录；修复个人资料编辑页混入未解锁称号与成就领奖覆盖称号缓存的问题，全站补齐 169 个称号的 SVG 图标、配色与动态流光边框。"},{kind:"fix",description:"修复「溪谷博物志」「百川典藏家」「潮市行家」「百炼钓匠」「奥秘见证者」等成就无法完成或漏判的问题，并回填全服历史市场交易计数；「同行里程碑」5 个称号现支持累计心意值或抛竿数双途径解锁。"}]},{version:"0.8.0",releasedAt:"2026-12-19",title:"高转生终局玩法「虚空潮汐裂隙」上线、全服动态头像光环与爆率明细全面修复",summary:"新增每周轮换高转生终局异界海图「虚空潮汐裂隙」（3 阶深度门槛 + 6 大主题词缀 + 21 条账号绑定裂隙限定特殊鱼 + 周里程碑/星尘商店/深潜榜）与 6 款全服可见动态头像光环边框；同步修复生态与特制鱼饵爆率权重未计入概率数值、额外+1条鱼无触发提示及「其他加成」缺失等问题。",changes:[{kind:"feature",description:"新增高转生终局玩法「虚空潮汐裂隙」：开放 Ⅰ 阶浅层（3转 Lv.5,000 / 4转+）、Ⅱ 阶深层（5转 Lv.5,000 / 6转+）、Ⅲ 阶虚空（8转 Lv.5,000 / 9转+），每周一 00:00 轮换 6 大异界主题词缀（极重深渊 / 星流回响 / 永烬熔炉 / 岁海狂潮 / 双生镜像 / 万龙星界），混合高阶鱼池且普通/优秀鱼权重 -20%，裂隙内独立结算不触发千金引潮与个人/公会赛积分。"},{kind:"feature",description:"新增 21 条账号绑定裂隙限定特殊鱼（6 主题 × 3 + Ⅲ 阶专属 3 条虚空真神）：内建防非保底（神话 4 / 奇异 3 / 奥秘 2）、首获丰厚奖励、虚空图鉴永久共鸣（6/12/18/21 零消耗解锁全海图加成、专属称号与光环），多余特殊鱼支持锁定保护、高价 NPC 出售或分解为裂隙星尘与鱼肉精粹。"},{kind:"feature",description:"新增 6 款全服动态「头像光环边框」：潮汐微光环 / 永烬烈焰环 / 时镜流光环（星尘商店兑换）、虚空星环 / 万界归一环（虚空图鉴 18/21 与 21/21 解锁）、本周裂隙主宰（周深潜榜前 3 限时 7 天），可在「个人资料 → 头像」自由佩戴切换，排行榜/公会/船队/世界首领/全服播报实时可见。"},{kind:"fix",description:"修复奇异鱼/奥秘鱼（及传说/神话）高阶爆率权重未反映到「当前鱼获稀有度概率」数值且顶级饵下被加法稀释的问题：特制鱼饵（寻秘诱饵 +20%）、潮汐罗盘（寻秘 +8%）、生态图鉴羁绊、虚空裂隙与虚空共鸣现改为独立足额乘法乘区，并在钓鱼页概率面板实时精确显示。"},{kind:"fix",description:"修复「额外 +1 条鱼」（丰收鱼群 / 双生镜像）与「赛场逆潮」触发时未在最新鱼获中体现的问题，现触发后将在单杆鱼获旁醒目标注来源与额外数量；同时补全全部 4 种特制鱼饵及生态加成到钓鱼页「其他加成」列表，切换特制鱼饵即时刷新面板。"}]},{version:"0.7.3",releasedAt:"2026-12-18",title:"三大零消耗生态新玩法上线：图鉴羁绊、潮汐罗盘与鱼群迁徙",summary:"新增「生态图鉴羁绊（16 组永久收集共鸣）」「潮汐罗盘（5 种免费流派姿态）」「自然鱼群迁徙（每 2 小时自动轮换 3 处海域异象）」，零货币消耗、极低操作负担，并同步纳入钓鱼页经验/金币倍率明细展示。",changes:[{kind:"feature",description:"新增「生态图鉴羁绊」：覆盖全部 17 张海域共 16 组生态主题羁绊，无需消耗鱼类或金币，历史钓获即可自动激活一阶永久加成；组内任意 3 种鱼达到「肥硕」及以上体重可激活二阶翻倍巨物共鸣。"},{kind:"feature",description:"新增「潮汐罗盘（免费流派姿态）」：钓鱼页新增平潮、悟道（+8% 经验）、寻宝（+10% 装备/宝箱/遗物）、巨物（+8% 体重/+35% 巨物概率）、寻秘（+8% 传说~奥秘）5 种免费指针，支持按需随时切换并实时刷新倍率显示。"},{kind:"feature",description:"新增「自然鱼群迁徙」：每 2 小时免费轮换 3 处海域（丰收鱼群 / 巨兽巡游 / 古物暗流 / 灵汐涌动）并附下轮预告，已解锁海域支持一键切图前往。"},{kind:"improvement",description:"钓鱼页「经验加成 / 金币加成」及「经验倍率详情」现已完整展示潮汐罗盘、图鉴羁绊与自然迁徙的独立乘区，并修复自定义头像上传异常。"}]},{version:"0.7.2",releasedAt:"2026-12-17",title:"自定义头像上线、全站转生显示与公会赛奖励提升",summary:"新增自定义头像上传与服务端自动压缩（首次免费，后续每次修改消耗 1,000 遗物）；全站所有等级展示统一补齐转生徽章；公会赛金库金币奖励提升至 3 倍，并修复巨物鱼王榜操作卡死与高并发卡顿问题。",changes:[{kind:"feature",description:"新增自定义头像功能：可在「个人主页 → 编辑资料 → 头像」上传 JPG / PNG / WebP / GIF（≤ 2 MB、64×64 ~ 2048×2048），服务端自动居中裁切并压缩为 256×256 WebP；首次上传免费，之后每次修改消耗 1,000 遗物，已上传与自带头像间切换免费。"},{kind:"improvement",description:"全站所有显示等级的位置统一展示转生等级：补齐个人主页等级条与统计项、个人赛/公会赛/周赛榜、公会名录与入会申请、船队名录与成员、世界 BOSS、奥秘献祭、每日签到榜及全服播报等转生徽章。"},{kind:"improvement",description:"公会赛金库金币奖励大幅提升至 3 倍，回馈积极参与公会赛事的成员。"},{kind:"fix",description:"修复巨物鱼王榜与千金引潮页面操作时偶发卡死的问题，并全面优化服务端多进程并发与数据库查询性能。"}]},{version:"0.7.1",releasedAt:"2026-12-14",title:"特制鱼饵工坊上线与巨物称重体系优化",summary:"商店新增「鱼饵工坊」支持分解多余鱼获提炼鱼肉精粹并合成 4 种策略特制鱼饵；同步优化巨物称重概率、统一巨物破纪录无上限奖励，并将每周巨物赛移入赛事页。",changes:[{kind:"feature",description:"商店新增「鱼饵工坊」：可将背包内普通~传说未锁定鱼获一键分解为鱼肉精粹，合成「巨物诱饵」「聚宝诱饵」「顿悟诱饵」「寻秘诱饵」，独立于常规鱼饵叠加生效并在钓鱼页一键切换。"},{kind:"feature",description:"钓鱼页「最新鱼获」卡片新增鱼重量与品相展示；「每周巨物赛」移至赛事页独立分页，世界事件「巨物鱼王榜」聚焦海域鱼王纪录与全服巨物墙。"},{kind:"improvement",description:"巨物破纪录即时奖励改为钓起巨物或传奇巨物并刷新全服纪录时统一发放（神话结晶×1 + 传说结晶×2 + 灯塔抽奖×1 + 炉岩碳×3），去除每日领奖次数限制，并展示个人当日领奖明细。"},{kind:"improvement",description:"调整称重为每杆 1 次并优化巨物/传奇巨物触发概率，避免多鱼数量异常放大爆率；全服破纪录播报降噪并下移悬浮弹窗位置。"}]},{version:"0.7.0",releasedAt:"2026-12-14",title:"巨物称重、海域鱼王榜与结晶兑换上线",summary:"新增「巨物称重 & 海域鱼王榜」与每周巨物锦标赛、商店「结晶兑换」、千金引潮多地图与积分商店，并修复多项体验与数值问题。",changes:[{kind:"feature",description:"世界事件新增「巨物鱼王榜」：每次抛竿均会称重并划分普通/肥硕/巨物/传奇巨物 4 档品相，刷新全服鱼种纪录可获即时奖励并全服播报。"},{kind:"feature",description:"新增「每周巨物锦标赛」：每周自动轮换目标鱼种，比拼单条最重体重，周日 23:59 自动结算发放奇异/神话/传说结晶、灯塔抽奖、碎片礼盒与炉岩碳奖励。"},{kind:"feature",description:"商店 → 兑换新增「结晶兑换」：支持 7 传说结晶 → 1 神话结晶、5 神话结晶 → 1 奇异结晶、1 奇异结晶 → 4 神话结晶，无每周额度限制。"},{kind:"feature",description:"千金引潮支持多地图同时开启，新增排名积分与积分兑换商店，并优化分段钓位概率与冷却机制。"},{kind:"fix",description:"修复千金引潮面板按钮无法点击、转生等级排行榜排序、转生魔法石词条与拆卸异常等问题。"}]},{version:"0.26.1",releasedAt:"2026-10-26",',
       );
     // Historical builds reused version numbers. Preserve the ledger and distinguish entries by date.
-    const output = content
-      .replace('const NS=[{version:"0.8.1",', () => `const NS=[${JSON.stringify(playerRelease)},{version:"0.8.1",`)
+    let output = content
+      .replace('const NS=[{version:"0.8.2",', () => `const NS=[${JSON.stringify(playerRelease)},{version:"0.8.2",`)
       .replace(']},t.version)})})]})}function vK()', ']},t.version+"@"+t.releasedAt)})})]})}function vK()');
     if (file === 'index-barter-lock-82627974d0c8.js' && !output.includes(`const NS=[${JSON.stringify(playerRelease)},`)) {
       throw new Error('Player release entry missing from the frontend bundle.');
@@ -246,9 +241,26 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
         (!content.includes('buffPreview=(function fishingBuffPreview') || !content.includes('Ae=buffPreview.stats,'))) {
       throw new Error('Fishing preview source changed, check buff calculations before publishing.');
     }
+    if (file === 'index-barter-lock-82627974d0c8.js') {
+      // Mount registered features under the signed-in layout. Keep the original
+      // route fallback and native NavLink handling for the rest of the game.
+      const inject = (anchor, replacement) => {
+        if (output.split(anchor).length !== 2) throw new Error(`Player layout changed near ${anchor}`);
+        output = output.replace(anchor, () => replacement);
+      };
+      inject('const MO=[', 'const reelaxFeatures=window.__REELAX_SIDEBAR__?.connect(x,_k,ll,Zn,Pe,um,ee);const MO=[');
+      inject('{label:"经济",entries:', '{featureGroup:"explore"},{label:"经济",entries:');
+      inject('{label:"排行榜",icon:Ja,path:"/leaderboards"}', '{featureGroup:"social"},{label:"排行榜",icon:Ja,path:"/leaderboards"}');
+      inject('MO.map(j=>e.jsxs("div"', 'MO.map(j=>j.featureGroup?reelaxFeatures&&e.jsx(reelaxFeatures.Group,{group:j.featureGroup,close:()=>l(!1)},j.featureGroup):e.jsxs("div"');
+      inject('j.entries.map(k=>{const N=k.icon', 'j.entries.map(k=>{if(k.featureGroup)return reelaxFeatures&&e.jsx(reelaxFeatures.Group,{group:k.featureGroup,close:()=>l(!1)},k.featureGroup);const N=k.icon');
+      inject('e.jsx(At,{path:"/fishing",', '...(reelaxFeatures?.routes(At)??[]),e.jsx(At,{path:"/fishing",');
+      const hash = createHash('sha256').update(output).digest('hex').slice(0, 12);
+      index = index.replace(`${file}?v=20261207-4`, `${file}?v=${playerRelease.version}-${hash}`);
+    }
     fs.writeFileSync(path.join(dist, 'assets', file), output);
   } else {
     fs.copyFileSync(source, path.join(dist, 'assets', file));
   }
 }
+fs.writeFileSync(path.join(dist, 'index.html'), index);
 console.log('current player frontend assembled at dist/index.html');

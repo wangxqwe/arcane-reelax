@@ -4,7 +4,7 @@
 
   const FISHING_PANEL_ID = 'te-fishing-panel';
   const FISHPEDIA_BANNER_ID = 'te-fishpedia-banner';
-  const MODAL_ID = 'te-modal-backdrop';
+  const pages = window.__REELAX_SIDEBAR__;
 
   const RARITY_LABELS = {
     common: '普通',
@@ -41,7 +41,7 @@
     switchingBiomeId: null,
     statusMessage: null,
     statusKind: 'info',
-    openModal: null, // 'migration' | 'bonds' | null
+    page: null, // 'migration' | 'bonds' | null
     bondFilter: 'all', // 'all' | 'unlocked' | 'incomplete' | 'tier2'
   };
 
@@ -112,12 +112,13 @@
     if (state.overviewLoading) return;
     if (!force && state.overview && Date.now() - state.overviewFetchedAt < 35_000) return;
     state.overviewLoading = true;
+    state.overviewError = null;
     try {
       const data = await apiJson('/api/fishing/ecology-overview', { method: 'GET' });
       state.overview = data;
       state.overviewFetchedAt = Date.now();
-    } catch {
-      // unauthenticated or transient error; stay silent
+    } catch (err) {
+      state.overviewError = err.message || '无法读取海域数据';
     } finally {
       state.overviewLoading = false;
       renderAll();
@@ -128,7 +129,8 @@
     if (state.bondsLoading) return;
     if (!force && state.bondsData && Date.now() - state.bondsFetchedAt < 20_000) return;
     state.bondsLoading = true;
-    renderModal();
+    state.bondsError = null;
+    renderPage();
     try {
       const data = await apiJson('/api/fishpedia/bonds', { method: 'GET' });
       state.bondsData = data;
@@ -137,8 +139,7 @@
         state.overview.bondSummary = data.summary;
       }
     } catch (err) {
-      state.statusKind = 'error';
-      state.statusMessage = err instanceof Error ? err.message : '加载图鉴羁绊失败';
+      state.bondsError = err.message || '加载图鉴羁绊失败';
     } finally {
       state.bondsLoading = false;
       renderAll();
@@ -173,32 +174,19 @@
     }
   }
 
-  async function handleTravelToBiome(biomeId, biomeName) {
+  async function handleTravelToBiome(biomeId) {
     if (state.switchingBiomeId) return;
     state.switchingBiomeId = biomeId;
-    renderModal();
+    state.travelError = null;
+    renderPage();
     try {
-      await apiJson('/api/player/current-biome', {
-        method: 'PUT',
-        body: JSON.stringify({ biomeId }),
-      });
-      state.statusKind = 'success';
-      state.statusMessage = `已切换海域至「${biomeName}」，即将刷新同步地图状态…`;
-      closeModal();
+      await pages.travel(biomeId);
       await fetchOverview(true);
-      window.setTimeout(() => {
-        if (window.location.pathname.startsWith('/fishing')) {
-          window.location.reload();
-        } else {
-          window.location.href = '/fishing';
-        }
-      }, 280);
     } catch (err) {
-      state.statusKind = 'error';
-      state.statusMessage = err instanceof Error ? err.message : '切换海域失败';
+      state.travelError = err.message || '切换海域失败';
+    } finally {
       state.switchingBiomeId = null;
-      renderModal();
-      renderFishingPanel();
+      renderPage();
     }
   }
 
@@ -217,33 +205,30 @@
     const bondTotal = bondSummary?.totalBonds ?? 16;
 
     window.__REELAX_SIDEBAR__.update(SIDEBAR_MIG_ID, {
-      active: state.openModal === 'migration',
       badge: curMig ? curMig.name : (migCount > 0 ? `${migCount} 处` : ''),
       dot: Boolean(curMig),
       dotLabel: curMig ? `当前海域正处于「${curMig.name}」` : '',
     });
     window.__REELAX_SIDEBAR__.update(SIDEBAR_BONDS_ID, {
-      active: state.openModal === 'bonds',
       badge: bondSummary ? `${bondUnlocked}/${bondTotal}` : '',
     });
   }
 
-  function openModal(kind) {
-    state.openModal = kind;
-    syncSidebarItems();
+  function showPage(kind, params) {
+    state.page = kind;
     if (kind === 'bonds') {
+      const filter = params.get('tab');
+      state.bondFilter = ['unlocked', 'tier2', 'incomplete'].includes(filter) ? filter : 'all';
       void fetchBonds(false);
-    } else if (kind === 'migration') {
+    } else {
+      state.travelError = null;
       void fetchOverview(true);
     }
-    renderModal();
+    renderPage();
   }
 
-  function closeModal() {
-    state.openModal = null;
-    const el = document.getElementById(MODAL_ID);
-    if (el) el.remove();
-    syncSidebarItems();
+  function hidePage() {
+    state.page = null;
   }
 
   function renderFishingPanel() {
@@ -270,7 +255,7 @@
       return;
     }
 
-    const { compass, migration, bondSummary } = state.overview;
+    const { compass } = state.overview;
     const activeStance = compass?.activeStance;
     const cooldownMs = compass?.nextSwitchAt
       ? Math.max(0, Date.parse(compass.nextSwitchAt) - Date.now())
@@ -292,34 +277,6 @@
         </button>
       `;
     }).join('');
-
-    const curMig = migration?.activeOnCurrentBiome;
-    const migCountdown = migration?.endsAt ? fmtCountdown(migration.endsAt) : '--:--';
-    const migHtml = curMig
-      ? `
-        <div class="te-chip te-chip--active" data-te-open="migration" role="button" tabindex="0">
-          <div class="te-chip-main">
-            <span class="te-dot te-dot--live"></span>
-            <strong>${esc(curMig.name)}</strong>
-            <span class="te-chip-sub">${esc(curMig.shortEffect)}</span>
-          </div>
-          <span class="te-chip-meta" data-te-mig-timer>${esc(migCountdown)} · 查看全部</span>
-        </div>
-      `
-      : `
-        <div class="te-chip" data-te-open="migration" role="button" tabindex="0">
-          <div class="te-chip-main">
-            <span class="te-dot"></span>
-            <strong>自然鱼群迁徙</strong>
-            <span class="te-chip-sub">${(migration?.active || []).length} 处海域生效中</span>
-          </div>
-          <span class="te-chip-meta" data-te-mig-timer>${esc(migCountdown)} · 查看/前往</span>
-        </div>
-      `;
-
-    const bondUnlocked = bondSummary?.unlockedTier1Count ?? 0;
-    const bondTier2 = bondSummary?.unlockedTier2Count ?? 0;
-    const bondTotal = bondSummary?.totalBonds ?? 16;
 
     const statusHtml = state.statusMessage
       ? `<div class="te-toast te-toast--${esc(state.statusKind)}">${esc(state.statusMessage)}</div>`
@@ -358,26 +315,8 @@
     syncSidebarItems();
   }
 
-  function renderModal() {
-    const existing = document.getElementById(MODAL_ID);
-    if (!state.openModal) {
-      if (existing) existing.remove();
-      return;
-    }
-
-    let backdrop = existing;
-    if (!backdrop) {
-      backdrop = document.createElement('div');
-      backdrop.id = MODAL_ID;
-      backdrop.className = 'te-modal-backdrop';
-      backdrop.setAttribute('data-te-ui', '1');
-      backdrop.addEventListener('click', (ev) => {
-        if (ev.target === backdrop) closeModal();
-      });
-      document.body.appendChild(backdrop);
-    }
-
-    if (state.openModal === 'migration') {
+  function renderPage() {
+    if (state.page === 'migration') {
       const mig = state.overview?.migration;
       const curRange = mig ? fmtClockRange(mig.startsAt, mig.endsAt) : '';
       const nextRange = mig?.upcoming ? fmtClockRange(mig.upcoming.startsAt, mig.upcoming.endsAt) : '';
@@ -389,7 +328,7 @@
         if (entry.isCurrentBiome) {
           actionHtml = `<span class="te-tag te-tag--active">当前所在海域 · 生效中</span>`;
         } else if (entry.isUnlocked) {
-          actionHtml = `<button type="button" class="primary-button te-travel-btn" data-te-travel="${esc(entry.biomeId)}" data-te-bname="${esc(entry.biomeName)}" ${isSwitching ? 'disabled' : ''}>${isSwitching ? '切换中…' : '一键前往'}</button>`;
+          actionHtml = `<button type="button" class="primary-button te-travel-btn" data-te-travel="${esc(entry.biomeId)}" ${state.switchingBiomeId ? 'disabled' : ''}>${isSwitching ? '切换中…' : '前往钓鱼'}</button>`;
         } else {
           const req = entry.requiredReincarnationRound > 0
             ? `需 ${entry.requiredReincarnationRound}转 Lv.${entry.requiredLevel}`
@@ -398,6 +337,7 @@
         }
         return `
           <article class="te-mig-card${entry.isCurrentBiome ? ' is-here' : ''}">
+            ${/^b_\d+$/.test(entry.biomeId) ? `<img src="/illustrations/biomes/${entry.biomeId}.webp" alt="" />` : ''}
             <div class="te-mig-card-top">
               <div>
                 <span class="te-tag te-tag--phen">${esc(entry.badge)}</span>
@@ -415,37 +355,26 @@
         <span class="te-upcoming-pill"><b>${esc(u.biomeName)}</b> · ${esc(u.name)}（${esc(u.shortEffect)}）</span>
       `).join('');
 
-      backdrop.innerHTML = `
-        <div class="te-modal" role="dialog" aria-modal="true" aria-label="自然鱼群迁徙">
-          <header class="te-modal-head">
-            <div>
-              <h3>自然鱼群迁徙 & 海域生态异象</h3>
-              <p>每 2 小时免费自然轮换 3 处海域（本轮 ${esc(curRange)} · 剩余 <b data-te-mig-timer>${esc(countdown)}</b>）</p>
-            </div>
-            <button type="button" class="secondary-button" data-te-close>关闭</button>
-          </header>
-          <div class="te-modal-body">
-            <div class="te-mig-grid">${cardsHtml || '<p class="te-muted">正在加载海域迁徙情报…</p>'}</div>
-            <div class="te-upcoming-box">
-              <div class="te-upcoming-title">下轮迁徙预告（${esc(nextRange)}）</div>
-              <div class="te-upcoming-list">${upcomingHtml}</div>
-            </div>
-          </div>
-        </div>
-      `;
-
-      backdrop.querySelector('[data-te-close]')?.addEventListener('click', closeModal);
-      backdrop.querySelectorAll('[data-te-travel]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const bid = btn.getAttribute('data-te-travel');
-          const bname = btn.getAttribute('data-te-bname') || bid;
-          if (bid) void handleTravelToBiome(bid, bname);
-        });
+      const root = pages.render(SIDEBAR_MIG_ID, {
+        subtitle: mig ? `每 2 小时轮换 · 本轮 ${esc(curRange)}` : '每 2 小时轮换迁徙海域',
+        meta: mig ? `剩余 <b data-te-mig-timer>${esc(countdown)}</b>` : '',
+        error: state.overviewError,
+        retry: () => fetchOverview(true),
+        body: `
+          ${state.travelError ? `<p role="alert" class="explore-error">${esc(state.travelError)}</p>` : ''}
+          <div class="te-mig-grid">${cardsHtml || (state.overviewLoading ? '正在读取海域信息…' : '本轮暂无迁徙')}</div>
+          ${upcomingHtml ? `<section class="te-upcoming-box">
+            <h2 class="te-upcoming-title">下轮迁徙 · ${esc(nextRange)}</h2>
+            <div class="te-upcoming-list">${upcomingHtml}</div>
+          </section>` : ''}`,
+      });
+      root?.querySelectorAll('[data-te-travel]').forEach(btn => {
+        btn.onclick = () => handleTravelToBiome(btn.dataset.teTravel);
       });
       return;
     }
 
-    if (state.openModal === 'bonds') {
+    if (state.page === 'bonds') {
       const data = state.bondsData;
       const summary = data?.summary || state.overview?.bondSummary;
       const bonds = data?.bonds || [];
@@ -467,15 +396,11 @@
       ` : '';
 
       const filters = [
-        { id: 'all', label: `全部 (${bonds.length})` },
-        { id: 'unlocked', label: `已点亮 (${summary?.unlockedTier1Count ?? 0})` },
-        { id: 'tier2', label: `可升二阶 (${bonds.filter((b) => b.tier1Unlocked && !b.tier2Unlocked).length})` },
-        { id: 'incomplete', label: `未完成 (${bonds.filter((b) => !b.tier1Unlocked).length})` },
+        { id: 'all', label: '全部' },
+        { id: 'unlocked', label: '已点亮' },
+        { id: 'tier2', label: '待升二阶' },
+        { id: 'incomplete', label: '未点亮' },
       ];
-      const filterHtml = filters.map((f) => `
-        <button type="button" class="te-filter-btn${state.bondFilter === f.id ? ' is-active' : ''}" data-te-bfilter="${f.id}">${esc(f.label)}</button>
-      `).join('');
-
       const cardsHtml = state.bondsLoading && !bonds.length
         ? `<div class="te-loading">正在载入 16 组生态图鉴羁绊…</div>`
         : filtered.length === 0
@@ -524,29 +449,18 @@
               `;
             }).join('');
 
-      backdrop.innerHTML = `
-        <div class="te-modal te-modal--wide" role="dialog" aria-modal="true" aria-label="生态图鉴羁绊">
-          <header class="te-modal-head">
-            <div>
-              <h3>生态图鉴羁绊（高阶收集共鸣）</h3>
-              <p>零货币/零鱼获消耗：组内全部 8 种鱼历史累计钓获达标激活一阶（普通~精良 50 / 稀有史诗 20 / 传说 8 / 神话 3 / 奇异 2 / 奥秘 1）；任意 4 种钓出「巨物 / 传奇巨物」升阶翻倍</p>
-            </div>
-            <button type="button" class="secondary-button" data-te-close>关闭</button>
-          </header>
-          <div class="te-modal-body">
-            ${statsHtml}
-            <div class="te-filter-row">${filterHtml}</div>
-            <div class="te-bond-grid">${cardsHtml}</div>
-          </div>
-        </div>
-      `;
-
-      backdrop.querySelector('[data-te-close]')?.addEventListener('click', closeModal);
-      backdrop.querySelectorAll('[data-te-bfilter]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          state.bondFilter = btn.getAttribute('data-te-bfilter') || 'all';
-          renderModal();
-        });
+      pages.render(SIDEBAR_BONDS_ID, {
+        subtitle: '累计钓获达标后自动激活，收集巨物可升至二阶',
+        meta: summary ? `已点亮 ${Number(summary.unlockedTier1Count)} / ${Number(summary.totalBonds || bonds.length)}` : '',
+        tabs: filters.map(f => [f.id, f.label]), active: state.bondFilter,
+        error: state.bondsError, retry: () => fetchBonds(true),
+        body: `${statsHtml}
+          <details class="explore-guide">
+            <summary>羁绊激活条件</summary>
+            <p>每组 8 种鱼全部达标后激活一阶，累计钓获无需消耗鱼获。普通至精良各 50 条，稀有、史诗各 20 条，传说 8 条，神话 3 条，奇异 2 条，奥秘 1 条。</p>
+            <p>其中 4 种钓到巨物或传奇巨物后，二阶加成翻倍。</p>
+          </details>
+          <div class="te-bond-grid">${cardsHtml}</div>`,
       });
     }
   }
@@ -554,7 +468,7 @@
   function renderAll() {
     renderFishingPanel();
     renderFishpediaBanner();
-    if (state.openModal) renderModal();
+    if (state.page) renderPage();
   }
 
   function updateTimersTick() {
@@ -596,10 +510,11 @@
         group: 'explore',
         order: 40,
         label: '鱼群迁徙',
-        title: '自然鱼群迁徙（每 2 小时轮换海域异象与一键前往）',
+        title: '自然鱼群迁徙（每 2 小时轮换海域异象与前往钓鱼）',
         iconSvg: SIDEBAR_MIG_ICON,
         onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
-        onClick: () => openModal('migration'),
+        onShow: params => showPage('migration', params),
+        onHide: hidePage,
       });
       window.__REELAX_SIDEBAR__.register({
         id: SIDEBAR_BONDS_ID,
@@ -608,11 +523,11 @@
         label: '图鉴羁绊',
         title: '生态图鉴羁绊（16 组零消耗永久收集共鸣）',
         iconSvg: SIDEBAR_BONDS_ICON,
-        onClick: () => openModal('bonds'),
+        onShow: params => showPage('bonds', params),
+        onHide: hidePage,
       });
       syncSidebarItems();
     }
-    void fetchOverview(false);
   }
 
   let mountScheduled = false;
@@ -643,12 +558,6 @@
         scheduleCheck();
         return;
       }
-    }
-  });
-
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.openModal) {
-      closeModal();
     }
   });
 

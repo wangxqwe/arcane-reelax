@@ -4,7 +4,7 @@
 
   const CARD_ID = 'pt-fishing-card';
   const FISHPEDIA_BANNER_ID = 'pt-fishpedia-banner';
-  const MODAL_ID = 'pt-modal-backdrop';
+  const pages = window.__REELAX_SIDEBAR__;
 
   const RARITY_LABELS = {
     common: '普通',
@@ -38,7 +38,7 @@
     variantsLoading: false,
     feed: null,
     feedLoading: false,
-    modalOpen: false,
+    pageOpen: false,
     activeTab: 'spirits', // 'spirits' | 'dispatches' | 'variants' | 'workshop' | 'feed'
     selectedSpiritId: null,
     lockTraitSlot: null,
@@ -102,12 +102,12 @@
   function setToast(kind, msg) {
     state.toastKind = kind;
     state.toast = msg;
-    renderModal();
+    renderPage();
     if (msg) {
       window.setTimeout(() => {
         if (state.toast === msg) {
           state.toast = null;
-          renderModal();
+          renderPage();
         }
       }, 5000);
     }
@@ -137,18 +137,19 @@
     if (state.overviewLoading) return;
     if (!force && state.overview && Date.now() - state.overviewFetchedAt < 25_000) return;
     state.overviewLoading = true;
+    state.loadError = null;
     try {
       const data = await apiJson('/api/phantom-tide/overview', { method: 'GET' });
       state.overview = data;
       state.overviewFetchedAt = Date.now();
       ensureDefaultSelections();
-    } catch {
-      // unauthenticated or transient
+    } catch (err) {
+      state.loadError = err.message || '加载失败，请稍后重试';
     } finally {
       state.overviewLoading = false;
       renderCard();
       renderFishpediaBanner();
-      if (state.modalOpen) renderModal();
+      if (state.pageOpen) renderPage();
     }
   }
 
@@ -171,11 +172,8 @@
     }
   }
 
-  async function fetchVariants() {
-    if (state.variantsLoading) return;
-    state.variantsLoading = true;
-    if (state.modalOpen) renderModal();
-    try {
+  function fetchVariants() {
+    return pages.loadSection(state, 'variants', 'variants', () => {
       const f = state.variantFilter;
       const qs = new URLSearchParams({
         biomeId: f.biomeId,
@@ -187,37 +185,18 @@
         page: String(f.page || 1),
         pageSize: '24',
       });
-      state.variants = await apiJson(`/api/phantom-tide/variants?${qs.toString()}`, { method: 'GET' });
-    } catch (err) {
-      setToast('error', err.message || '加载异色博物志失败');
-    } finally {
-      state.variantsLoading = false;
-      if (state.modalOpen) renderModal();
-    }
+      return apiJson(`/api/phantom-tide/variants?${qs.toString()}`, { method: 'GET' });
+    }, renderPage);
   }
 
-  async function fetchFeed() {
-    if (state.feedLoading) return;
-    state.feedLoading = true;
-    if (state.modalOpen) renderModal();
-    try {
-      state.feed = await apiJson('/api/phantom-tide/feed?limit=35', { method: 'GET' });
-    } catch (err) {
-      setToast('error', err.message || '加载全服速报失败');
-    } finally {
-      state.feedLoading = false;
-      if (state.modalOpen) renderModal();
-    }
+  function fetchFeed() {
+    return pages.loadSection(state, 'feed', 'feed', () => {
+      return apiJson('/api/phantom-tide/feed?limit=35', { method: 'GET' });
+    }, renderPage);
   }
 
   function refreshFishingPanel() {
-    try {
-      if (typeof window.__REELAX_REFRESH_FISHING_STATE__ === 'function') {
-        window.__REELAX_REFRESH_FISHING_STATE__();
-      }
-    } catch {
-      // ignore
-    }
+    pages.refreshPlayer();
   }
 
   const SIDEBAR_ID = 'phantom-tide';
@@ -254,98 +233,28 @@
       }
     }
     window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
-      active: state.modalOpen,
       badge,
       dot,
       dotLabel,
     });
   }
 
-  function openModal(tab) {
-    state.modalOpen = true;
-    if (tab) state.activeTab = tab;
-    syncSidebarItem();
-    renderModal();
-    void fetchOverview(true);
+  function showPage(params) {
+    const tab = params.get('tab');
+    clearTimeout(searchTimer);
+    const entering = !state.pageOpen;
+    state.pageOpen = true;
+    state.activeTab = ['spirits', 'dispatches', 'variants', 'workshop', 'feed'].includes(tab) ? tab : 'spirits';
+    if (entering) void fetchOverview(true);
     if (state.activeTab === 'variants') void fetchVariants();
     if (state.activeTab === 'feed') void fetchFeed();
+    renderPage();
   }
 
-  function closeModal() {
-    state.modalOpen = false;
-    const el = document.getElementById(MODAL_ID);
-    if (el) el.remove();
-    syncSidebarItem();
-  }
-
-  // ---- Card on Fishing Page ----
-  function buildCardHtml() {
-    const ov = state.overview;
-    if (!ov) {
-      return `
-        <div class="pt-card-row">
-          <div class="pt-card-left">
-            <div class="pt-card-info">
-              <div class="pt-card-head"><span class="pt-badge">幻潮 · 海灵殿</span></div>
-              <div class="pt-card-meta"><span>正在加载生态异色与潮汐海灵状态…</span></div>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-    const v = ov.variant;
-    const s = ov.spirits;
-    const d = ov.dispatches;
-    const tr = ov.trophyResonance || { trophySpeciesCount: 0, currentTier: 0, currentLabel: '未激活', variantRateBonusPct: 0, trophyRateBonusPct: 0 };
-    const comp = s.activeCompanion;
-    const activeCount = (d.active || []).length;
-    const readyCount = Number(d.readyCount || 0);
-    const nextReturn = (d.active || []).filter((x) => !x.ready).sort((a, b) => Date.parse(a.endsAt) - Date.parse(b.endsAt))[0];
-
-    const avatarHtml = comp
-      ? `<div class="pt-spirit-art pt-card-avatar ${comp.isShiny ? 'is-shiny' : ''}"><img src="${esc(comp.imagePath)}" alt="${esc(comp.name)}" /></div>`
-      : `<div class="pt-spirit-art pt-card-avatar"><img src="${esc(s.eggAssets.normal.imagePath)}" alt="潮汐灵蛋" /></div>`;
-
-    return `
-      <div class="pt-card-row">
-        <div class="pt-card-left">
-          ${avatarHtml}
-          <div class="pt-card-info">
-            <div class="pt-card-head">
-              <span class="pt-badge">幻潮 · 海灵殿</span>
-              ${comp
-                ? `<span class="pt-pill" style="border-color:${esc(comp.affinityColor)}">随行：${esc(comp.name)} Lv.${comp.level}${comp.isShiny ? ' ✦闪光' : ''}（${esc(comp.affinityName)} +${comp.variantBonusPct}% · 巨物率 +${comp.trophyRateBonusPct || 0}%）</span>`
-                : `<span class="pt-pill">${s.canClaimStarterEgg ? '可免费领引导灵蛋' : s.ownedCount > 0 ? '未设置随行海灵' : '满 100 杆领海灵蛋'}</span>`}
-              ${tr.currentTier > 0
-                ? `<span class="pt-crown-badge pt-crown-badge--trophy">👑 巨物威压·${esc(tr.currentLabel)}（巨物/异色 +${tr.trophyRateBonusPct}%）</span>`
-                : `<span class="pt-pill">👑 巨物威压 ${tr.trophySpeciesCount}/5 种</span>`}
-              ${v.elixirCharges > 0 ? `<span class="pt-pill pt-pill--elixir">诱发露·${esc(v.elixirVariantName)} 剩 ${v.elixirCharges} 杆</span>` : ''}
-              ${readyCount > 0
-                ? `<span class="pt-pill pt-pill--ready">巡游可领取 ×${readyCount}</span>`
-                : activeCount > 0 && nextReturn
-                  ? `<span class="pt-pill">巡游中 ${activeCount}/${d.unlockedSlots} · ${esc(fmtCountdown(nextReturn.endsAt))}</span>`
-                  : `<span class="pt-pill">巡游队列 ${activeCount}/${d.unlockedSlots}</span>`}
-            </div>
-            <div class="pt-card-meta">
-              <span>异色图鉴 <b>${fmtNum(v.discoveredCombos)}</b>/${fmtNum(v.totalPossibleCombos)}</span>
-              <span>异色保底 <b>${fmtNum(v.dryCasts)}</b>/${fmtNum(v.hardPity)}</span>
-              <span>巨物收集 <b>${fmtNum(tr.trophySpeciesCount)}</b> 种</span>
-              <span>海灵 <b>${s.ownedCount}</b>/${s.totalSpeciesCount}</span>
-              <span>灵蛋 <b>${s.normalEggs}</b> / 圣蛋 <b>${s.rareEggs}</b></span>
-              <span>幻潮微光 <b>${fmtNum(v.phantomGleam)}</b></span>
-            </div>
-          </div>
-        </div>
-        <div class="pt-card-actions">
-          ${readyCount > 0
-            ? `<button type="button" class="pt-btn pt-btn--accent" data-pt-open="dispatches">领取巡游 <span class="pt-dot-count">${readyCount}</span></button>`
-            : ''}
-          <button type="button" class="pt-btn pt-btn--primary" data-pt-open="spirits">
-            海灵与异色${ov.redDotCount > 0 ? ` <span class="pt-dot-count">${ov.redDotCount}</span>` : ''}
-          </button>
-        </div>
-      </div>
-    `;
+  function hidePage() {
+    clearTimeout(searchTimer);
+    state.pageOpen = false;
+    state.toast = null;
   }
 
   function renderCard() {
@@ -370,8 +279,8 @@
       <div class="pt-section-card" style="border-color: rgba(16,185,129,0.5);">
         <div class="pt-section-head">
           <div>
-            <h3>🎁 初次启程 · 免费领取「潮汐灵蛋」</h3>
-            <div class="pt-spirit-desc">累计抛竿满 ${fmtNum(s.starterEggRequiredCasts)} 杆即可免费获得 1 颗潮汐灵蛋（当前累计 ${fmtNum(s.playerTotalCasts)} 杆），立刻孵化你的第一只海灵并开启副图巡游！</div>
+            <h3>领取第一颗潮汐灵蛋</h3>
+            <div class="pt-spirit-desc">累计抛竿 ${fmtNum(s.playerTotalCasts)} / ${fmtNum(s.starterEggRequiredCasts)} 杆。孵化海灵后可派遣巡游。</div>
           </div>
           <button type="button" class="pt-btn pt-btn--primary" data-pt-claim-starter="1" ${!s.canClaimStarterEgg || state.busy ? 'disabled' : ''}>
             ${s.canClaimStarterEgg ? '立即免费领取' : `还差 ${fmtNum(Math.max(0, s.starterEggRequiredCasts - s.playerTotalCasts))} 杆`}
@@ -383,7 +292,7 @@
     const hatchHtml = state.lastHatchResult ? `
       <div class="pt-section-card" style="border-color: rgba(245,158,11,0.55);">
         <div class="pt-section-head">
-          <h3>✨ 本次孵化结果（${state.lastHatchResult.hatchedCount} 颗）</h3>
+          <h3>本次孵化结果（${state.lastHatchResult.hatchedCount} 颗）</h3>
           <button type="button" class="pt-btn pt-btn--sm pt-btn--ghost" data-pt-clear-hatch="1">收起</button>
         </div>
         <div class="pt-hatch-results">
@@ -450,7 +359,7 @@
                 ? '<span class="pt-pill pt-pill--elixir">巡游中</span>'
                 : '<span class="pt-pill">空闲</span>';
           return `
-            <div class="pt-spirit-card ${isSelected ? 'is-selected' : ''} ${!inst ? 'is-unowned' : ''}" ${inst ? `data-pt-select-spirit="${esc(inst.id)}"` : ''}>
+            <button type="button" class="pt-spirit-card ${isSelected ? 'is-selected' : ''} ${!inst ? 'is-unowned' : ''}" ${inst ? `aria-pressed="${isSelected}" data-pt-select-spirit="${esc(inst.id)}"` : 'disabled'}>
               <div class="pt-spirit-top">
                 <div class="pt-spirit-art ${!inst ? 'is-locked' : ''} ${inst?.isShiny ? 'is-shiny' : ''}">
                   <img src="${esc(sp.imagePath)}" alt="${esc(sp.name)}" />
@@ -474,7 +383,7 @@
                   <div class="pt-progress-fill" style="width:${inst.expRequired > 0 ? Math.min(100, Math.round((inst.exp / inst.expRequired) * 100)) : 100}%"></div>
                 </div>
               ` : `<div style="font-size:11px;color:var(--muted);">偏爱水域：${esc((sp.preferredBiomeNames || []).join('、'))}</div>`}
-            </div>
+            </button>
           `;
         }).join('')}
       </div>
@@ -488,7 +397,7 @@
       const rerollCost = state.lockTraitSlot !== null && canLockTrait ? s.traitRerollLockedCost : s.traitRerollCost;
 
       detailHtml = `
-        <div class="pt-section-card">
+        <div class="pt-section-card" data-pt-detail tabindex="-1">
           <div class="pt-section-head">
             <div style="display:flex;align-items:center;gap:10px;">
               <div class="pt-spirit-art ${inst.isShiny ? 'is-shiny' : ''}" style="width:52px;height:52px;">
@@ -509,7 +418,7 @@
           <div class="pt-detail-grid">
             <div class="pt-section-card" style="background:var(--surface);">
               <div class="pt-section-head">
-                <h3>🐟 安全喂鱼升级</h3>
+                <h3>安全喂鱼升级</h3>
                 <small style="color:var(--muted);">海灵露：<b>${fmtNum(s.spiritDew)}</b></small>
               </div>
               <div style="font-size:12px;color:var(--muted);">
@@ -535,7 +444,7 @@
 
             <div class="pt-section-card" style="background:var(--surface);">
               <div class="pt-section-head">
-                <h3>✨ 特性词条（${inst.traits.length}/${inst.maxTraitSlots} 槽）</h3>
+                <h3>特性词条（${inst.traits.length}/${inst.maxTraitSlots} 槽）</h3>
                 <small style="color:var(--muted);">幻潮微光：<b>${fmtNum(v.phantomGleam)}</b></small>
               </div>
               <div class="pt-trait-list">
@@ -591,7 +500,7 @@
     const reportHtml = state.lastDispatchReport ? `
       <div class="pt-section-card" style="border-color: rgba(16,185,129,0.55);">
         <div class="pt-section-head">
-          <h3>📦 巡游归来战报 · ${esc(state.lastDispatchReport.spiritName)}（${esc(state.lastDispatchReport.biomeName)}）</h3>
+          <h3>巡游归来战报 · ${esc(state.lastDispatchReport.spiritName)}（${esc(state.lastDispatchReport.biomeName)}）</h3>
           <button type="button" class="pt-btn pt-btn--sm pt-btn--ghost" data-pt-clear-report="1">收起</button>
         </div>
         <div class="pt-stat-strip">
@@ -658,22 +567,22 @@
       `;
     }).join('');
 
-    const durCfg = (d.durations || []).find((x) => x.hours === Number(state.dispatchDurationHours)) || d.durations[0];
+    const durCfg = d.durations?.find(x => x.hours === Number(state.dispatchDurationHours)) || d.durations?.[0];
     const hasFreeSlot = (d.active || []).length < d.unlockedSlots;
 
     return `
       <div class="pt-stat-strip">
         <div class="pt-stat-box"><span>已解锁巡游队列</span><strong>${d.unlockedSlots} / ${d.maxSlots}</strong><small>异色图鉴 15 / 60 条解锁第 2 / 3 队</small></div>
-        <div class="pt-stat-box"><span>今日已结算次数</span><strong>${d.dailyClaimsUsed} / ${d.dailyClaimsLimit}</strong><small>每日 00:00 重置，护肝防通胀</small></div>
-        <div class="pt-stat-box"><span>副图补课机制</span><strong>智能偏向专精/图鉴</strong><small>同时独立搜寻老图异色鱼，不占用主号钓鱼</small></div>
+        <div class="pt-stat-box"><span>今日已结算次数</span><strong>${d.dailyClaimsUsed} / ${d.dailyClaimsLimit}</strong><small>每日 00:00 重置，次数独立计算</small></div>
+        <div class="pt-stat-box"><span>巡游目标</span><strong>优先补齐专精和图鉴</strong><small>巡游期间仍可正常钓鱼</small></div>
       </div>
       ${reportHtml}
       <div class="pt-dispatch-slots">${slotsHtml}</div>
 
       <div class="pt-section-card">
         <div class="pt-section-head">
-          <h3>🧭 发起新的副图巡游</h3>
-          <small style="color:var(--muted);">巡游不产直接金币与主号经验，不计入赛事/巨物榜；专攻老图专精鱼、图鉴与异色鱼！</small>
+          <h3>发起新的副图巡游</h3>
+          <small style="color:var(--muted);">巡游可补齐专精、图鉴和异色鱼，不产出金币或角色经验，不计入赛事与巨物榜。</small>
         </div>
         ${idleSpirits.length === 0
           ? `<div class="pt-spirit-desc">当前没有空闲海灵可供派遣（已出战随行的海灵需先卸下，或孵化更多海灵）。</div>`
@@ -751,7 +660,7 @@
       <div class="pt-section-card" style="border-color: rgba(245, 158, 11, 0.45);">
         <div class="pt-section-head">
           <div>
-            <h3>👑 巨物联动 · 巨物威压共鸣（已捕获 ${fmtNum(tr.trophySpeciesCount)} 种巨物/传奇巨物）</h3>
+            <h3>巨物联动 · 巨物威压共鸣（已捕获 ${fmtNum(tr.trophySpeciesCount)} 种巨物/传奇巨物）</h3>
             <div class="pt-spirit-desc">
               肥硕异色率 <b>×2</b> · 巨物异色率 <b>×10</b>（+5 保底 / 海灵露 ×2 / 5% 掉灵蛋） · 传奇巨物 <b>100% 必出王冠异色</b>（必掉灵蛋 / 微光 +120 / 海灵露 ×12） · 破全服世界纪录额外赠 <b>微光 ×150 + 海灵露 ×8 + 灵蛋 ×1</b>。
             </div>
@@ -891,7 +800,7 @@
 
       <div class="pt-detail-grid">
         <div class="pt-section-card">
-          <h3>🧪 合成「幻潮诱发露」（50 层 / 150 微光）</h3>
+          <h3>合成「幻潮诱发露」（50 层 / 150 微光）</h3>
           <div class="pt-spirit-desc">选择一种生态变异色系，合成后立即生效 50 杆：异色触发概率提升至 <b>2.5 倍</b>，且所选色系权重额外 <b>+150</b>（搭配同系天气与随行海灵可达 ~75% 定向命中）。</div>
           <div class="pt-field">
             <label>定向变异系别</label>
@@ -911,7 +820,7 @@
         </div>
 
         <div class="pt-section-card">
-          <h3>🌌 海灵印记保底兑换「星渊圣蛋」</h3>
+          <h3>海灵印记保底兑换「星渊圣蛋」</h3>
           <div class="pt-spirit-desc">消耗 <b>${s.rareEggMarksCost}</b> 枚海灵印记即可保底兑换 1 颗「星渊圣蛋」（必出传说海灵，计入 25 颗圣蛋闪光硬保底）。</div>
           <div style="display:flex;align-items:center;gap:12px;">
             <img src="${esc(s.eggAssets.rare.imagePath)}" alt="星渊圣蛋" style="width:52px;height:52px;border-radius:10px;" />
@@ -929,7 +838,7 @@
       </div>
 
       <div class="pt-section-card">
-        <h3>✨ 生态变异天气亲和速查表</h3>
+        <h3>生态变异天气亲和速查表</h3>
         <div class="pt-stat-strip">
           ${(v.types || []).map((vt) => `
             <div class="pt-stat-box" style="border-color:${esc(vt.accentColor)}">
@@ -978,25 +887,9 @@
     `;
   }
 
-  function renderModal() {
-    if (!state.modalOpen) return;
-    let backdrop = document.getElementById(MODAL_ID);
-    if (!backdrop) {
-      backdrop = document.createElement('div');
-      backdrop.id = MODAL_ID;
-      backdrop.className = 'pt-modal-backdrop';
-      document.body.appendChild(backdrop);
-    }
-
+  function renderPage() {
+    if (!state.pageOpen) return;
     const ov = state.overview;
-    const tabs = [
-      { id: 'spirits', label: '🐾 海灵与孵化', dot: (ov?.spirits?.canClaimStarterEgg ? 1 : 0) },
-      { id: 'dispatches', label: '🧭 副图巡游', dot: Number(ov?.dispatches?.readyCount || 0) },
-      { id: 'variants', label: '✨ 异色博物志', dot: Number(ov?.variant?.claimableMilestones || 0) },
-      { id: 'workshop', label: '🧪 幻潮工坊', dot: 0 },
-      { id: 'feed', label: '📣 全服速报', dot: 0 },
-    ];
-
     let bodyContent = `<div class="pt-spirit-desc" style="padding:28px;text-align:center;">正在加载幻潮 · 海灵殿数据…</div>`;
     if (ov) {
       if (state.activeTab === 'spirits') bodyContent = buildSpiritsTabHtml(ov);
@@ -1006,35 +899,24 @@
       else if (state.activeTab === 'feed') bodyContent = buildFeedTabHtml();
     }
 
-    backdrop.innerHTML = `
-      <div class="pt-modal" role="dialog" aria-modal="true" aria-label="幻潮 · 海灵殿">
-        <div class="pt-modal-header">
-          <div class="pt-modal-title">
-            <h2>🌊 幻潮 · 海灵殿</h2>
-            <p>全图鉴 4 色生态变异 × 潮汐海灵随行养成与副图巡游补课</p>
-          </div>
-          <button type="button" class="pt-btn pt-btn--ghost" data-pt-close="1">关闭</button>
-        </div>
-        <div class="pt-modal-tabs">
-          ${tabs.map((t) => `
-            <button type="button" class="pt-tab ${state.activeTab === t.id ? 'is-active' : ''}" data-pt-tab="${t.id}">
-              ${esc(t.label)}${t.dot > 0 ? ` <span class="pt-dot-count">${t.dot}</span>` : ''}
-            </button>
-          `).join('')}
-        </div>
-        <div class="pt-modal-body">
-          ${state.toast ? `<div class="pt-toast pt-toast--${esc(state.toastKind)}">${esc(state.toast)}</div>` : ''}
-          ${bodyContent}
-        </div>
-      </div>
-    `;
+    pages.render(SIDEBAR_ID, {
+      subtitle: '孵化海灵、派遣巡游，收集异色鱼类',
+      active: state.activeTab,
+      tabs: [
+        ['spirits', '海灵孵化', ov?.spirits?.canClaimStarterEgg ? 1 : 0],
+        ['dispatches', '副图巡游', ov?.dispatches?.readyCount],
+        ['variants', '异色图鉴', ov?.variant?.claimableMilestones],
+        ['workshop', '幻潮工坊'], ['feed', '全服速报'],
+      ],
+      body: bodyContent, error: state.loadError, retry: () => fetchOverview(true), state,
+    });
   }
 
   // ---- Action Handlers ----
   async function runAction(fn, onSuccessMsg) {
     if (state.busy) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const res = await fn();
       await fetchOverview(true);
@@ -1049,7 +931,7 @@
       setToast('error', err.message || '操作失败');
     } finally {
       state.busy = false;
-      renderModal();
+      renderPage();
       renderCard();
     }
   }
@@ -1059,43 +941,22 @@
     const target = ev.target instanceof Element ? ev.target : null;
     if (!target) return;
 
-    if (target.id === MODAL_ID) {
-      closeModal();
-      return;
-    }
-
-    const openBtn = target.closest('[data-pt-open]');
-    if (openBtn) {
-      openModal(openBtn.getAttribute('data-pt-open') || 'spirits');
-      return;
-    }
-
-    if (target.closest('[data-pt-close]')) {
-      closeModal();
-      return;
-    }
-
-    const tabBtn = target.closest('[data-pt-tab], [data-pt-open-tab]');
-    if (tabBtn) {
-      const tab = tabBtn.getAttribute('data-pt-tab') || tabBtn.getAttribute('data-pt-open-tab');
-      if (tab) {
-        state.activeTab = tab;
-        if (tab === 'variants') void fetchVariants();
-        if (tab === 'feed') void fetchFeed();
-        renderModal();
-      }
+    if (!state.pageOpen) return;
+    const link = target.closest('[data-pt-open-tab]');
+    if (link) {
+      pages.open(SIDEBAR_ID, link.dataset.ptOpenTab);
       return;
     }
 
     if (target.closest('[data-pt-clear-hatch]')) {
       state.lastHatchResult = null;
-      renderModal();
+      renderPage();
       return;
     }
 
     if (target.closest('[data-pt-clear-report]')) {
       state.lastDispatchReport = null;
-      renderModal();
+      renderPage();
       return;
     }
 
@@ -1126,7 +987,10 @@
     if (selectCard) {
       state.selectedSpiritId = selectCard.getAttribute('data-pt-select-spirit');
       state.lockTraitSlot = null;
-      renderModal();
+      renderPage();
+      const detail = document.querySelector('[data-pt-detail]');
+      detail?.focus({ preventScroll: true });
+      detail?.scrollIntoView({ block: 'start' });
       return;
     }
 
@@ -1168,7 +1032,7 @@
     if (lockSlotBtn) {
       const idx = Number(lockSlotBtn.getAttribute('data-pt-lock-slot'));
       state.lockTraitSlot = state.lockTraitSlot === idx ? null : idx;
-      renderModal();
+      renderPage();
       return;
     }
 
@@ -1272,6 +1136,7 @@
     if (pageBtn) {
       const nextPage = Math.max(1, Number(pageBtn.getAttribute('data-pt-page') || 1));
       state.variantFilter.page = nextPage;
+      document.querySelector('.pt-filter-bar')?.scrollIntoView({ block: 'start' });
       void fetchVariants();
       return;
     }
@@ -1298,6 +1163,15 @@
     }
   });
 
+  let searchTimer;
+  document.addEventListener('input', ev => {
+    if (!ev.target.matches?.('[data-pt-filter="search"]')) return;
+    state.variantFilter.search = ev.target.value;
+    state.variantFilter.page = 1;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(fetchVariants, 260);
+  });
+
   document.addEventListener('change', (ev) => {
     const t = ev.target;
     if (!(t instanceof HTMLElement)) return;
@@ -1313,7 +1187,7 @@
     }
     if (t.matches('[data-pt-dispatch-spirit]')) {
       state.dispatchSpiritId = t.value;
-      renderModal();
+      renderPage();
       return;
     }
     if (t.matches('[data-pt-dispatch-biome]')) {
@@ -1322,7 +1196,7 @@
     }
     if (t.matches('[data-pt-dispatch-duration]')) {
       state.dispatchDurationHours = Number(t.value || 4);
-      renderModal();
+      renderPage();
       return;
     }
     if (t.matches('[data-pt-dispatch-pay]')) {
@@ -1333,7 +1207,7 @@
       state.elixirVariantType = t.value;
       return;
     }
-    if (t.matches('[data-pt-filter]')) {
+    if (t.matches('select[data-pt-filter]')) {
       const key = t.getAttribute('data-pt-filter');
       if (key) {
         state.variantFilter[key] = t.value;
@@ -1350,10 +1224,6 @@
         void fetchVariants();
       }
     }
-  });
-
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.modalOpen) closeModal();
   });
 
   // Live countdown ticker for active dispatches
@@ -1389,14 +1259,12 @@
         title: '幻潮 · 海灵殿（生态异色、海灵伙伴与海域巡游）',
         iconSvg: SIDEBAR_ICON_SVG,
         onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
-        onClick: () => {
-          const readyCount = Number(state.overview?.dispatches?.readyCount || 0);
-          openModal(readyCount > 0 ? 'dispatches' : 'spirits');
-        },
+        startSearch: () => state.overview?.dispatches?.readyCount > 0 ? '?tab=dispatches' : '',
+        onShow: showPage,
+        onHide: hidePage,
       });
       syncSidebarItem();
     }
-    void fetchOverview(false);
   }
 
   if (document.body) {

@@ -3,7 +3,7 @@
   window.__REELAX_VOID_RIFT_LOADED__ = true;
 
   const CARD_ID = 'vr-fishing-card';
-  const MODAL_ID = 'vr-modal-backdrop';
+  const pages = window.__REELAX_SIDEBAR__;
 
   const RARITY_LABELS = {
     mythic: '神话',
@@ -19,7 +19,7 @@
     fishpediaLoading: false,
     leaderboard: null,
     leaderboardLoading: false,
-    modalOpen: false,
+    pageOpen: false,
     activeTab: 'entry', // 'entry' | 'fishpedia' | 'milestones' | 'shop' | 'leaderboard'
     fishFilter: 'all', // 'all' | 'current' | 'truegod' | 'owned'
     busy: false,
@@ -58,13 +58,13 @@
   function setToast(kind, msg) {
     state.toastKind = kind;
     state.toast = msg;
-    renderModal();
+    renderPage();
     renderCard();
     if (msg) {
       window.setTimeout(() => {
         if (state.toast === msg) {
           state.toast = null;
-          renderModal();
+          renderPage();
         }
       }, 4500);
     }
@@ -94,55 +94,40 @@
     if (state.overviewLoading) return;
     if (!force && state.overview && Date.now() - state.overviewFetchedAt < 30_000) return;
     state.overviewLoading = true;
+    state.loadError = null;
     try {
       const data = await apiJson('/api/events/void-rift', { method: 'GET' });
       state.overview = data;
       state.overviewFetchedAt = Date.now();
-    } catch {
-      // unauthenticated or transient
+    } catch (err) {
+      state.loadError = err.message || '加载失败，请稍后重试';
     } finally {
       state.overviewLoading = false;
       renderCard();
-      if (state.modalOpen) renderModal();
+      if (state.pageOpen) renderPage();
     }
   }
 
-  async function fetchFishpedia() {
-    if (state.fishpediaLoading) return;
-    state.fishpediaLoading = true;
-    try {
-      state.fishpedia = await apiJson('/api/events/void-rift/fishpedia', { method: 'GET' });
-    } catch (err) {
-      setToast('error', err.message || '加载虚空图鉴失败');
-    } finally {
-      state.fishpediaLoading = false;
-      if (state.modalOpen) renderModal();
-    }
+  function fetchFishpedia() {
+    return pages.loadSection(state, 'fishpedia', 'fishpedia', () => {
+      return apiJson('/api/events/void-rift/fishpedia', { method: 'GET' });
+    }, renderPage);
   }
 
-  async function fetchLeaderboard() {
-    if (state.leaderboardLoading) return;
-    state.leaderboardLoading = true;
-    try {
-      state.leaderboard = await apiJson('/api/events/void-rift/leaderboard?limit=50', { method: 'GET' });
-    } catch (err) {
-      setToast('error', err.message || '加载深潜榜失败');
-    } finally {
-      state.leaderboardLoading = false;
-      if (state.modalOpen) renderModal();
-    }
+  function fetchLeaderboard() {
+    return pages.loadSection(state, 'leaderboard', 'leaderboard', () => {
+      return apiJson('/api/events/void-rift/leaderboard?limit=50', { method: 'GET' });
+    }, renderPage);
   }
 
   function refreshGameState() {
-    if (typeof window.__REELAX_REFRESH_FISHING_STATE__ === 'function') {
-      try { window.__REELAX_REFRESH_FISHING_STATE__(); } catch {}
-    }
+    pages.refreshPlayer();
   }
 
   async function handleEnterDepth(depth) {
     if (state.busy) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const data = await apiJson('/api/events/void-rift/enter', {
         method: 'POST',
@@ -157,14 +142,14 @@
     } finally {
       state.busy = false;
       renderCard();
-      renderModal();
+      renderPage();
     }
   }
 
   async function handleLeaveRift() {
     if (state.busy) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const data = await apiJson('/api/events/void-rift/leave', { method: 'POST', body: '{}' });
       state.overview = data;
@@ -176,14 +161,14 @@
     } finally {
       state.busy = false;
       renderCard();
-      renderModal();
+      renderPage();
     }
   }
 
   async function handleClaimMilestone(milestoneId) {
     if (state.busy) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const res = await apiJson(`/api/events/void-rift/milestones/${encodeURIComponent(milestoneId)}/claim`, {
         method: 'POST',
@@ -193,20 +178,21 @@
         state.overview = res.overview;
         state.overviewFetchedAt = Date.now();
       }
+      refreshGameState();
       setToast('success', `已领取「${res.claimedMilestone?.title || '里程碑'}」：${res.claimedMilestone?.rewardText || ''}`);
     } catch (err) {
       setToast('error', err.message || '领取失败');
     } finally {
       state.busy = false;
       renderCard();
-      renderModal();
+      renderPage();
     }
   }
 
   async function handleRedeemShop(itemId) {
     if (state.busy) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const res = await apiJson(`/api/events/void-rift/shop/${encodeURIComponent(itemId)}/redeem`, {
         method: 'POST',
@@ -216,6 +202,7 @@
         state.overview = res.overview;
         state.overviewFetchedAt = Date.now();
       }
+      refreshGameState();
       const extra = res.redeemedItem?.rewardType === 'avatar_frame'
         ? '（可前往「个人资料 → 编辑头像」佩戴光环边框）'
         : '';
@@ -225,7 +212,7 @@
     } finally {
       state.busy = false;
       renderCard();
-      renderModal();
+      renderPage();
     }
   }
 
@@ -242,35 +229,36 @@
       setToast('error', err.message || '操作失败');
     } finally {
       state.busy = false;
-      renderModal();
+      renderPage();
     }
   }
 
   async function handleSellFish(fishId) {
     if (state.busy) return;
-    if (!fishId && !window.confirm('确定出售所有【未锁定】的裂隙特殊鱼以换取金币吗？')) return;
+    if (!fishId && !await pages.confirmAction('批量出售', '将出售全部未锁定的裂隙特殊鱼并获得金币。此操作无法撤销。')) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const res = await apiJson('/api/events/void-rift/fish/sell', {
         method: 'POST',
         body: JSON.stringify({ fishId: fishId || null }),
       });
       if (res.fishpedia) state.fishpedia = res.fishpedia;
+      refreshGameState();
       setToast('success', `成功出售 ${fmtNum(res.soldCount)} 条裂隙特殊鱼，获得 ${fmtNum(res.totalGold)} 金币！`);
     } catch (err) {
       setToast('error', err.message || '出售失败');
     } finally {
       state.busy = false;
-      renderModal();
+      renderPage();
     }
   }
 
   async function handleDecomposeFish(fishId) {
     if (state.busy) return;
-    if (!fishId && !window.confirm('确定分解所有【未锁定】的裂隙特殊鱼为「裂隙星尘 + 鱼肉精粹」吗？')) return;
+    if (!fishId && !await pages.confirmAction('批量分解', '将分解全部未锁定的裂隙特殊鱼，获得裂隙星尘和鱼肉精粹。此操作无法撤销。')) return;
     state.busy = true;
-    renderModal();
+    renderPage();
     try {
       const res = await apiJson('/api/events/void-rift/fish/decompose', {
         method: 'POST',
@@ -283,7 +271,7 @@
       setToast('error', err.message || '分解失败');
     } finally {
       state.busy = false;
-      renderModal();
+      renderPage();
     }
   }
 
@@ -308,69 +296,26 @@
       }
     }
     window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
-      active: state.modalOpen,
       badge,
       dot,
       dotLabel,
     });
   }
 
-  function openModal(tab) {
-    state.modalOpen = true;
-    state.activeTab = tab || 'entry';
-    syncSidebarItem();
-    void fetchOverview(true);
+  function showPage(params) {
+    const tab = params.get('tab');
+    const entering = !state.pageOpen;
+    state.pageOpen = true;
+    state.activeTab = ['entry', 'fishpedia', 'milestones', 'shop', 'leaderboard'].includes(tab) ? tab : 'entry';
+    if (entering) void fetchOverview(true);
     if (state.activeTab === 'fishpedia') void fetchFishpedia();
     if (state.activeTab === 'leaderboard') void fetchLeaderboard();
-    renderModal();
+    renderPage();
   }
 
-  function closeModal() {
-    state.modalOpen = false;
-    const el = document.getElementById(MODAL_ID);
-    if (el) el.remove();
-    syncSidebarItem();
-  }
-
-  function buildCardHtml() {
-    const ov = state.overview;
-    if (!ov) {
-      return `
-        <div class="vr-card-row">
-          <div class="vr-card-left">
-            <span class="vr-card-badge">虚空潮汐裂隙</span>
-            <span class="vr-card-sub">每周轮换终局异界海图 · 加载中…</span>
-          </div>
-          <button type="button" class="vr-btn vr-btn--primary" data-vr-open="entry">打开裂隙</button>
-        </div>
-      `;
-    }
-    const activeDepth = Number(ov.player?.activeDepth || 0);
-    const maxUnlocked = Number(ov.player?.maxUnlockedDepth || 0);
-    const theme = ov.theme;
-    const claimableCount = (ov.milestones || []).filter((m) => m.canClaim).length;
-    const depthLabel = activeDepth === 1 ? 'Ⅰ 阶浅层' : activeDepth === 2 ? 'Ⅱ 阶深层' : activeDepth === 3 ? 'Ⅲ 阶虚空' : '未进入';
-
-    return `
-      <div class="vr-card-row">
-        <div class="vr-card-left">
-          <span class="vr-card-badge" style="--vr-accent:${esc(theme.accentColor)}">虚空潮汐裂隙</span>
-          <strong class="vr-card-theme">${esc(theme.name)}</strong>
-          ${activeDepth > 0
-            ? `<span class="vr-pill vr-pill--active">裂隙垂钓中 · ${esc(depthLabel)}</span>`
-            : maxUnlocked > 0
-              ? `<span class="vr-pill">已解锁至 ${maxUnlocked === 3 ? 'Ⅲ' : maxUnlocked === 2 ? 'Ⅱ' : 'Ⅰ'} 阶</span>`
-              : `<span class="vr-pill vr-pill--locked">3转 Lv.5,000 解锁</span>`}
-          <span class="vr-card-meta">星尘 <b>${fmtNum(ov.player.stardust)}</b> · 虚空图鉴 <b>${ov.resonance.discoveredCount}/${ov.resonance.totalCount}</b> · 轮换倒计时 ${esc(fmtCountdown(ov.weekEndsAt))}</span>
-        </div>
-        <div class="vr-card-actions">
-          ${activeDepth > 0 ? `<button type="button" class="vr-btn vr-btn--ghost" data-vr-leave="1">退出裂隙</button>` : ''}
-          <button type="button" class="vr-btn vr-btn--primary" data-vr-open="entry">
-            裂隙海图${claimableCount > 0 ? ` <span class="vr-dot-count">${claimableCount}</span>` : ''}
-          </button>
-        </div>
-      </div>
-    `;
+  function hidePage() {
+    state.pageOpen = false;
+    state.toast = null;
   }
 
   function renderCard() {
@@ -623,16 +568,8 @@
     `;
   }
 
-  function renderModal() {
-    if (!state.modalOpen) return;
-    let backdrop = document.getElementById(MODAL_ID);
-    if (!backdrop) {
-      backdrop = document.createElement('div');
-      backdrop.id = MODAL_ID;
-      backdrop.className = 'vr-modal-backdrop';
-      document.body.appendChild(backdrop);
-    }
-
+  function renderPage() {
+    if (!state.pageOpen) return;
     const ov = state.overview;
     let bodyHtml = `<div class="vr-loading">正在读取虚空潮汐裂隙状态…</div>`;
     if (ov) {
@@ -645,26 +582,16 @@
 
     const claimable = (ov?.milestones || []).filter((m) => m.canClaim).length;
 
-    backdrop.innerHTML = `
-      <div class="vr-modal" role="dialog" aria-modal="true" aria-label="虚空潮汐裂隙">
-        <div class="vr-modal-header">
-          <div>
-            <h2>虚空潮汐裂隙 · 终局异界海图</h2>
-            <p class="vr-modal-sub">每周一 00:00 轮换主题词缀 · 21 条账号绑定裂隙特殊鱼 · 6 款全服动态头像光环</p>
-          </div>
-          <button type="button" class="vr-close" data-vr-close="1" aria-label="关闭">✕</button>
-        </div>
-        <div class="vr-tabs">
-          <button type="button" class="vr-tab ${state.activeTab === 'entry' ? 'is-active' : ''}" data-vr-tab="entry">裂隙入口 & 词缀</button>
-          <button type="button" class="vr-tab ${state.activeTab === 'fishpedia' ? 'is-active' : ''}" data-vr-tab="fishpedia">虚空图鉴 (${ov ? `${ov.resonance.discoveredCount}/21` : '21'})</button>
-          <button type="button" class="vr-tab ${state.activeTab === 'milestones' ? 'is-active' : ''}" data-vr-tab="milestones">周里程碑${claimable > 0 ? ` (${claimable})` : ''}</button>
-          <button type="button" class="vr-tab ${state.activeTab === 'shop' ? 'is-active' : ''}" data-vr-tab="shop">星尘商店</button>
-          <button type="button" class="vr-tab ${state.activeTab === 'leaderboard' ? 'is-active' : ''}" data-vr-tab="leaderboard">本周深潜榜</button>
-        </div>
-        ${state.toast ? `<div class="vr-toast vr-toast--${esc(state.toastKind)}">${esc(state.toast)}</div>` : ''}
-        <div class="vr-modal-body">${bodyHtml}</div>
-      </div>
-    `;
+    pages.render(SIDEBAR_ID, {
+      subtitle: '每周一 00:00 轮换主题与词缀',
+      meta: ov ? `裂隙星尘 ${fmtNum(ov.player.stardust)}` : '',
+      active: state.activeTab,
+      tabs: [
+        ['entry', '裂隙入口'], ['fishpedia', '虚空图鉴'],
+        ['milestones', '周里程碑', claimable], ['shop', '星尘商店'], ['leaderboard', '深潜榜'],
+      ],
+      body: bodyHtml, error: state.loadError, retry: () => fetchOverview(true), state,
+    });
   }
 
   // Event delegation (single listener on document, zero re-bind cost)
@@ -672,33 +599,7 @@
     const target = ev.target instanceof Element ? ev.target : null;
     if (!target) return;
 
-    if (target.id === MODAL_ID) {
-      closeModal();
-      return;
-    }
-
-    const closeBtn = target.closest('[data-vr-close]');
-    if (closeBtn) {
-      closeModal();
-      return;
-    }
-
-    const openBtn = target.closest('[data-vr-open]');
-    if (openBtn) {
-      openModal(openBtn.getAttribute('data-vr-open') || 'entry');
-      return;
-    }
-
-    const tabBtn = target.closest('[data-vr-tab]');
-    if (tabBtn) {
-      const tab = tabBtn.getAttribute('data-vr-tab');
-      state.activeTab = tab;
-      if (tab === 'fishpedia') void fetchFishpedia();
-      if (tab === 'leaderboard') void fetchLeaderboard();
-      renderModal();
-      return;
-    }
-
+    if (!state.pageOpen) return;
     const enterBtn = target.closest('[data-vr-enter]');
     if (enterBtn) {
       const depth = Number(enterBtn.getAttribute('data-vr-enter'));
@@ -727,7 +628,7 @@
     const filterBtn = target.closest('[data-vr-filter]');
     if (filterBtn) {
       state.fishFilter = filterBtn.getAttribute('data-vr-filter') || 'all';
-      renderModal();
+      renderPage();
       return;
     }
 
@@ -752,10 +653,6 @@
     }
   });
 
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.modalOpen) closeModal();
-  });
-
   function initSidebarEntry() {
     const oldCard = document.getElementById(CARD_ID);
     if (oldCard) oldCard.remove();
@@ -768,11 +665,11 @@
         title: '虚空潮汐裂隙（每周轮换高转生终局海图与星尘商店）',
         iconSvg: SIDEBAR_ICON_SVG,
         onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
-        onClick: () => openModal('entry'),
+        onShow: showPage,
+        onHide: hidePage,
       });
       syncSidebarItem();
     }
-    void fetchOverview(false);
   }
 
   if (document.body) {
