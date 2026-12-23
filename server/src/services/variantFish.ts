@@ -9,8 +9,96 @@ import { loadReincarnationRoundMap } from './reincarnationDisplay.js';
 import { resolveAvatarInfo } from './customAvatar.js';
 import { loadEquippedAvatarFrameMap } from './avatarFrames.js';
 import { loadEquippedTitleMap } from './titles.js';
+import type { TrophyTier } from './trophyFish.js';
 
 export type VariantTypeId = 'starlight' | 'glaze' | 'gilded_tide' | 'abyss_shade';
+
+export const TROPHY_TIER_RANK: Record<TrophyTier, number> = {
+  normal: 0,
+  plump: 1,
+  trophy: 2,
+  legendary_trophy: 3,
+};
+
+export function normalizeTrophyTier(value: unknown): TrophyTier {
+  if (value === 'plump' || value === 'trophy' || value === 'legendary_trophy') return value;
+  return 'normal';
+}
+
+export function higherTrophyTier(a: TrophyTier, b: TrophyTier): TrophyTier {
+  return TROPHY_TIER_RANK[b] > TROPHY_TIER_RANK[a] ? b : a;
+}
+
+export interface TrophyResonanceTierDef {
+  tier: number;
+  requiredTrophySpecies: number;
+  label: string;
+  variantRateBonusPct: number;
+  dispatchVariantBonusPct: number;
+  trophyRateBonusPct: number;
+}
+
+export const TROPHY_RESONANCE_TIERS: readonly TrophyResonanceTierDef[] = [
+  { tier: 1, requiredTrophySpecies: 5, label: '巨影初现', variantRateBonusPct: 5, dispatchVariantBonusPct: 4, trophyRateBonusPct: 5 },
+  { tier: 2, requiredTrophySpecies: 15, label: '镇海巨威', variantRateBonusPct: 10, dispatchVariantBonusPct: 8, trophyRateBonusPct: 10 },
+  { tier: 3, requiredTrophySpecies: 35, label: '鱼王共鸣', variantRateBonusPct: 15, dispatchVariantBonusPct: 12, trophyRateBonusPct: 15 },
+  { tier: 4, requiredTrophySpecies: 80, label: '深渊巨霸', variantRateBonusPct: 20, dispatchVariantBonusPct: 16, trophyRateBonusPct: 20 },
+  { tier: 5, requiredTrophySpecies: 150, label: '万海巨尊', variantRateBonusPct: 25, dispatchVariantBonusPct: 20, trophyRateBonusPct: 25 },
+] as const;
+
+export interface TrophyResonanceSummary {
+  trophySpeciesCount: number;
+  currentTier: number;
+  currentLabel: string;
+  nextRequiredSpecies: number | null;
+  variantRateBonusPct: number;
+  dispatchVariantBonusPct: number;
+  trophyRateBonusPct: number;
+  variantRateMult: number;
+  dispatchVariantMult: number;
+  trophyRateMult: number;
+  tiers: Array<TrophyResonanceTierDef & { unlocked: boolean }>;
+}
+
+export function computeTrophyResonance(trophySpeciesCount: number): TrophyResonanceSummary {
+  const safeCount = Math.max(0, Math.floor(Number(trophySpeciesCount) || 0));
+  let active: TrophyResonanceTierDef | null = null;
+  let next: TrophyResonanceTierDef | null = null;
+  for (const t of TROPHY_RESONANCE_TIERS) {
+    if (safeCount >= t.requiredTrophySpecies) active = t;
+    else if (!next) next = t;
+  }
+  const variantRateBonusPct = active?.variantRateBonusPct ?? 0;
+  const dispatchVariantBonusPct = active?.dispatchVariantBonusPct ?? 0;
+  const trophyRateBonusPct = active?.trophyRateBonusPct ?? 0;
+  return {
+    trophySpeciesCount: safeCount,
+    currentTier: active?.tier ?? 0,
+    currentLabel: active?.label ?? '未激活',
+    nextRequiredSpecies: next?.requiredTrophySpecies ?? null,
+    variantRateBonusPct,
+    dispatchVariantBonusPct,
+    trophyRateBonusPct,
+    variantRateMult: 1 + variantRateBonusPct / 100,
+    dispatchVariantMult: 1 + dispatchVariantBonusPct / 100,
+    trophyRateMult: 1 + trophyRateBonusPct / 100,
+    tiers: TROPHY_RESONANCE_TIERS.map((t) => ({ ...t, unlocked: safeCount >= t.requiredTrophySpecies })),
+  };
+}
+
+export async function loadPlayerTrophySpeciesCount(playerId: string, conn: any = db): Promise<number> {
+  try {
+    const res = await conn.execute(sql`
+      SELECT COUNT(*)::int AS cnt
+      FROM trophy_fish_player_bests
+      WHERE player_id = ${playerId}::uuid
+        AND tier IN ('trophy', 'legendary_trophy')
+    `);
+    return Math.max(0, Number((res as any)?.rows?.[0]?.cnt ?? 0));
+  } catch {
+    return 0;
+  }
+}
 
 export interface VariantTypeDefinition {
   id: VariantTypeId;
@@ -278,6 +366,7 @@ export async function ensurePhantomTideTables(): Promise<void> {
             "quantity" bigint DEFAULT 0 NOT NULL,
             "total_caught" bigint DEFAULT 0 NOT NULL,
             "best_weight_grams" integer DEFAULT 0 NOT NULL,
+            "best_trophy_tier" varchar(24) DEFAULT 'normal' NOT NULL,
             "is_locked" boolean DEFAULT false NOT NULL,
             "first_caught_at" timestamp DEFAULT now() NOT NULL,
             "last_caught_at" timestamp DEFAULT now() NOT NULL,
@@ -286,6 +375,11 @@ export async function ensurePhantomTideTables(): Promise<void> {
         `);
         await db.execute(sql`CREATE INDEX IF NOT EXISTS "player_variant_fish_player_idx" ON "player_variant_fish" ("player_id");`);
         await db.execute(sql`CREATE INDEX IF NOT EXISTS "player_variant_fish_recent_idx" ON "player_variant_fish" ("last_caught_at" DESC);`);
+      } else {
+        await db.execute(sql`
+          ALTER TABLE "player_variant_fish"
+          ADD COLUMN IF NOT EXISTS "best_trophy_tier" varchar(24) DEFAULT 'normal' NOT NULL;
+        `);
       }
       if (!row.ss) {
         await db.execute(sql`
@@ -453,12 +547,14 @@ export function pickVariantType(
 
 export interface VariantRollInput {
   rarity: string;
+  trophyTier?: TrophyTier;
   dryCasts: number;
   hardPity: number;
   weatherId?: string | null;
   companionAffinity?: VariantTypeId | null;
   companionRateMult?: number;
   companionExtraPityChance?: number;
+  trophyResonanceVariantMult?: number;
   elixirCharges: number;
   elixirVariantType: VariantTypeId | null;
   globalRateMultiplier?: number;
@@ -469,25 +565,28 @@ export interface VariantRollOutput {
   triggered: boolean;
   variantType: VariantTypeId | null;
   hitHardPity: boolean;
+  triggeredByLegendaryTrophy: boolean;
   nextDryCasts: number;
   nextElixirCharges: number;
   nextElixirVariantType: VariantTypeId | null;
   elixirConsumed: boolean;
 }
 
+export const VARIANT_TROPHY_RATE_MULT: Record<TrophyTier, number> = {
+  normal: 1.0,
+  plump: 2.0,
+  trophy: 10.0,
+  legendary_trophy: 1000.0,
+};
+
 export function rollEcologicalVariant(input: VariantRollInput): VariantRollOutput {
   const rng = input.rng ?? Math.random;
   const hardPity = Math.max(1, input.hardPity);
+  const trophyTier = normalizeTrophyTier(input.trophyTier);
   const elixirActive = input.elixirCharges > 0;
   const elixirConsumed = elixirActive;
   const nextElixirCharges = elixirActive ? Math.max(0, input.elixirCharges - 1) : 0;
   const nextElixirVariantType = nextElixirCharges > 0 ? input.elixirVariantType : null;
-
-  const extraStep =
-    input.companionExtraPityChance && input.companionExtraPityChance > 0 && rng() < input.companionExtraPityChance
-      ? 1
-      : 0;
-  const nextCounter = input.dryCasts + 1 + extraStep;
 
   const weights = computeVariantWeights({
     weatherId: input.weatherId,
@@ -495,12 +594,33 @@ export function rollEcologicalVariant(input: VariantRollInput): VariantRollOutpu
     elixirVariantType: elixirActive ? input.elixirVariantType : null,
   });
 
+  // Legendary Trophy (传奇巨物) guarantees an ecological variant specimen WITHOUT resetting dryCasts pity!
+  if (trophyTier === 'legendary_trophy') {
+    const variantType = pickVariantType(weights, rng);
+    return {
+      triggered: true,
+      variantType,
+      hitHardPity: false,
+      triggeredByLegendaryTrophy: true,
+      nextDryCasts: input.dryCasts,
+      nextElixirCharges,
+      nextElixirVariantType,
+      elixirConsumed,
+    };
+  }
+
+  const extraStep =
+    (input.companionExtraPityChance && input.companionExtraPityChance > 0 && rng() < input.companionExtraPityChance ? 1 : 0) +
+    (trophyTier === 'trophy' ? 5 : 0);
+  const nextCounter = input.dryCasts + 1 + extraStep;
+
   if (nextCounter >= hardPity) {
     const variantType = pickVariantType(weights, rng);
     return {
       triggered: true,
       variantType,
       hitHardPity: true,
+      triggeredByLegendaryTrophy: false,
       nextDryCasts: 0,
       nextElixirCharges,
       nextElixirVariantType,
@@ -509,14 +629,16 @@ export function rollEcologicalVariant(input: VariantRollInput): VariantRollOutpu
   }
 
   const rarityMult = VARIANT_RARITY_RATE_MULT[input.rarity] ?? 1.0;
+  const trophyMult = VARIANT_TROPHY_RATE_MULT[trophyTier] ?? 1.0;
   const spiritMult = Math.max(1, Number(input.companionRateMult ?? 1));
+  const resonanceMult = Math.max(1, Number(input.trophyResonanceVariantMult ?? 1));
   const elixirMult = elixirActive ? VARIANT_ELIXIR_MULT : 1;
   const softPityMult = computeVariantSoftPityMultiplier(input.dryCasts, hardPity);
   const globalMult = Math.max(0.1, Math.min(20, Number(input.globalRateMultiplier ?? 1)));
 
   const chance = Math.min(
-    VARIANT_MAX_SINGLE_CAST_CHANCE,
-    VARIANT_BASE_RATE * rarityMult * spiritMult * elixirMult * softPityMult * globalMult,
+    trophyTier === 'trophy' ? 0.5 : VARIANT_MAX_SINGLE_CAST_CHANCE,
+    VARIANT_BASE_RATE * rarityMult * trophyMult * spiritMult * resonanceMult * elixirMult * softPityMult * globalMult,
   );
 
   if (rng() < chance) {
@@ -525,6 +647,7 @@ export function rollEcologicalVariant(input: VariantRollInput): VariantRollOutpu
       triggered: true,
       variantType,
       hitHardPity: false,
+      triggeredByLegendaryTrophy: false,
       nextDryCasts: 0,
       nextElixirCharges,
       nextElixirVariantType,
@@ -536,6 +659,7 @@ export function rollEcologicalVariant(input: VariantRollInput): VariantRollOutpu
     triggered: false,
     variantType: null,
     hitHardPity: false,
+    triggeredByLegendaryTrophy: false,
     nextDryCasts: nextCounter,
     nextElixirCharges,
     nextElixirVariantType,
@@ -543,8 +667,12 @@ export function rollEcologicalVariant(input: VariantRollInput): VariantRollOutpu
   };
 }
 
-export function gleamPerVariantFish(rarity: string): number {
-  return VARIANT_EXTRACT_GLEAM_BY_RARITY[rarity] ?? 10;
+export function gleamPerVariantFish(rarity: string, bestTrophyTier?: TrophyTier | string | null): number {
+  const base = VARIANT_EXTRACT_GLEAM_BY_RARITY[rarity] ?? 10;
+  const tier = normalizeTrophyTier(bestTrophyTier);
+  if (tier === 'legendary_trophy') return Math.round(base * 2.5);
+  if (tier === 'trophy') return Math.round(base * 1.5);
+  return base;
 }
 
 export async function loadGlobalVariantRateMultiplier(conn: any = db): Promise<number> {
@@ -598,6 +726,7 @@ export interface PendingVariantCatch {
   biomeId: string;
   variantType: VariantTypeId;
   weightGrams: number;
+  trophyTier?: TrophyTier;
   caughtAt: Date;
 }
 
@@ -609,6 +738,7 @@ export async function persistVariantBatchTx(
     nextDryCasts: number;
     nextElixirCharges: number;
     nextElixirVariantType: VariantTypeId | null;
+    bonusGleamDelta?: number;
     now: Date;
   },
 ): Promise<{ broadcastCatch: PendingVariantCatch | null }> {
@@ -619,6 +749,7 @@ export async function persistVariantBatchTx(
     variantType: VariantTypeId;
     qty: number;
     bestWeightGrams: number;
+    bestTrophyTier: TrophyTier;
     firstAt: Date;
     lastAt: Date;
   }>();
@@ -629,10 +760,12 @@ export async function persistVariantBatchTx(
 
   for (const c of params.catches) {
     const key = `${c.fishId}:${c.variantType}`;
+    const cTier = normalizeTrophyTier(c.trophyTier);
     const prev = agg.get(key);
     if (prev) {
       prev.qty += 1;
       if (c.weightGrams > prev.bestWeightGrams) prev.bestWeightGrams = c.weightGrams;
+      prev.bestTrophyTier = higherTrophyTier(prev.bestTrophyTier, cTier);
       if (c.caughtAt > prev.lastAt) prev.lastAt = c.caughtAt;
     } else {
       agg.set(key, {
@@ -640,11 +773,12 @@ export async function persistVariantBatchTx(
         variantType: c.variantType,
         qty: 1,
         bestWeightGrams: Math.max(0, Math.round(c.weightGrams)),
+        bestTrophyTier: cTier,
         firstAt: c.caughtAt,
         lastAt: c.caughtAt,
       });
     }
-    if (VARIANT_BROADCAST_RARITIES.has(c.rarity)) {
+    if (VARIANT_BROADCAST_RARITIES.has(c.rarity) || cTier === 'legendary_trophy') {
       if (!broadcastCatch || rarityRank(c.rarity) >= rarityRank(broadcastCatch.rarity)) {
         broadcastCatch = c;
       }
@@ -659,6 +793,7 @@ export async function persistVariantBatchTx(
       quantity: item.qty,
       totalCaught: item.qty,
       bestWeightGrams: item.bestWeightGrams,
+      bestTrophyTier: item.bestTrophyTier,
       firstCaughtAt: item.firstAt,
       lastCaughtAt: item.lastAt,
     }));
@@ -673,6 +808,12 @@ export async function persistVariantBatchTx(
           quantity: sql`${schema.playerVariantFish.quantity} + excluded.quantity`,
           totalCaught: sql`${schema.playerVariantFish.totalCaught} + excluded.total_caught`,
           bestWeightGrams: sql`GREATEST(${schema.playerVariantFish.bestWeightGrams}, excluded.best_weight_grams)`,
+          bestTrophyTier: sql`CASE
+            WHEN excluded.best_trophy_tier = 'legendary_trophy' OR ${schema.playerVariantFish.bestTrophyTier} = 'legendary_trophy' THEN 'legendary_trophy'
+            WHEN excluded.best_trophy_tier = 'trophy' OR ${schema.playerVariantFish.bestTrophyTier} = 'trophy' THEN 'trophy'
+            WHEN excluded.best_trophy_tier = 'plump' OR ${schema.playerVariantFish.bestTrophyTier} = 'plump' THEN 'plump'
+            ELSE 'normal'
+          END`,
           lastCaughtAt: sql`GREATEST(${schema.playerVariantFish.lastCaughtAt}, excluded.last_caught_at)`,
         },
       });
@@ -680,11 +821,13 @@ export async function persistVariantBatchTx(
     await recomputeVariantDiscoveryCountsTx(tx, params.playerId);
   }
 
+  const bonusGleam = Math.max(0, Math.floor(Number(params.bonusGleamDelta ?? 0)));
   await tx.update(schema.playerVariantState)
     .set({
       dryCasts: Math.max(0, Math.floor(params.nextDryCasts)),
       elixirCharges: Math.max(0, Math.floor(params.nextElixirCharges)),
       elixirVariantType: params.nextElixirCharges > 0 ? params.nextElixirVariantType : null,
+      ...(bonusGleam > 0 ? { phantomGleam: sql`${schema.playerVariantState.phantomGleam} + ${bonusGleam}` } : {}),
       updatedAt: params.now,
     })
     .where(eq(schema.playerVariantState.playerId, params.playerId));
@@ -752,6 +895,7 @@ export async function extractExcessVariantFish(
         fishId: schema.playerVariantFish.fishId,
         variantType: schema.playerVariantFish.variantType,
         quantity: schema.playerVariantFish.quantity,
+        bestTrophyTier: schema.playerVariantFish.bestTrophyTier,
         isLocked: schema.playerVariantFish.isLocked,
         rarity: schema.fish.rarity,
         fishName: schema.fish.name,
@@ -776,7 +920,7 @@ export async function extractExcessVariantFish(
       }
       const extractQty = qty - 1;
       extractedCount += extractQty;
-      gleamGained += extractQty * gleamPerVariantFish(row.rarity);
+      gleamGained += extractQty * gleamPerVariantFish(row.rarity, row.bestTrophyTier);
       updates.push({ fishId: row.fishId, variantType: row.variantType, keepQty: 1, extractQty });
     }
 
@@ -967,6 +1111,7 @@ export async function getPlayerVariantFishpedia(
 
   let totalExtractableQty = 0;
   let totalExtractableGleam = 0;
+  let trophyCrownCombos = 0;
   const rarityOrder = ['common', 'uncommon', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'exotic', 'arcane'];
 
   const items: Array<{
@@ -984,6 +1129,7 @@ export async function getPlayerVariantFishpedia(
       quantity: number;
       totalCaught: number;
       bestWeightGrams: number;
+      bestTrophyTier: TrophyTier;
       isLocked: boolean;
       gleamEach: number;
     }>;
@@ -1006,11 +1152,18 @@ export async function getPlayerVariantFishpedia(
       const discovered = Boolean(rec && Number(rec.totalCaught ?? 0) > 0);
       const qty = Number(rec?.quantity ?? 0);
       const locked = Boolean(rec?.isLocked);
-      if (discovered) discoveredCount += 1;
+      const bestTrophyTier = normalizeTrophyTier(rec?.bestTrophyTier);
+      const gleamEach = gleamPerVariantFish(f.rarity, bestTrophyTier);
+      if (discovered) {
+        discoveredCount += 1;
+        if (bestTrophyTier === 'trophy' || bestTrophyTier === 'legendary_trophy') {
+          trophyCrownCombos += 1;
+        }
+      }
       if (!locked && qty > 1) {
         fishExtractableQty += qty - 1;
         totalExtractableQty += qty - 1;
-        totalExtractableGleam += (qty - 1) * gleamPerVariantFish(f.rarity);
+        totalExtractableGleam += (qty - 1) * gleamEach;
       }
       return {
         variantType: vt.id,
@@ -1018,8 +1171,9 @@ export async function getPlayerVariantFishpedia(
         quantity: qty,
         totalCaught: Number(rec?.totalCaught ?? 0),
         bestWeightGrams: Number(rec?.bestWeightGrams ?? 0),
+        bestTrophyTier,
         isLocked: locked,
-        gleamEach: gleamPerVariantFish(f.rarity),
+        gleamEach,
       };
     });
 
@@ -1085,6 +1239,7 @@ export async function getPlayerVariantFishpedia(
       elixirVariantType: (st?.elixirVariantType as VariantTypeId | null) ?? null,
       totalExtractableQty,
       totalExtractableGleam,
+      trophyCrownCombos,
     },
     variantTypes: VARIANT_TYPES,
     biomeProgress: Array.from(biomeProgress.values()),
@@ -1107,6 +1262,7 @@ export async function getRecentVariantFeed(limit = 30) {
       fishId: schema.playerVariantFish.fishId,
       variantType: schema.playerVariantFish.variantType,
       bestWeightGrams: schema.playerVariantFish.bestWeightGrams,
+      bestTrophyTier: schema.playerVariantFish.bestTrophyTier,
       lastCaughtAt: schema.playerVariantFish.lastCaughtAt,
       fishName: schema.fish.name,
       rarity: schema.fish.rarity,
@@ -1122,7 +1278,7 @@ export async function getRecentVariantFeed(limit = 30) {
     .innerJoin(schema.fish, eq(schema.fish.id, schema.playerVariantFish.fishId))
     .innerJoin(schema.biomes, eq(schema.biomes.id, schema.fish.biomeId))
     .innerJoin(schema.players, eq(schema.players.id, schema.playerVariantFish.playerId))
-    .where(inArray(schema.fish.rarity, ['legendary', 'mythic', 'exotic', 'arcane']))
+    .where(sql`${schema.fish.rarity} IN ('legendary', 'mythic', 'exotic', 'arcane') OR ${schema.playerVariantFish.bestTrophyTier} = 'legendary_trophy'`)
     .orderBy(desc(schema.playerVariantFish.lastCaughtAt))
     .limit(safeLimit);
 
@@ -1146,6 +1302,7 @@ export async function getRecentVariantFeed(limit = 30) {
       variantName: vDef?.shortName ?? r.variantType,
       accentColor: vDef?.accentColor ?? '#38bdf8',
       bestWeightGrams: r.bestWeightGrams,
+      bestTrophyTier: normalizeTrophyTier(r.bestTrophyTier),
       caughtAt: r.lastCaughtAt.toISOString(),
       player: {
         publicId: r.publicId,

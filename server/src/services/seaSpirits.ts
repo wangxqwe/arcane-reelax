@@ -4,20 +4,24 @@ import * as schema from '../db/schema.js';
 import { AppError } from '../util/errors.js';
 import { withPlayerLock } from './playerLock.js';
 import { loadFishMasteryProtection } from '../routes/inventory.js';
-import { rollSingleFishWeight } from './trophyFish.js';
+import { rollSingleFishWeight, type TrophyTier } from './trophyFish.js';
 import {
   computeEffectiveVariantHardPity,
+  computeTrophyResonance,
   computeUnlockedDispatchSlots,
   computeVariantPityReductionPct,
   computeVariantWeights,
   ensurePhantomTideTables,
   ensurePlayerVariantStateTx,
+  loadPlayerTrophySpeciesCount,
+  normalizeTrophyTier,
   persistVariantBatchTx,
   pickVariantType,
   VARIANT_MILESTONES,
   VARIANT_TYPE_MAP,
   VARIANT_TYPES,
   type PendingVariantCatch,
+  type TrophyResonanceSummary,
   type VariantTypeId,
 } from './variantFish.js';
 
@@ -222,7 +226,7 @@ export const SEA_SPIRIT_TRAITS: readonly SpiritTraitDefinition[] = [
     id: 'giant_buddy',
     name: '巨物同伴',
     unit: '%',
-    descriptionTemplate: '随行时主号钓获鱼体重 +{v}%',
+    descriptionTemplate: '随行时鱼体重 +{v}% · 巨物/传奇触发率 +{t}%',
     values: { rare: 2, epic: 3.5, legendary: 5 },
   },
   {
@@ -407,9 +411,12 @@ export function formatTraitText(trait: schema.SeaSpiritTrait): { name: string; t
   const def = SEA_SPIRIT_TRAIT_MAP.get(trait.id);
   const tierLabel = trait.tier === 'legendary' ? '传说' : trait.tier === 'epic' ? '史诗' : '稀有';
   if (!def) return { name: trait.id, text: `+${trait.value}`, tierLabel };
+  const trophyPct = Math.round(Number(trait.value ?? 0) * 6);
   return {
     name: def.name,
-    text: def.descriptionTemplate.replace('{v}', String(trait.value)),
+    text: def.descriptionTemplate
+      .replace('{v}', String(trait.value))
+      .replace('{t}', String(trophyPct)),
     tierLabel,
   };
 }
@@ -431,6 +438,7 @@ export interface CompanionRuntimeModifiers {
   affinityVariant: VariantTypeId | null;
   variantRateMult: number;
   weightMult: number;
+  trophyRateMult: number;
   extraPityChanceByWeather: (weatherId: string | null | undefined) => number;
   bonusDewChanceByWeather: (weatherId: string | null | undefined) => number;
 }
@@ -443,6 +451,7 @@ export const EMPTY_COMPANION_MODIFIERS: CompanionRuntimeModifiers = {
   affinityVariant: null,
   variantRateMult: 1,
   weightMult: 1,
+  trophyRateMult: 1,
   extraPityChanceByWeather: () => 0,
   bonusDewChanceByWeather: () => 0,
 };
@@ -465,6 +474,14 @@ export function computeCompanionModifiers(
   const giantBuddyPct = getTraitValue(spirit.traits, 'giant_buddy');
   const weightMult = 1 + Math.min(10, giantBuddyPct) / 100;
 
+  // Base giant attraction grows with level/stars + shiny + giant_buddy trait
+  const baseTrophyAttr = def.tier === 'legendary'
+    ? 0.08 + 0.14 * growthRatio
+    : 0.05 + 0.10 * growthRatio;
+  const shinyTrophyAttr = spirit.isShiny ? 0.05 : 0;
+  const traitTrophyAttr = (Math.min(10, giantBuddyPct) * 6) / 100;
+  const trophyRateMult = Math.min(1.8, 1 + baseTrophyAttr + shinyTrophyAttr + traitTrophyAttr);
+
   return {
     spiritId: spirit.id,
     speciesId: def.id,
@@ -473,6 +490,7 @@ export function computeCompanionModifiers(
     affinityVariant: def.affinityVariant,
     variantRateMult,
     weightMult,
+    trophyRateMult,
     extraPityChanceByWeather: (weatherId) => {
       if (!weatherId) return 0;
       if (def.id === 'abyss_angler' && (weatherId === 'gale' || weatherId === 'tempest' || weatherId === 'wither_tide')) {
@@ -498,16 +516,62 @@ export interface EggDropRollOutput {
   nextEggDryCasts: number;
 }
 
+export interface TrophyCastSpiritBonus {
+  spiritDewAdded: number;
+  phantomGleamAdded: number;
+  eggPityAdvance: number;
+  normalEggDropped: boolean;
+  rareEggDropped: boolean;
+}
+
+export function rollTrophyCastSpiritBonus(params: {
+  trophyTier: TrophyTier;
+  biomeId: string;
+  inVoidRift?: boolean;
+  rng?: () => number;
+}): TrophyCastSpiritBonus {
+  const rng = params.rng ?? Math.random;
+  const tier = normalizeTrophyTier(params.trophyTier);
+  if (tier === 'legendary_trophy') {
+    const canRare = HIGH_BIOME_IDS.has(params.biomeId) || Boolean(params.inVoidRift);
+    const rareEggDropped = canRare && rng() < 0.25;
+    return {
+      spiritDewAdded: 12,
+      phantomGleamAdded: 120,
+      eggPityAdvance: 0,
+      normalEggDropped: !rareEggDropped,
+      rareEggDropped,
+    };
+  }
+  if (tier === 'trophy') {
+    return {
+      spiritDewAdded: 2,
+      phantomGleamAdded: 0,
+      eggPityAdvance: 15,
+      normalEggDropped: rng() < 0.05,
+      rareEggDropped: false,
+    };
+  }
+  return {
+    spiritDewAdded: 0,
+    phantomGleamAdded: 0,
+    eggPityAdvance: 0,
+    normalEggDropped: false,
+    rareEggDropped: false,
+  };
+}
+
 export function rollSpiritEggDrop(params: {
   eggDryCasts: number;
   biomeId: string;
   inVoidRift?: boolean;
+  extraPityAdvance?: number;
   rng?: () => number;
 }): EggDropRollOutput {
   const rng = params.rng ?? Math.random;
   let normalEggDropped = false;
   let rareEggDropped = false;
-  let nextEggDryCasts = params.eggDryCasts + 1;
+  let nextEggDryCasts = params.eggDryCasts + 1 + Math.max(0, Math.floor(params.extraPityAdvance ?? 0));
 
   if (nextEggDryCasts >= NORMAL_EGG_HARD_PITY || rng() < NORMAL_EGG_BASE_RATE) {
     normalEggDropped = true;
@@ -596,9 +660,10 @@ export async function ensurePlayerSpiritStateTx(tx: any, playerId: string) {
 
 export async function loadPlayerPhantomRuntimeTx(tx: any, playerId: string) {
   await ensurePhantomTideTables();
-  const [variantState, spiritState] = await Promise.all([
+  const [variantState, spiritState, trophySpeciesCount] = await Promise.all([
     ensurePlayerVariantStateTx(tx, playerId),
     ensurePlayerSpiritStateTx(tx, playerId),
+    loadPlayerTrophySpeciesCount(playerId, tx),
   ]);
   let companion: typeof schema.playerSeaSpirits.$inferSelect | null = null;
   if (spiritState.activeSpiritId) {
@@ -608,11 +673,13 @@ export async function loadPlayerPhantomRuntimeTx(tx: any, playerId: string) {
       eq(schema.playerSeaSpirits.status, 'companion'),
     )))[0] ?? null;
   }
+  const trophyResonance: TrophyResonanceSummary = computeTrophyResonance(trophySpeciesCount);
   return {
     variantState,
     spiritState,
     companion,
     companionModifiers: computeCompanionModifiers(companion),
+    trophyResonance,
     hardPity: computeEffectiveVariantHardPity(Number(variantState.totalDiscoveredCombos ?? 0)),
   };
 }
@@ -1434,17 +1501,21 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
       });
     }
 
-    // 2. Variant fish discovery rolls (core 5+3 bridge!)
+    // 2. Variant fish discovery rolls (core 5+3 + Trophy bridge!)
+    const trophySpeciesCount = await loadPlayerTrophySpeciesCount(playerId, tx);
+    const trophyResonance = computeTrophyResonance(trophySpeciesCount);
+    const spiritMods = computeCompanionModifiers(spirit);
     const extraVariantRolls =
       species.id === 'void_wyrmling' && DEEP_DISPATCH_BIOMES.has(dispatch.biomeId) ? 1 : 0;
     const totalVariantRolls = durCfg.variantRolls + extraVariantRolls;
     const variantScentPct = getTraitValue(spirit.traits, 'variant_scent') + (species.id === 'star_jelly' ? 20 : 0);
     const variantRollChance = Math.min(
-      0.75,
+      0.8,
       durCfg.baseVariantChance *
       (isPreferredBiome ? 1.25 : 1) *
       (spirit.isShiny ? 1.15 : 1) *
       (1 + variantScentPct / 100) *
+      trophyResonance.dispatchVariantMult *
       Math.min(1.35, lvScale),
     );
 
@@ -1485,7 +1556,12 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
           }
         }
         existingVariantSet.add(`${picked.id}:${vType}`);
-        const wRoll = rollSingleFishWeight(picked.rarity, biomeOrderIndex, 1, 1);
+        const wRoll = rollSingleFishWeight(
+          picked.rarity,
+          biomeOrderIndex,
+          spiritMods.weightMult,
+          spiritMods.trophyRateMult * trophyResonance.trophyRateMult * 3,
+        );
         variantFound.push({
           fishId: picked.id,
           fishName: picked.name,
@@ -1493,6 +1569,7 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
           biomeId: dispatch.biomeId,
           variantType: vType,
           weightGrams: wRoll.weightGrams,
+          trophyTier: wRoll.tier,
           caughtAt: now,
         });
       }
@@ -1578,6 +1655,7 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
         variantType: v.variantType,
         variantName: VARIANT_TYPE_MAP.get(v.variantType)?.shortName ?? v.variantType,
         weightGrams: v.weightGrams,
+        trophyTier: v.trophyTier ?? 'normal',
       })),
       spiritDewGained: dewGained,
       spiritExpGained,
@@ -1618,6 +1696,8 @@ export async function getPhantomTideOverview(playerId: string) {
     playerMasteryRows,
     variantBiomeCounts,
     totalFishCountRow,
+    trophySpeciesCount,
+    trophyBiomeCounts,
   ] = await Promise.all([
     db.select({ totalCasts: schema.players.totalCasts, currentBiomeId: schema.players.currentBiomeId })
       .from(schema.players).where(eq(schema.players.id, playerId)),
@@ -1639,6 +1719,13 @@ export async function getPhantomTideOverview(playerId: string) {
       GROUP BY f.biome_id
     `),
     db.execute(sql`SELECT COUNT(*)::int AS cnt FROM fish`),
+    loadPlayerTrophySpeciesCount(playerId, db),
+    db.execute(sql`
+      SELECT biome_id, COUNT(*)::int AS cnt
+      FROM trophy_fish_player_bests
+      WHERE player_id = ${playerId}::uuid AND tier IN ('trophy', 'legendary_trophy')
+      GROUP BY biome_id
+    `).catch(() => ({ rows: [] })),
   ]);
 
   const discoveredCombos = Number(vState.totalDiscoveredCombos ?? 0);
@@ -1669,6 +1756,11 @@ export async function getPhantomTideOverview(playerId: string) {
   for (const r of ((variantBiomeCounts as any)?.rows ?? [])) {
     variantDiscoveredByBiome.set(String(r.biome_id), Number(r.discovered ?? 0));
   }
+  const trophyCountByBiome = new Map<string, number>();
+  for (const r of ((trophyBiomeCounts as any)?.rows ?? [])) {
+    trophyCountByBiome.set(String(r.biome_id), Number(r.cnt ?? 0));
+  }
+  const trophyResonance = computeTrophyResonance(trophySpeciesCount);
 
   const formattedSpirits = SEA_SPIRIT_SPECIES.map((def) => {
     const owned = spiritBySpecies.get(def.id) ?? null;
@@ -1715,6 +1807,7 @@ export async function getPhantomTideOverview(playerId: string) {
         breakthroughDewCost: needsBreakthrough ? (BREAKTHROUGH_DEW_COSTS[owned.level] ?? 0) : 0,
         companionVariantBonusPct: Math.round((mods.variantRateMult - 1) * 100),
         companionWeightBonusPct: Math.round((mods.weightMult - 1) * 1000) / 10,
+        companionTrophyRateBonusPct: Math.round((mods.trophyRateMult - 1) * 100),
       },
     };
   });
@@ -1805,6 +1898,7 @@ export async function getPhantomTideOverview(playerId: string) {
         affinityColor: VARIANT_TYPE_MAP.get(activeCompanionDef.affinityVariant)?.accentColor ?? '#38bdf8',
         variantBonusPct: Math.round((activeCompanionMods.variantRateMult - 1) * 100),
         weightBonusPct: Math.round((activeCompanionMods.weightMult - 1) * 1000) / 10,
+        trophyRateBonusPct: Math.round((activeCompanionMods.trophyRateMult - 1) * 100),
       } : null,
       catalog: formattedSpirits,
     },
@@ -1824,8 +1918,10 @@ export async function getPhantomTideOverview(playerId: string) {
           name: b.name,
           incompleteMasteryCount: incompleteMasteryByBiome.get(b.id) ?? 0,
           variantDiscoveredCount: variantDiscoveredByBiome.get(b.id) ?? 0,
+          trophySpeciesCount: trophyCountByBiome.get(b.id) ?? 0,
         })),
     },
+    trophyResonance,
     redDotCount: claimableMilestones + readyDispatchesCount + (canClaimStarterEgg ? 1 : 0),
   };
 }

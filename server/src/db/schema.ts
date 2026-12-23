@@ -1254,6 +1254,7 @@ export const playerVariantFish = pgTable('player_variant_fish', {
   quantity: bigint('quantity', { mode: 'number' }).notNull().default(0),
   totalCaught: bigint('total_caught', { mode: 'number' }).notNull().default(0),
   bestWeightGrams: integer('best_weight_grams').notNull().default(0),
+  bestTrophyTier: varchar('best_trophy_tier', { length: 24 }).notNull().default('normal'),
   isLocked: boolean('is_locked').notNull().default(false),
   firstCaughtAt: timestamp('first_caught_at').notNull().defaultNow(),
   lastCaughtAt: timestamp('last_caught_at').notNull().defaultNow(),
@@ -1323,4 +1324,71 @@ export const playerSpiritDispatches = pgTable('player_spirit_dispatches', {
     .on(t.spiritId)
     .where(sql`${t.status} = 'active'`),
   index('player_spirit_dispatches_player_idx').on(t.playerId, t.status),
+]);
+
+// ============ ARCANE AQUARIUM (奥术水族馆) ============
+
+export interface AquariumTankEntry {
+  slot: number;
+  source: 'normal' | 'variant' | 'rift';
+  fishId: string;
+  variantType?: string | null;
+  addedAt: string;
+}
+
+export interface AquariumCachedBonuses {
+  xpBonusPct: number;
+  goldBonusPct: number;
+  treasureBonusPct: number;
+  highRarityBonusPct: number;
+  weightBonusPct: number;
+  trophyRateBonusPct: number;
+  variantRateBonusPct: number;
+  displayedFishCount: number;
+  totalWeightGrams: number;
+}
+
+export const playerAquariumState = pgTable('player_aquarium_state', {
+  playerId: uuid('player_id').primaryKey().references(() => players.id, { onDelete: 'cascade' }),
+  hallName: varchar('hall_name', { length: 32 }).notNull().default('星澜奥术海馆'),
+  hallMotto: varchar('hall_motto', { length: 80 }).notNull().default('汇万海珍鳞，藏星汐巨影。'),
+  isPublic: boolean('is_public').notNull().default(true),
+  unlockedTanks: integer('unlocked_tanks').notNull().default(1),
+  unlockedThemes: jsonb('unlocked_themes').$type<string[]>().notNull().default(['coral_sunlight']),
+  pearlEssence: bigint('pearl_essence', { mode: 'number' }).notNull().default(0),
+  totalEcologyScore: integer('total_ecology_score').notNull().default(0),
+  cachedBonuses: jsonb('cached_bonuses').$type<Partial<AquariumCachedBonuses>>().notNull().default({}),
+  totalLikes: integer('total_likes').notNull().default(0),
+  lastHarvestAt: timestamp('last_harvest_at').notNull().defaultNow(),
+  dailyVisitDate: varchar('daily_visit_date', { length: 10 }),
+  dailyVisitLikes: integer('daily_visit_likes').notNull().default(0),
+  claimedMilestones: jsonb('claimed_milestones').$type<string[]>().notNull().default([]),
+  shopPurchases: jsonb('shop_purchases').$type<Record<string, number>>().notNull().default({}),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (t) => [
+  index('player_aquarium_state_public_score_idx').on(t.isPublic, t.totalEcologyScore),
+]);
+
+export const playerAquariumTanks = pgTable('player_aquarium_tanks', {
+  playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  tankIndex: integer('tank_index').notNull(),
+  name: varchar('name', { length: 24 }).notNull().default('主展缸'),
+  themeId: varchar('theme_id', { length: 32 }).notNull().default('coral_sunlight'),
+  capacity: integer('capacity').notNull().default(6),
+  guardianSpiritId: uuid('guardian_spirit_id'),
+  entries: jsonb('entries').$type<AquariumTankEntry[]>().notNull().default([]),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.playerId, t.tankIndex] }),
+  index('player_aquarium_tanks_player_idx').on(t.playerId),
+]);
+
+export const playerAquariumLikes = pgTable('player_aquarium_likes', {
+  visitorId: uuid('visitor_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  hostId: uuid('host_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+  likeDate: varchar('like_date', { length: 10 }).notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.visitorId, t.hostId, t.likeDate] }),
+  index('player_aquarium_likes_host_idx').on(t.hostId, t.likeDate),
 ]);

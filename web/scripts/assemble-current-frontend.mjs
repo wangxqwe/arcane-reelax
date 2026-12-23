@@ -52,6 +52,12 @@ const phantomJs = fs.readFileSync(path.join(root, 'public', 'phantom-tide.js'));
 const phantomJsHash = createHash('sha256').update(phantomJs).digest('hex').slice(0, 12);
 if (!index.includes('/phantom-tide.css')) index = index.replace('</head>', `  <link rel="stylesheet" href="/phantom-tide.css?v=${phantomCssHash}" />\n</head>`);
 if (!index.includes('/phantom-tide.js')) index = index.replace('</body>', `  <script src="/phantom-tide.js?v=${phantomJsHash}"></script>\n</body>`);
+const aqCss = fs.readFileSync(path.join(root, 'public', 'arcane-aquarium.css'));
+const aqCssHash = createHash('sha256').update(aqCss).digest('hex').slice(0, 12);
+const aqJs = fs.readFileSync(path.join(root, 'public', 'arcane-aquarium.js'));
+const aqJsHash = createHash('sha256').update(aqJs).digest('hex').slice(0, 12);
+if (!index.includes('/arcane-aquarium.css')) index = index.replace('</head>', `  <link rel="stylesheet" href="/arcane-aquarium.css?v=${aqCssHash}" />\n</head>`);
+if (!index.includes('/arcane-aquarium.js')) index = index.replace('</body>', `  <script src="/arcane-aquarium.js?v=${aqJsHash}"></script>\n</body>`);
 // Keep the player theme after the recovered bundle and event styles.
 const theme = fs.readFileSync(path.join(root, 'public', 'player-ui.css'));
 const version = createHash('sha256').update(theme).digest('hex').slice(0, 12);
@@ -148,7 +154,7 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
       )
       .replace(
         'e.jsxs("div",{className:"catch-reward",children:[fe?.kind==="artifact"&&fe.furnaceCarbon?e.jsxs("span",{children:["炉岩碳 +",fe.furnaceCarbon," 份"]}):null,e.jsx("span",{children:N$(fe)}),',
-        'e.jsxs("div",{className:"catch-reward",children:[fe?.kind==="artifact"&&fe.furnaceCarbon?e.jsxs("span",{children:["炉岩碳 +",fe.furnaceCarbon," 份"]}):null,e.jsx("span",{children:N$(fe)}),fe?.bonusExtraFishCount>0?e.jsxs("span",{className:"te-extra-fish-badge",children:[fe.bonusExtraFishSource||"生态异象"," 额外 +",fe.bonusExtraFishCount," 条"]}):null,fe?.weightKg?e.jsxs("span",{className:`tf-catch-weight tf-catch-weight--${fe.trophyTier||"normal"}`,children:["重量 ",fe.weightKg," kg",fe.trophyTier&&fe.trophyTier!=="normal"&&fe.trophyTierLabel?`（${fe.trophyTierLabel}）`:""]}):null,fe?.variantCatch?e.jsxs("span",{className:"pt-catch-variant",children:["✨ ",fe.variantCatch.variantName,"异色"]}):null,fe?.spiritEggDrop?e.jsxs("span",{className:"pt-catch-egg",children:["🥚 掉得",fe.spiritEggDrop==="rare"?"星渊圣蛋":"潮汐灵蛋"]}):null,',
+        'e.jsxs("div",{className:"catch-reward",children:[fe?.kind==="artifact"&&fe.furnaceCarbon?e.jsxs("span",{children:["炉岩碳 +",fe.furnaceCarbon," 份"]}):null,e.jsx("span",{children:N$(fe)}),fe?.bonusExtraFishCount>0?e.jsxs("span",{className:"te-extra-fish-badge",children:[fe.bonusExtraFishSource||"生态异象"," 额外 +",fe.bonusExtraFishCount," 条"]}):null,fe?.weightKg?e.jsxs("span",{className:`tf-catch-weight tf-catch-weight--${fe.trophyTier||"normal"}`,children:["重量 ",fe.weightKg," kg",fe.trophyTier&&fe.trophyTier!=="normal"&&fe.trophyTierLabel?`（${fe.trophyTierLabel}）`:""]}):null,fe?.variantCatch?e.jsxs("span",{className:"pt-catch-variant",children:[fe.variantCatch.byLegendaryTrophy?"🌟 传奇巨物必出·":"✨ ",fe.variantCatch.variantName,"异色"]}):null,fe?.spiritEggDrop?e.jsxs("span",{className:"pt-catch-egg",children:["🥚 掉得",fe.spiritEggDrop==="rare"?"星渊圣蛋":"潮汐灵蛋"]}):null,(fe?.spiritDewBonus>0||fe?.trophyGleamBonus>0)?e.jsxs("span",{className:"pt-catch-trophy-bonus",children:["👑 巨物馈赠",fe.spiritDewBonus>0?` 海灵露+${fe.spiritDewBonus}`:"",fe.trophyGleamBonus>0?` 微光+${fe.trophyGleamBonus}`:""]}):null,',
       )
       .replace(
         'for(const h of r){const m=n.fishRarityMultipliers[h]??1,p=i.rarityMultipliers[h]??1;d[h]=Math.max(0,m+p-1)}',

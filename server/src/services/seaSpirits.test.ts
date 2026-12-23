@@ -9,6 +9,7 @@ import {
   maxTraitSlotsForSpirit,
   NORMAL_EGG_HARD_PITY,
   rollSpiritEggDrop,
+  rollTrophyCastSpiritBonus,
   SEA_SPIRIT_SPECIES,
   SPIRIT_MAX_LEVEL,
 } from './seaSpirits.js';
@@ -97,8 +98,19 @@ describe('seaSpirits service', () => {
     expect(mods.affinityVariant).toBe('starlight');
     expect(mods.variantRateMult).toBeCloseTo(1.73, 2);
     expect(mods.weightMult).toBeCloseTo(1.035, 3);
+    expect(mods.trophyRateMult).toBeCloseTo(1.48, 2); // 0.22 + 0.05 shiny + 0.21 giant_buddy
     expect(mods.extraPityChanceByWeather('arcane_surge')).toBe(0.25);
     expect(mods.extraPityChanceByWeather('rain')).toBe(0);
+
+    const trophyBonus = rollTrophyCastSpiritBonus({ trophyTier: 'trophy', biomeId: 'b_005', rng: () => 0.01 });
+    expect(trophyBonus.spiritDewAdded).toBe(2);
+    expect(trophyBonus.eggPityAdvance).toBe(15);
+    expect(trophyBonus.normalEggDropped).toBe(true);
+
+    const legBonus = rollTrophyCastSpiritBonus({ trophyTier: 'legendary_trophy', biomeId: 'b_016', rng: () => 0.1 });
+    expect(legBonus.spiritDewAdded).toBe(12);
+    expect(legBonus.phantomGleamAdded).toBe(120);
+    expect(legBonus.rareEggDropped).toBe(true);
 
     const reducedMs = computeEffectiveDispatchDurationMs(8, 'amber_turtle', [
       { id: 'swift_voyage', tier: 'legendary', value: 18 },

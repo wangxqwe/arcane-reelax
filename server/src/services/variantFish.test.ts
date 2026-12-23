@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeEffectiveVariantHardPity,
+  computeTrophyResonance,
   computeUnlockedDispatchSlots,
   computeVariantPityReductionPct,
   computeVariantSoftPityMultiplier,
@@ -101,5 +102,40 @@ describe('variantFish service (Phantom Tide)', () => {
 
     expect(VARIANT_MILESTONES.length).toBeGreaterThanOrEqual(8);
     expect(gleamPerVariantFish('arcane')).toBeGreaterThan(gleamPerVariantFish('common'));
+    expect(gleamPerVariantFish('legendary', 'trophy')).toBe(Math.round(150 * 1.5));
+    expect(gleamPerVariantFish('legendary', 'legendary_trophy')).toBe(Math.round(150 * 2.5));
+  });
+
+  it('amplifies variant odds on trophy fish, guarantees variant on legendary_trophy without resetting pity, and scales Trophy Resonance', () => {
+    const legRes = rollEcologicalVariant({
+      rarity: 'common',
+      trophyTier: 'legendary_trophy',
+      dryCasts: 1450,
+      hardPity: 2000,
+      elixirCharges: 0,
+      elixirVariantType: null,
+      rng: () => 0.9999,
+    });
+    expect(legRes.triggered).toBe(true);
+    expect(legRes.triggeredByLegendaryTrophy).toBe(true);
+    expect(legRes.nextDryCasts).toBe(1450); // preserves pity!
+
+    const trophyMiss = rollEcologicalVariant({
+      rarity: 'common',
+      trophyTier: 'trophy',
+      dryCasts: 100,
+      hardPity: 2000,
+      elixirCharges: 0,
+      elixirVariantType: null,
+      rng: () => 0.99,
+    });
+    expect(trophyMiss.triggered).toBe(false);
+    expect(trophyMiss.nextDryCasts).toBe(106); // +1 normal +5 trophy advance
+
+    expect(computeTrophyResonance(0).currentTier).toBe(0);
+    expect(computeTrophyResonance(5).trophyRateBonusPct).toBe(5);
+    expect(computeTrophyResonance(35).variantRateBonusPct).toBe(15);
+    expect(computeTrophyResonance(150).dispatchVariantBonusPct).toBe(20);
+    expect(computeTrophyResonance(999).trophyRateBonusPct).toBe(25);
   });
 });

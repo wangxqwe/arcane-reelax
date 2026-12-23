@@ -157,6 +157,72 @@
   background: linear-gradient(110deg, #0f766e, #4338ca);
   box-shadow: 0 2px 8px rgba(15, 118, 110, 0.35);
 }
+.pt-catch-trophy-bonus {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fffbeb;
+  background: linear-gradient(110deg, #d97706, #b45309);
+  box-shadow: 0 2px 8px rgba(217, 119, 6, 0.38);
+}
+
+/* ---- Trophy Crown Specimen & Resonance Strip ---- */
+.pt-crown-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.pt-crown-badge--trophy {
+  background: rgba(245, 158, 11, 0.2);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+.pt-crown-badge--legendary_trophy {
+  background: linear-gradient(110deg, rgba(245, 158, 11, 0.28), rgba(236, 72, 153, 0.28));
+  color: #f59e0b;
+  border: 1px solid rgba(251, 191, 36, 0.78);
+}
+:root[data-theme="dark"] .pt-crown-badge--trophy { color: #fcd34d; }
+:root[data-theme="dark"] .pt-crown-badge--legendary_trophy { color: #fef08a; }
+.pt-vcell.is-crown {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.12), transparent);
+}
+.pt-trophy-tiers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.pt-trophy-tier-chip {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft, rgba(148, 163, 184, 0.28));
+  background: var(--surface, #fff);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pt-trophy-tier-chip.is-unlocked {
+  border-color: rgba(245, 158, 11, 0.72);
+  background: rgba(245, 158, 11, 0.1);
+}
+:root[data-theme="dark"] .pt-modal .pt-trophy-tier-chip {
+  background: var(--surface, #102332);
+}
+:root[data-theme="dark"] .pt-modal .pt-trophy-tier-chip.is-unlocked {
+  background: rgba(245, 158, 11, 0.16);
+}
 
 /* ---- Fishing Page Compact Card ---- */
 .pt-fishing-card {

@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS "player_variant_fish" (
   "quantity" bigint DEFAULT 0 NOT NULL,
   "total_caught" bigint DEFAULT 0 NOT NULL,
   "best_weight_grams" integer DEFAULT 0 NOT NULL,
+  "best_trophy_tier" varchar(24) DEFAULT 'normal' NOT NULL,
   "is_locked" boolean DEFAULT false NOT NULL,
   "first_caught_at" timestamp DEFAULT now() NOT NULL,
   "last_caught_at" timestamp DEFAULT now() NOT NULL,

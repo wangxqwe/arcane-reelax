@@ -27,7 +27,13 @@ import {
   shouldDropArcaneGuidance,
 } from '../services/arcaneGuidance.js';
 import { tryClaimGoldenTideForCastBatchTx } from '../services/goldenTide.js';
-import { recordTrophyCatchesTx, rollSingleFishWeight } from '../services/trophyFish.js';
+import {
+  formatWeightKg,
+  recordTrophyCatchesTx,
+  rollSingleFishWeight,
+  TROPHY_TIER_LABELS,
+  type TrophyTier,
+} from '../services/trophyFish.js';
 import { loadReincarnationRoundMap } from '../services/reincarnationDisplay.js';
 import { loadEquippedAvatarFrameMap } from '../services/avatarFrames.js';
 import { resolveAvatarInfo } from '../services/customAvatar.js';
@@ -74,15 +80,22 @@ import {
   rollEcologicalVariant,
   VARIANT_TYPE_MAP,
   type PendingVariantCatch,
+  type TrophyResonanceSummary,
   type VariantTypeId,
 } from '../services/variantFish.js';
 import {
   loadPlayerPhantomRuntimeTx,
   persistSpiritDropsTx,
   rollSpiritEggDrop,
+  rollTrophyCastSpiritBonus,
   SEA_SPIRIT_SPECIES_MAP,
   type CompanionRuntimeModifiers,
 } from '../services/seaSpirits.js';
+import {
+  loadPlayerAquariumBuffsTx,
+  refreshAquariumBonusesIfFishDisplayedTx,
+  type AquariumActiveBonusesSummary,
+} from '../services/aquarium.js';
 import {
   getPlayerTideCompassOverview,
   getTideCompassModifiers,
@@ -1078,7 +1091,10 @@ interface BatchRollContext {
   phantomElixirVariantType: VariantTypeId | null;
   phantomGlobalRateMult: number;
   phantomCompanionMods: CompanionRuntimeModifiers;
+  phantomTrophyResonance: TrophyResonanceSummary;
+  aquariumBuffs: AquariumActiveBonusesSummary;
   pendingVariantCatches: PendingVariantCatch[];
+  phantomBonusGleamDelta: number;
   phantomEggDryCasts: number;
   phantomEggDryCastsInitial: number;
   phantomNormalEggsDelta: number;
@@ -1225,7 +1241,7 @@ async function loadBatchRollContextTx(
     }
   }
 
-  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses, reincRoundMap, christmasBlessing, phantomRuntime, phantomGlobalRateMult] = await Promise.all([
+  const [arcaneGuidanceChargesInitial, specialBaitState, tideCompassState, bondBonuses, reincRoundMap, christmasBlessing, phantomRuntime, phantomGlobalRateMult, aquariumBuffs] = await Promise.all([
     loadArcaneGuidanceCharges(playerId, tx),
     loadPlayerSpecialBaitState(playerId, tx),
     loadPlayerTideCompassState(playerId, tx),
@@ -1234,6 +1250,7 @@ async function loadBatchRollContextTx(
     loadActiveChristmasBlessing(new Date(), tx),
     loadPlayerPhantomRuntimeTx(tx, playerId),
     loadGlobalVariantRateMultiplier(tx),
+    loadPlayerAquariumBuffsTx(tx, playerId),
   ]);
   const riftCtx = await loadPlayerRiftRuntimeContext(
     playerId,
@@ -1328,7 +1345,10 @@ async function loadBatchRollContextTx(
     phantomElixirVariantType: (phantomRuntime.variantState.elixirVariantType as VariantTypeId | null) ?? null,
     phantomGlobalRateMult,
     phantomCompanionMods: phantomRuntime.companionModifiers,
+    phantomTrophyResonance: phantomRuntime.trophyResonance,
+    aquariumBuffs,
     pendingVariantCatches: [],
+    phantomBonusGleamDelta: 0,
     phantomEggDryCasts: Number(phantomRuntime.spiritState.eggDryCasts ?? 0),
     phantomEggDryCastsInitial: Number(phantomRuntime.spiritState.eggDryCasts ?? 0),
     phantomNormalEggsDelta: 0,
@@ -1430,10 +1450,12 @@ function rollCastInMemory(
   const voidResonanceWeightMult = 1 + voidResonance.globalWeightBonusBp / 10_000;
 
   const rodEffect = rod?.specialEffect ?? null;
+  const aqTreasureMult = ctx.aquariumBuffs.treasureMult;
   const gearRodMultiplier =
     (rodEffect?.kind === 'gear_weight' ? 1 + Number(rodEffect.value) / 10_000 : 1) *
     compassMods.gearWeightMult *
     bondTreasureMult *
+    aqTreasureMult *
     riftTreasureMult;
   const fortuneBaitDropMult = activeSpecialBaitId === 'fortune_bait' ? 1.25 : 1;
   const chestRodMultiplier =
@@ -1442,6 +1464,7 @@ function rollCastInMemory(
     fortuneBaitDropMult *
     compassMods.chestWeightMult *
     bondTreasureMult *
+    aqTreasureMult *
     riftTreasureMult *
     (migPhen?.chestWeightMult ?? 1);
 
@@ -1452,7 +1475,7 @@ function rollCastInMemory(
     gearRodMultiplier,
     chestRodMultiplier,
     weatherGearMultiplier: w?.gearCategoryMultiplier ?? 1,
-    weatherRelicMultiplier: (w?.relicCategoryMultiplier ?? 1) * fortuneBaitDropMult * compassMods.relicWeightMult * bondTreasureMult * riftTreasureMult * (migPhen?.relicWeightMult ?? 1),
+    weatherRelicMultiplier: (w?.relicCategoryMultiplier ?? 1) * fortuneBaitDropMult * compassMods.relicWeightMult * bondTreasureMult * aqTreasureMult * riftTreasureMult * (migPhen?.relicWeightMult ?? 1),
     adminMultipliers: playerProbability.categoryMultipliers,
   });
 
@@ -1474,6 +1497,7 @@ function rollCastInMemory(
     (activeSpecialBaitId === 'arcane_bait' ? 1.2 : 1) *
     compassMods.highRarityWeightMult *
     bondHighRarityMult *
+    ctx.aquariumBuffs.highRarityMult *
     voidResonanceHighRarityMult *
     riftHighRarityMult *
     xmasHighRarityMult;
@@ -1634,12 +1658,16 @@ function rollCastInMemory(
     voidResonanceWeightMult *
     (migPhen?.weightMult ?? 1) *
     (riftEffects ? 1 + riftEffects.weightBonusBp / 10_000 : 1) *
-    ctx.phantomCompanionMods.weightMult;
+    ctx.phantomCompanionMods.weightMult *
+    ctx.aquariumBuffs.weightMult;
   const ecologyTrophyRateMult =
     compassMods.trophyRateMult *
     (migPhen?.trophyRateMult ?? 1) *
     (riftEffects ? 1 + riftEffects.trophyRateMultBonus : 1) *
-    (xmasBlessing && xmasBlessing.trophyRateBp > 0 ? 1 + xmasBlessing.trophyRateBp / 10_000 : 1);
+    (xmasBlessing && xmasBlessing.trophyRateBp > 0 ? 1 + xmasBlessing.trophyRateBp / 10_000 : 1) *
+    ctx.phantomCompanionMods.trophyRateMult *
+    ctx.phantomTrophyResonance.trophyRateMult *
+    ctx.aquariumBuffs.trophyRateMult;
 
   if (resultKind === 'fish') {
     let rawFishOfRarity: Array<typeof schema.fish.$inferSelect>;
@@ -1845,7 +1873,7 @@ function rollCastInMemory(
     Number(effects.globalDirectGoldBonusBasisPoints ?? 0)
   ) / 10_000;
   const specialBaitGoldMult = activeSpecialBaitId === 'fortune_bait' ? 1.2 : 1;
-  const ecologyGoldMult = compassMods.goldMult * bondGoldMult;
+  const ecologyGoldMult = compassMods.goldMult * bondGoldMult * ctx.aquariumBuffs.goldMult;
   directGold = Math.floor(directGold * masteryGoldMult * bonuses.gold * specialBaitGoldMult * ecologyGoldMult);
   if (chestGoldMultiplier > 0) {
     const chestGoldBonusPercent = Math.min(25, Math.max(0, Math.floor(Number((reincEffects as any).chest_gold ?? 0))));
@@ -1896,7 +1924,8 @@ function rollCastInMemory(
     voidResonanceXpMult *
     (migPhen?.xpMult ?? 1) *
     riftXpBaseMult *
-    riftEpicBurstMult;
+    riftEpicBurstMult *
+    ctx.aquariumBuffs.xpMult;
   const baseExp = Math.floor(
     (6.5 + Math.random() * 0.5) *
     levelMultiplier(playerLevel) *
@@ -1953,19 +1982,36 @@ function rollCastInMemory(
     }
   }
 
-  let variantCatch: { fishId: string; fishName: string; variantType: VariantTypeId; variantName: string; accentColor: string } | null = null;
+  let variantCatch: { fishId: string; fishName: string; variantType: VariantTypeId; variantName: string; accentColor: string; trophyTier: TrophyTier; byLegendaryTrophy?: boolean } | null = null;
   let spiritEggDrop: 'normal' | 'rare' | null = null;
   let spiritDewBonus = 0;
+  let trophyGleamBonus = 0;
+  let castWeightGrams: number | null = null;
+  let castTrophyTier: TrophyTier | null = null;
+  let extraEggPityAdvance = 0;
 
   if (resultKind === 'fish' && fishRow && !mutatedRiftFish) {
+    // Authoritative single cast weighing shared by Trophy Records, latestCatch UI, Variant Fish, and Spirit bonuses
+    const isGiantBait = activeSpecialBaitId === 'giant_bait';
+    const rolledCastWeight = rollSingleFishWeight(
+      rarity,
+      Number(b.orderIndex ?? 1),
+      (isGiantBait ? 1.12 : 1) * ecologyWeightMult,
+      (isGiantBait ? 2.0 : 1) * ecologyTrophyRateMult,
+    );
+    castWeightGrams = rolledCastWeight.weightGrams;
+    castTrophyTier = rolledCastWeight.tier;
+
     const vRoll = rollEcologicalVariant({
       rarity,
+      trophyTier: castTrophyTier,
       dryCasts: ctx.phantomVariantDryCasts,
       hardPity: ctx.phantomVariantHardPity,
       weatherId,
       companionAffinity: ctx.phantomCompanionMods.affinityVariant,
       companionRateMult: ctx.phantomCompanionMods.variantRateMult,
       companionExtraPityChance: ctx.phantomCompanionMods.extraPityChanceByWeather(weatherId),
+      trophyResonanceVariantMult: ctx.phantomTrophyResonance.variantRateMult * ctx.aquariumBuffs.variantRateMult,
       elixirCharges: ctx.phantomElixirCharges,
       elixirVariantType: ctx.phantomElixirVariantType,
       globalRateMultiplier: ctx.phantomGlobalRateMult,
@@ -1975,19 +2021,14 @@ function rollCastInMemory(
     ctx.phantomElixirVariantType = vRoll.nextElixirVariantType;
     if (vRoll.triggered && vRoll.variantType) {
       const vDef = VARIANT_TYPE_MAP.get(vRoll.variantType);
-      const rolledSpecWeight = rollSingleFishWeight(
-        rarity,
-        Number(b.orderIndex ?? 1),
-        ecologyWeightMult,
-        ecologyTrophyRateMult,
-      );
       ctx.pendingVariantCatches.push({
         fishId: fishRow.id,
         fishName: fishRow.name,
         rarity,
         biomeId,
         variantType: vRoll.variantType,
-        weightGrams: rolledSpecWeight.weightGrams,
+        weightGrams: castWeightGrams,
+        trophyTier: castTrophyTier,
         caughtAt: castTime,
       });
       variantCatch = {
@@ -1996,19 +2037,46 @@ function rollCastInMemory(
         variantType: vRoll.variantType,
         variantName: vDef?.shortName ?? vRoll.variantType,
         accentColor: vDef?.accentColor ?? '#38bdf8',
+        trophyTier: castTrophyTier,
+        ...(vRoll.triggeredByLegendaryTrophy ? { byLegendaryTrophy: true } : {}),
       };
     }
+
+    // Trophy & Legendary Trophy direct Spirit Dew / Gleam / Egg rewards
+    const trophyBonus = rollTrophyCastSpiritBonus({
+      trophyTier: castTrophyTier,
+      biomeId,
+      inVoidRift: Boolean(activeRiftDepth),
+    });
+    if (trophyBonus.spiritDewAdded > 0) {
+      ctx.phantomSpiritDewDelta += trophyBonus.spiritDewAdded;
+      spiritDewBonus += trophyBonus.spiritDewAdded;
+    }
+    if (trophyBonus.phantomGleamAdded > 0) {
+      ctx.phantomBonusGleamDelta += trophyBonus.phantomGleamAdded;
+      trophyGleamBonus += trophyBonus.phantomGleamAdded;
+    }
+    if (trophyBonus.normalEggDropped) {
+      ctx.phantomNormalEggsDelta += 1;
+      spiritEggDrop = spiritEggDrop === 'rare' ? 'rare' : 'normal';
+    }
+    if (trophyBonus.rareEggDropped) {
+      ctx.phantomRareEggsDelta += 1;
+      spiritEggDrop = 'rare';
+    }
+    extraEggPityAdvance = trophyBonus.eggPityAdvance;
   }
 
   const eggRoll = rollSpiritEggDrop({
     eggDryCasts: ctx.phantomEggDryCasts,
     biomeId,
     inVoidRift: Boolean(activeRiftDepth),
+    extraPityAdvance: extraEggPityAdvance,
   });
   ctx.phantomEggDryCasts = eggRoll.nextEggDryCasts;
   if (eggRoll.normalEggDropped) {
     ctx.phantomNormalEggsDelta += 1;
-    spiritEggDrop = 'normal';
+    if (!spiritEggDrop) spiritEggDrop = 'normal';
   }
   if (eggRoll.rareEggDropped) {
     ctx.phantomRareEggsDelta += 1;
@@ -2017,7 +2085,7 @@ function rollCastInMemory(
   const dewChance = ctx.phantomCompanionMods.bonusDewChanceByWeather(weatherId);
   if (dewChance > 0 && Math.random() < dewChance) {
     ctx.phantomSpiritDewDelta += 1;
-    spiritDewBonus = 1;
+    spiritDewBonus += 1;
   }
 
   return {
@@ -2025,9 +2093,16 @@ function rollCastInMemory(
     kind: resultKind,
     fishId: mutatedRiftFish ? null : (fishRow?.id ?? null),
     ...(mutatedRiftFish ? { isRiftFish: true, riftFishId: mutatedRiftFish.id, riftFishWeightGrams, riftFishTier } : {}),
+    ...(castWeightGrams !== null && castTrophyTier !== null ? {
+      weightGrams: castWeightGrams,
+      weightKg: formatWeightKg(castWeightGrams),
+      trophyTier: castTrophyTier,
+      trophyTierLabel: TROPHY_TIER_LABELS[castTrophyTier],
+    } : {}),
     ...(variantCatch ? { variantCatch } : {}),
     ...(spiritEggDrop ? { spiritEggDrop } : {}),
     ...(spiritDewBonus > 0 ? { spiritDewBonus } : {}),
+    ...(trophyGleamBonus > 0 ? { trophyGleamBonus } : {}),
     name: mutatedRiftFish
       ? `【裂隙】${mutatedRiftFish.name}`
       : (fishRow?.name ?? (resultKind === 'artifact' ? (artifactName ?? '神器') : resultKind === 'carbon' ? '炉岩碳' : resultKind === 'relic' ? '遗物' : resultKind === 'chest' ? '金币宝箱' : '装备')),
@@ -2180,6 +2255,7 @@ async function flushBatchRollContextTx(tx: any, ctx: BatchRollContext): Promise<
 
   if (
     ctx.pendingVariantCatches.length > 0 ||
+    ctx.phantomBonusGleamDelta > 0 ||
     ctx.phantomVariantDryCasts !== ctx.phantomVariantDryCastsInitial ||
     ctx.phantomElixirCharges !== ctx.phantomElixirChargesInitial
   ) {
@@ -2189,6 +2265,7 @@ async function flushBatchRollContextTx(tx: any, ctx: BatchRollContext): Promise<
       nextDryCasts: ctx.phantomVariantDryCasts,
       nextElixirCharges: ctx.phantomElixirCharges,
       nextElixirVariantType: ctx.phantomElixirVariantType,
+      bonusGleamDelta: ctx.phantomBonusGleamDelta,
       now: new Date(),
     });
   }
@@ -2330,6 +2407,14 @@ async function applyCastRewardsTx(tx: any, playerId: string, results: any[]) {
       playerNickname: player.nickname,
       results,
     });
+    const caughtFishIdsForAquarium = new Set<string>();
+    for (const r of results as any[]) {
+      if (r?.fishId) caughtFishIdsForAquarium.add(String(r.fishId));
+      if (r?.riftFishId) caughtFishIdsForAquarium.add(String(r.riftFishId));
+    }
+    if (caughtFishIdsForAquarium.size > 0) {
+      await refreshAquariumBonusesIfFishDisplayedTx(tx, playerId, caughtFishIdsForAquarium);
+    }
     invalidatePlayerBondCache(playerId);
   }
 
@@ -3093,7 +3178,7 @@ async function countPendingGuildApps(playerId: string, conn: any = db) {
 
 async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<{ activeBuffs: any[]; rarityWeightMultipliers: Record<string, number> }> {
   const now = new Date();
-  const [playerBuffs, globalBuffs, shopCatalog, specialBait, tideCompass, bondBonuses, playerBiomeRow, reincRoundMap]: [
+  const [playerBuffs, globalBuffs, shopCatalog, specialBait, tideCompass, bondBonuses, playerBiomeRow, reincRoundMap, phantomRuntime, aquariumBuffs]: [
     (typeof schema.playerBuffs.$inferSelect)[],
     GlobalBuffRow[],
     (typeof schema.shopBuffs.$inferSelect)[],
@@ -3102,6 +3187,8 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     PlayerBondBonusSummary,
     Array<{ currentBiomeId: string; level: number }>,
     Map<string, number>,
+    Awaited<ReturnType<typeof loadPlayerPhantomRuntimeTx>>,
+    AquariumActiveBonusesSummary,
   ] = await Promise.all([
     conn.select().from(schema.playerBuffs).where(and(eq(schema.playerBuffs.playerId, playerId), gt(schema.playerBuffs.endsAt, now))),
     conn.select(globalBuffSelection).from(schema.globalBuffs).where(activeGlobalBuff(now)),
@@ -3111,6 +3198,8 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     getPlayerFishpediaBondBonuses(playerId, conn),
     conn.select({ currentBiomeId: schema.players.currentBiomeId, level: schema.players.level }).from(schema.players).where(eq(schema.players.id, playerId)).limit(1),
     loadReincarnationRoundMap([playerId], conn),
+    loadPlayerPhantomRuntimeTx(conn, playerId),
+    loadPlayerAquariumBuffsTx(conn, playerId),
   ]);
   const riftCtx = await loadPlayerRiftRuntimeContext(
     playerId,
@@ -3326,6 +3415,145 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
       status: 'active',
       purchaser: null,
     });
+  }
+
+  // 随行海灵 & 巨物威压共鸣加成（鱼体重 / 巨物触发率）
+  const spMods = phantomRuntime.companionModifiers;
+  const spWeightBp = Math.round((spMods.weightMult - 1) * 10_000);
+  if (spWeightBp > 0 && spMods.spiritName) {
+    out.push({
+      id: `sea-spirit:${spMods.speciesId}:weight`,
+      source: 'sea_spirit',
+      buffType: 'weight',
+      displayTag: `海灵·${spMods.spiritName}`,
+      displayDescription: `随行海灵「${spMods.spiritName}」巨物同伴词条提供鱼体重加成`,
+      bonusBasisPoints: spWeightBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  const spTrophyBp = Math.round((spMods.trophyRateMult - 1) * 10_000);
+  if (spTrophyBp > 0 && spMods.spiritName) {
+    out.push({
+      id: `sea-spirit:${spMods.speciesId}:trophy`,
+      source: 'sea_spirit',
+      buffType: 'trophy_rate',
+      displayTag: `海灵·${spMods.spiritName}`,
+      displayDescription: `随行海灵「${spMods.spiritName}」吸引巨物与传奇巨物`,
+      bonusBasisPoints: spTrophyBp,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+  const trRes = phantomRuntime.trophyResonance;
+  if (trRes.trophyRateBonusPct > 0) {
+    out.push({
+      id: `trophy-resonance:t${trRes.currentTier}:trophy`,
+      source: 'trophy_resonance',
+      buffType: 'trophy_rate',
+      displayTag: `巨物威压·${trRes.currentLabel}`,
+      displayDescription: `历史捕获 ${trRes.trophySpeciesCount} 种巨物激活共鸣（巨物率 +${trRes.trophyRateBonusPct}% · 异色率 +${trRes.variantRateBonusPct}% · 派遣异色 +${trRes.dispatchVariantBonusPct}%）`,
+      bonusBasisPoints: trRes.trophyRateBonusPct * 100,
+      startsAt: now.toISOString(),
+      endsAt: null,
+      status: 'active',
+      purchaser: null,
+    });
+  }
+
+  // 奥术水族馆：由鱼缸内鱼类品质与重量直接决定的实时加成（经验 / 金币 / 寻宝 / 高阶 / 体重 / 巨物率 / 异色率）
+  if (aquariumBuffs.displayedFishCount > 0) {
+    const totalKgText = (aquariumBuffs.totalWeightGrams / 1000).toFixed(2);
+    const aqTag = `奥术水族馆`;
+    const aqDesc = `缸内展示 ${aquariumBuffs.displayedFishCount} 尾鱼（总重 ${totalKgText} kg · 品质与重量直接加成${aquariumBuffs.variantRateBonusPct > 0 ? ` · 异色变异 +${aquariumBuffs.variantRateBonusPct}%` : ''}）`;
+    if (aquariumBuffs.xpBonusPct > 0) {
+      out.push({
+        id: 'aquarium:fish:xp',
+        source: 'arcane_aquarium',
+        buffType: 'experience',
+        displayTag: aqTag,
+        displayDescription: aqDesc,
+        bonusBasisPoints: Math.round(aquariumBuffs.xpBonusPct * 100),
+        startsAt: now.toISOString(),
+        endsAt: null,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (aquariumBuffs.goldBonusPct > 0) {
+      out.push({
+        id: 'aquarium:fish:gold',
+        source: 'arcane_aquarium',
+        buffType: 'gold',
+        displayTag: aqTag,
+        displayDescription: aqDesc,
+        bonusBasisPoints: Math.round(aquariumBuffs.goldBonusPct * 100),
+        startsAt: now.toISOString(),
+        endsAt: null,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (aquariumBuffs.treasureBonusPct > 0) {
+      out.push({
+        id: 'aquarium:fish:treasure',
+        source: 'arcane_aquarium',
+        buffType: 'treasure',
+        displayTag: aqTag,
+        displayDescription: `${aqDesc}（宝箱/遗物/装备权重加成）`,
+        bonusBasisPoints: Math.round(aquariumBuffs.treasureBonusPct * 100),
+        startsAt: now.toISOString(),
+        endsAt: null,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (aquariumBuffs.highRarityBonusPct > 0) {
+      out.push({
+        id: 'aquarium:fish:high_rarity',
+        source: 'arcane_aquarium',
+        buffType: 'high_rarity',
+        displayTag: aqTag,
+        displayDescription: `${aqDesc}（传说~奥秘鱼权重加成）`,
+        bonusBasisPoints: Math.round(aquariumBuffs.highRarityBonusPct * 100),
+        startsAt: now.toISOString(),
+        endsAt: null,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (aquariumBuffs.weightBonusPct > 0) {
+      out.push({
+        id: 'aquarium:fish:weight',
+        source: 'arcane_aquarium',
+        buffType: 'weight',
+        displayTag: aqTag,
+        displayDescription: `${aqDesc}（全海域鱼体重加成）`,
+        bonusBasisPoints: Math.round(aquariumBuffs.weightBonusPct * 100),
+        startsAt: now.toISOString(),
+        endsAt: null,
+        status: 'active',
+        purchaser: null,
+      });
+    }
+    if (aquariumBuffs.trophyRateBonusPct > 0) {
+      out.push({
+        id: 'aquarium:fish:trophy',
+        source: 'arcane_aquarium',
+        buffType: 'trophy_rate',
+        displayTag: aqTag,
+        displayDescription: `${aqDesc}（巨物与传奇巨物概率提升）`,
+        bonusBasisPoints: Math.round(aquariumBuffs.trophyRateBonusPct * 100),
+        startsAt: now.toISOString(),
+        endsAt: null,
+        status: 'active',
+        purchaser: null,
+      });
+    }
   }
 
   // 生态图鉴羁绊永久加成（经验 / 金币 / 高阶爆率 / 寻宝 / 体重）
@@ -3711,6 +3939,7 @@ async function activeBuffsAndOddsFor(playerId: string, conn: any = db): Promise<
     (activeSpecialBaitId === 'arcane_bait' ? 1.2 : 1) *
     compassStance.modifiers.highRarityWeightMult *
     (1 + (bondBonuses.highRarityBonusPct ?? 0) / 100) *
+    aquariumBuffs.highRarityMult *
     (1 + riftCtx.resonance.globalHighRarityWeightBp / 10_000) *
     (riftScaledActive ? 1 + riftScaledActive.highRarityWeightBp / 10_000 : 1) *
     (xmasBlessingActive && xmasBlessingActive.highRarityWeightBp > 0 ? 1 + xmasBlessingActive.highRarityWeightBp / 10_000 : 1);

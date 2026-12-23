@@ -2,6 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
 import { addPlayerLighthouseFreeDrawsTx } from '../routes/lighthouse.js';
+import { ensurePhantomTideTables } from './variantFish.js';
 
 export type TrophyTier = 'normal' | 'plump' | 'trophy' | 'legendary_trophy';
 
@@ -13,6 +14,9 @@ export interface TrophyRewardBundle {
   furnaceCarbon?: number;
   giftBox?: number;
   lighthouseFreeDraws?: number;
+  phantomGleam?: number;
+  spiritDew?: number;
+  normalSpiritEggs?: number;
 }
 
 export interface TrophyWeeklyWinner {
@@ -51,6 +55,9 @@ export const UNIFIED_WORLD_RECORD_REWARD: TrophyRewardBundle = {
   legendaryCrystal: 2,
   lighthouseFreeDraws: 1,
   furnaceCarbon: 3,
+  phantomGleam: 150,
+  spiritDew: 8,
+  normalSpiritEggs: 1,
 };
 
 const RARITY_BASE_KG: Record<string, number> = {
@@ -112,6 +119,9 @@ export function formatRewardSummary(r: TrophyRewardBundle): string {
   if (r.lighthouseFreeDraws) parts.push(`灯塔免费抽奖×${r.lighthouseFreeDraws}`);
   if (r.giftBox) parts.push(`遗物碎片礼盒×${r.giftBox}`);
   if (r.furnaceCarbon) parts.push(`炉岩碳×${r.furnaceCarbon}`);
+  if (r.phantomGleam) parts.push(`幻潮微光×${r.phantomGleam}`);
+  if (r.spiritDew) parts.push(`海灵露×${r.spiritDew}`);
+  if (r.normalSpiritEggs) parts.push(`潮汐灵蛋×${r.normalSpiritEggs}`);
   if (r.relics) parts.push(`遗物×${r.relics}`);
   return parts.join(' + ') || '—';
 }
@@ -341,6 +351,39 @@ async function grantTrophyRewardBundleTx(tx: any, playerId: string, bundle: Trop
   if ((bundle.lighthouseFreeDraws ?? 0) > 0) {
     await addPlayerLighthouseFreeDrawsTx(tx, playerId, bundle.lighthouseFreeDraws!);
   }
+
+  if ((bundle.phantomGleam ?? 0) > 0 || (bundle.spiritDew ?? 0) > 0 || (bundle.normalSpiritEggs ?? 0) > 0) {
+    await ensurePhantomTideTables();
+  }
+
+  if ((bundle.phantomGleam ?? 0) > 0) {
+    await tx.insert(schema.playerVariantState)
+      .values({ playerId, phantomGleam: bundle.phantomGleam! })
+      .onConflictDoUpdate({
+        target: schema.playerVariantState.playerId,
+        set: {
+          phantomGleam: sql`${schema.playerVariantState.phantomGleam} + ${bundle.phantomGleam!}`,
+          updatedAt: new Date(),
+        },
+      });
+  }
+
+  if ((bundle.spiritDew ?? 0) > 0 || (bundle.normalSpiritEggs ?? 0) > 0) {
+    await tx.insert(schema.playerSpiritState)
+      .values({
+        playerId,
+        spiritDew: bundle.spiritDew ?? 0,
+        normalEggs: bundle.normalSpiritEggs ?? 0,
+      })
+      .onConflictDoUpdate({
+        target: schema.playerSpiritState.playerId,
+        set: {
+          spiritDew: sql`${schema.playerSpiritState.spiritDew} + ${bundle.spiritDew ?? 0}`,
+          normalEggs: sql`${schema.playerSpiritState.normalEggs} + ${bundle.normalSpiritEggs ?? 0}`,
+          updatedAt: new Date(),
+        },
+      });
+  }
 }
 
 async function loadWeeklyState(conn: any = db): Promise<TrophyWeeklyState> {
@@ -505,8 +548,15 @@ export async function recordTrophyCatchesTx(
       for (const e of entries) {
         const meta = catalog.byId.get(e.fishId);
         if (!meta) continue;
-        // Roll once per cast (not per multi-catch fish count) so multi-fish stats do not inflate trophy rates
-        const rolled = rollSingleFishWeight(meta.rarity, meta.biomeOrder, castWeightMult, castTrophyRateMult);
+        // Reuse pre-rolled authoritative cast weight when already calculated during rollCastInMemory
+        const preWeight = Number(e.target.weightGrams ?? 0);
+        const preTier = e.target.trophyTier as TrophyTier | undefined;
+        const validPre =
+          preWeight > 0 &&
+          (preTier === 'normal' || preTier === 'plump' || preTier === 'trophy' || preTier === 'legendary_trophy');
+        const rolled = validPre
+          ? { weightGrams: preWeight, tier: preTier! }
+          : rollSingleFishWeight(meta.rarity, meta.biomeOrder, castWeightMult, castTrophyRateMult);
         const castBestGrams = rolled.weightGrams;
         const castBestTier = rolled.tier;
         const castTrophyHits = (castBestTier === 'trophy' || castBestTier === 'legendary_trophy') ? 1 : 0;

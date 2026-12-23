@@ -253,6 +253,7 @@
     const v = ov.variant;
     const s = ov.spirits;
     const d = ov.dispatches;
+    const tr = ov.trophyResonance || { trophySpeciesCount: 0, currentTier: 0, currentLabel: '未激活', variantRateBonusPct: 0, trophyRateBonusPct: 0 };
     const comp = s.activeCompanion;
     const activeCount = (d.active || []).length;
     const readyCount = Number(d.readyCount || 0);
@@ -270,8 +271,11 @@
             <div class="pt-card-head">
               <span class="pt-badge">幻潮 · 海灵殿</span>
               ${comp
-                ? `<span class="pt-pill" style="border-color:${esc(comp.affinityColor)}">随行：${esc(comp.name)} Lv.${comp.level}${comp.isShiny ? ' ✦闪光' : ''}（${esc(comp.affinityName)} +${comp.variantBonusPct}%）</span>`
+                ? `<span class="pt-pill" style="border-color:${esc(comp.affinityColor)}">随行：${esc(comp.name)} Lv.${comp.level}${comp.isShiny ? ' ✦闪光' : ''}（${esc(comp.affinityName)} +${comp.variantBonusPct}% · 巨物率 +${comp.trophyRateBonusPct || 0}%）</span>`
                 : `<span class="pt-pill">${s.canClaimStarterEgg ? '可免费领引导灵蛋' : s.ownedCount > 0 ? '未设置随行海灵' : '满 100 杆领海灵蛋'}</span>`}
+              ${tr.currentTier > 0
+                ? `<span class="pt-crown-badge pt-crown-badge--trophy">👑 巨物威压·${esc(tr.currentLabel)}（巨物/异色 +${tr.trophyRateBonusPct}%）</span>`
+                : `<span class="pt-pill">👑 巨物威压 ${tr.trophySpeciesCount}/5 种</span>`}
               ${v.elixirCharges > 0 ? `<span class="pt-pill pt-pill--elixir">诱发露·${esc(v.elixirVariantName)} 剩 ${v.elixirCharges} 杆</span>` : ''}
               ${readyCount > 0
                 ? `<span class="pt-pill pt-pill--ready">巡游可领取 ×${readyCount}</span>`
@@ -282,6 +286,7 @@
             <div class="pt-card-meta">
               <span>异色图鉴 <b>${fmtNum(v.discoveredCombos)}</b>/${fmtNum(v.totalPossibleCombos)}</span>
               <span>异色保底 <b>${fmtNum(v.dryCasts)}</b>/${fmtNum(v.hardPity)}</span>
+              <span>巨物收集 <b>${fmtNum(tr.trophySpeciesCount)}</b> 种</span>
               <span>海灵 <b>${s.ownedCount}</b>/${s.totalSpeciesCount}</span>
               <span>灵蛋 <b>${s.normalEggs}</b> / 圣蛋 <b>${s.rareEggs}</b></span>
               <span>幻潮微光 <b>${fmtNum(v.phantomGleam)}</b></span>
@@ -459,7 +464,7 @@
               </div>
               <div>
                 <h3>${esc(sp.name)} · Lv.${inst.level}/60 <span class="pt-stars">${starsText(inst.stars)}</span></h3>
-                <div class="pt-spirit-desc">随行提供 ${esc(sp.affinityVariantName)}异色率 +${inst.companionVariantBonusPct}%${inst.companionWeightBonusPct > 0 ? ` · 鱼体重 +${inst.companionWeightBonusPct}%` : ''} · 偏爱水域：${esc((sp.preferredBiomeNames || []).join('、'))}</div>
+                <div class="pt-spirit-desc">随行提供 ${esc(sp.affinityVariantName)}异色率 +${inst.companionVariantBonusPct}% · 👑巨物率 +${inst.companionTrophyRateBonusPct || 0}%${inst.companionWeightBonusPct > 0 ? ` · 鱼体重 +${inst.companionWeightBonusPct}%` : ''} · 偏爱水域：${esc((sp.preferredBiomeNames || []).join('、'))}</div>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -568,7 +573,7 @@
         ${(state.lastDispatchReport.variantFishFound || []).length > 0 ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             ${state.lastDispatchReport.variantFishFound.map((vf) => `
-              <span class="pt-pill pt-pill--elixir">✨ [${esc(vf.variantName)}] ${esc(vf.name)} (${fmtWeight(vf.weightGrams)})</span>
+              <span class="pt-pill pt-pill--elixir">${vf.trophyTier === 'legendary_trophy' ? '🌟传奇巨物·' : vf.trophyTier === 'trophy' ? '👑巨物·' : '✨ '}[${esc(vf.variantName)}] ${esc(vf.name)} (${fmtWeight(vf.weightGrams)})</span>
             `).join('')}
           </div>
         ` : ''}
@@ -657,7 +662,7 @@
                 <select data-pt-dispatch-biome="1">
                   ${(d.unlockedBiomes || []).map((b) => `
                     <option value="${esc(b.id)}" ${b.id === state.dispatchBiomeId ? 'selected' : ''}>
-                      ${preferredSet.has(b.id) ? '★偏爱 · ' : ''}${esc(b.name)}（缺专精 ${b.incompleteMasteryCount} · 已获异色 ${b.variantDiscoveredCount}）
+                      ${preferredSet.has(b.id) ? '★偏爱 · ' : ''}${esc(b.name)}（缺专精 ${b.incompleteMasteryCount} · 巨物 ${b.trophySpeciesCount || 0} · 异色 ${b.variantDiscoveredCount}）
                     </option>
                   `).join('')}
                 </select>
@@ -707,7 +712,30 @@
     };
     const milestones = data?.milestones || ov.variant.milestones || [];
     const biomeList = data?.biomeProgress || [];
+    const tr = ov.trophyResonance || { trophySpeciesCount: 0, currentTier: 0, currentLabel: '未激活', nextRequiredSpecies: 5, variantRateBonusPct: 0, dispatchVariantBonusPct: 0, trophyRateBonusPct: 0, tiers: [] };
     const f = state.variantFilter;
+
+    const trophyResonanceCardHtml = `
+      <div class="pt-section-card" style="border-color: rgba(245, 158, 11, 0.45);">
+        <div class="pt-section-head">
+          <div>
+            <h3>👑 巨物联动 · 巨物威压共鸣（已捕获 ${fmtNum(tr.trophySpeciesCount)} 种巨物/传奇巨物）</h3>
+            <div class="pt-spirit-desc">
+              肥硕异色率 <b>×2</b> · 巨物异色率 <b>×10</b>（+5 保底 / 海灵露 ×2 / 5% 掉灵蛋） · 传奇巨物 <b>100% 必出王冠异色</b>（必掉灵蛋 / 微光 +120 / 海灵露 ×12） · 破全服世界纪录额外赠 <b>微光 ×150 + 海灵露 ×8 + 灵蛋 ×1</b>。
+            </div>
+          </div>
+          <span class="pt-crown-badge pt-crown-badge--trophy">${tr.currentTier > 0 ? `${esc(tr.currentLabel)} · 巨物+${tr.trophyRateBonusPct}% / 异色+${tr.variantRateBonusPct}%` : `距 1 阶还差 ${Math.max(0, 5 - tr.trophySpeciesCount)} 种巨物`}</span>
+        </div>
+        <div class="pt-trophy-tiers">
+          ${(tr.tiers || []).map((t) => `
+            <div class="pt-trophy-tier-chip ${t.unlocked ? 'is-unlocked' : ''}">
+              <strong>${t.unlocked ? '👑 ' : ''}${esc(t.label)}（${t.requiredTrophySpecies} 种）</strong>
+              <span style="color:var(--muted);">主号巨物/异色 +${t.trophyRateBonusPct}% · 派遣异色 +${t.dispatchVariantBonusPct}%</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
 
     const milesHtml = `
       <div class="pt-milestone-strip">
@@ -744,17 +772,25 @@
                 ${item.variants.map((vc) => {
                   const vDef = (ov.variant.types || []).find((x) => x.id === vc.variantType);
                   const canExtract = !vc.isLocked && vc.quantity > 1;
+                  const isLegCrown = vc.bestTrophyTier === 'legendary_trophy';
+                  const isTrophyCrown = vc.bestTrophyTier === 'trophy';
+                  const crownHtml = isLegCrown
+                    ? `<span class="pt-crown-badge pt-crown-badge--legendary_trophy" title="传奇巨物王冠标本（提炼微光 ×2.5）">🌟传奇</span>`
+                    : isTrophyCrown
+                      ? `<span class="pt-crown-badge pt-crown-badge--trophy" title="巨物王冠标本（提炼微光 ×1.5）">👑巨物</span>`
+                      : '';
                   return `
-                    <div class="pt-vcell">
+                    <div class="pt-vcell ${(isLegCrown || isTrophyCrown) ? 'is-crown' : ''}">
                       <div class="pt-var-art pt-var-art--${esc(vc.variantType)} ${!vc.discovered ? 'is-undiscovered' : ''}">
                         <img src="${esc(item.imagePath)}" alt="${esc(item.fishName)}" loading="lazy" />
                       </div>
                       <strong style="color:${esc(vDef?.accentColor || 'inherit')}">${esc(vDef?.shortName || vc.variantType)}</strong>
+                      ${crownHtml}
                       <span>${vc.discovered ? `×${vc.quantity} · ${fmtWeight(vc.bestWeightGrams)}` : '未发现'}</span>
                       ${vc.discovered ? `
                         <div class="pt-vcell-actions">
                           <button type="button" class="pt-icon-btn" data-pt-vlock="${esc(item.fishId)}" data-pt-vtype="${esc(vc.variantType)}" data-pt-vlock-next="${vc.isLocked ? '0' : '1'}" title="${vc.isLocked ? '点击解锁' : '点击锁定保护'}">${vc.isLocked ? '🔒' : '🔓'}</button>
-                          <button type="button" class="pt-icon-btn" data-pt-vextract-one="${esc(item.fishId)}" data-pt-vtype="${esc(vc.variantType)}" ${!canExtract || state.busy ? 'disabled' : ''} title="保留1条，提炼多余换微光">提炼</button>
+                          <button type="button" class="pt-icon-btn" data-pt-vextract-one="${esc(item.fishId)}" data-pt-vtype="${esc(vc.variantType)}" ${!canExtract || state.busy ? 'disabled' : ''} title="保留1条，每条多余可得 ${vc.gleamEach} 微光（巨物×1.5 / 传奇巨物×2.5）">提炼</button>
                         </div>
                       ` : ''}
                     </div>
@@ -776,11 +812,12 @@
 
     return `
       <div class="pt-stat-strip">
-        <div class="pt-stat-box"><span>四色全收集进度</span><strong>${fmtNum(summary.discoveredCombos)} / ${fmtNum(summary.totalPossibleCombos)}</strong><small>已覆盖 ${fmtNum(summary.discoveredSpecies)} / ${fmtNum(summary.totalSpecies)} 种鱼</small></div>
-        <div class="pt-stat-box"><span>异色保底进度</span><strong>${fmtNum(summary.dryCasts)} / ${fmtNum(summary.hardPity)}</strong><small>共鸣缩减 -${summary.pityReductionPct}% · 达上限必出</small></div>
-        <div class="pt-stat-box"><span>幻潮微光</span><strong>${fmtNum(summary.phantomGleam)}</strong><small>可提炼多余标本：${fmtNum(summary.totalExtractableQty)} 条（+${fmtNum(summary.totalExtractableGleam)}）</small></div>
+        <div class="pt-stat-box"><span>四色全收集进度</span><strong>${fmtNum(summary.discoveredCombos)} / ${fmtNum(summary.totalPossibleCombos)}</strong><small>已覆盖 ${fmtNum(summary.discoveredSpecies)} / ${fmtNum(summary.totalSpecies)} 种鱼 · 👑王冠巨物异色 ${fmtNum(summary.trophyCrownCombos || 0)} 条</small></div>
+        <div class="pt-stat-box"><span>异色保底进度</span><strong>${fmtNum(summary.dryCasts)} / ${fmtNum(summary.hardPity)}</strong><small>共鸣缩减 -${summary.pityReductionPct}% · 巨物额外 +5 格 / 传奇巨物必出</small></div>
+        <div class="pt-stat-box"><span>幻潮微光</span><strong>${fmtNum(summary.phantomGleam)}</strong><small>可提炼多余标本：${fmtNum(summary.totalExtractableQty)} 条（+${fmtNum(summary.totalExtractableGleam)}，巨物提炼最高 2.5×）</small></div>
       </div>
 
+      ${trophyResonanceCardHtml}
       ${milesHtml}
 
       <div class="pt-section-card">
@@ -896,6 +933,7 @@
                 ${it.player.reincarnationRound > 0 ? `<span class="pt-pill">${it.player.reincarnationRound}转</span>` : ''}
                 <span style="color:var(--muted);">在 ${esc(it.biomeName)} 收获了</span>
                 <strong style="color:${esc(it.accentColor)}">【${esc(it.variantName)}】${esc(it.fishName)}</strong>
+                ${it.bestTrophyTier === 'legendary_trophy' ? '<span class="pt-crown-badge pt-crown-badge--legendary_trophy">🌟传奇巨物</span>' : it.bestTrophyTier === 'trophy' ? '<span class="pt-crown-badge pt-crown-badge--trophy">👑巨物</span>' : ''}
                 <span class="pt-pill" style="color:${esc(RARITY_COLORS[it.rarity] || 'inherit')}">${esc(RARITY_LABELS[it.rarity] || it.rarity)}</span>
               </div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px;">

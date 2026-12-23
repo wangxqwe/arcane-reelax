@@ -17,7 +17,8 @@ export type AvatarFrameId =
   | 'starlit_tree'
   | 'phantom_ripple'
   | 'glaze_prism'
-  | 'abyss_eclipse';
+  | 'abyss_eclipse'
+  | 'aquarium_glass';
 
 export interface AvatarFrameDefinition {
   id: AvatarFrameId;
@@ -152,6 +153,16 @@ export const AVATAR_FRAMES: readonly AvatarFrameDefinition[] = [
     temporary: false,
     stardustCost: null,
     sortOrder: 130,
+  },
+  {
+    id: 'aquarium_glass',
+    name: '琉璃海镜环',
+    tier: 'exotic',
+    description: '澄碧穹顶水镜与星尘气泡环绕流转，献给构筑万海秘境的水族馆馆主。',
+    sourceLabel: '奥术水族馆 · 全馆生态灵韵分达到 15,000 分领取里程碑',
+    temporary: false,
+    stardustCost: null,
+    sortOrder: 140,
   },
 ] as const;
 

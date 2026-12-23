@@ -264,6 +264,12 @@ const NAMED_TITLE_VISUALS: Record<string, { imagePath?: string; style?: TitleSty
   myriad_variants_chronicle: {
     style: { textColor: '#fef08a', backgroundColor: '#1e1b4b', borderColor: '#f59e0b', borderEffect: 'aurora' },
   },
+  aquarium_curator: {
+    style: { textColor: '#cffafe', backgroundColor: '#0f3d56', borderColor: '#22d3ee', borderEffect: 'wave' },
+  },
+  aquarium_sovereign: {
+    style: { textColor: '#fef08a', backgroundColor: '#0c2d48', borderColor: '#38bdf8', borderEffect: 'aurora' },
+  },
 };
 
 export function resolveCanonicalTitleVisual(titleId: string): { imagePath?: string; style?: TitleStyle } {
@@ -387,6 +393,27 @@ export const PHANTOM_TIDE_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
   },
 ];
 
+export const AQUARIUM_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
+  {
+    id: 'aquarium_curator',
+    name: '星海馆长',
+    description: '奥术水族馆全馆生态灵韵分达到 5,000 分并领取馆藏里程碑后解锁。',
+    imagePath: '',
+    style: { textColor: '#cffafe', backgroundColor: '#0f3d56', borderColor: '#22d3ee', borderEffect: 'wave' },
+    isInternal: false,
+    orderIndex: 950,
+  },
+  {
+    id: 'aquarium_sovereign',
+    name: '万海秘境之主',
+    description: '奥术水族馆全馆生态灵韵分达到 30,000 分并领取终极里程碑后解锁，执掌万海生态奇观。',
+    imagePath: '',
+    style: { textColor: '#fef08a', backgroundColor: '#0c2d48', borderColor: '#38bdf8', borderEffect: 'aurora' },
+    isInternal: false,
+    orderIndex: 960,
+  },
+];
+
 export const ALL_SPECIAL_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
   GM_TITLE,
   ...LIGHTHOUSE_TITLE_DEFS,
@@ -394,6 +421,7 @@ export const ALL_SPECIAL_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
   ...WEEKLY_SHOP_TITLE_DEFS,
   ...CHRISTMAS_TITLE_DEFS,
   ...PHANTOM_TIDE_CANONICAL_TITLES,
+  ...AQUARIUM_CANONICAL_TITLES,
   ...VOID_RIFT_TITLE_DEFS.map((t) => ({
     id: t.id,
     name: t.name,
