@@ -80,18 +80,18 @@ describe('Arcane Aquarium service pure logic', () => {
     expect(tank.ampMult).toBe(1.6); // 1 + 0.45 + 0.15
     expect(tank.totalWeightGrams).toBe(6_000_000);
 
-    // Clamping enforces caps cleanly
+    // Clamping enforces caps cleanly across 3 full endgame tanks
     const capped = buildActiveBonusesSummary(
       {
-        xpBonusPct: tank.xpPct,
-        goldBonusPct: tank.goldPct,
-        treasureBonusPct: tank.treasurePct,
-        highRarityBonusPct: tank.highRarityPct,
-        weightBonusPct: tank.weightPct,
-        trophyRateBonusPct: tank.trophyRatePct,
-        variantRateBonusPct: tank.variantRatePct,
-        displayedFishCount: 12,
-        totalWeightGrams: tank.totalWeightGrams,
+        xpBonusPct: tank.xpPct * 3,
+        goldBonusPct: tank.goldPct * 3,
+        treasureBonusPct: tank.treasurePct * 3,
+        highRarityBonusPct: tank.highRarityPct * 3,
+        weightBonusPct: tank.weightPct * 3,
+        trophyRateBonusPct: tank.trophyRatePct * 3,
+        variantRateBonusPct: tank.variantRatePct * 3,
+        displayedFishCount: 36,
+        totalWeightGrams: tank.totalWeightGrams * 3,
       },
       25_000,
     );
@@ -102,8 +102,8 @@ describe('Arcane Aquarium service pure logic', () => {
     expect(capped.weightBonusPct).toBe(AQUARIUM_BONUS_CAPS.weightBonusPct);
     expect(capped.trophyRateBonusPct).toBe(AQUARIUM_BONUS_CAPS.trophyRateBonusPct);
     expect(capped.variantRateBonusPct).toBe(AQUARIUM_BONUS_CAPS.variantRateBonusPct);
-    expect(capped.xpMult).toBeCloseTo(1.35, 5);
-    expect(capped.goldMult).toBeCloseTo(1.35, 5);
+    expect(capped.xpMult).toBeCloseTo(1 + AQUARIUM_BONUS_CAPS.xpBonusPct / 100, 5);
+    expect(capped.goldMult).toBeCloseTo(1 + AQUARIUM_BONUS_CAPS.goldBonusPct / 100, 5);
   });
 
   it('computes fish scores scaling across rarity, source (normal/variant/rift), trophy crowns, weight, and theme match', () => {

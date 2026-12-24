@@ -191,13 +191,13 @@ export const AQUARIUM_BONUS_TROPHY_MULT: Record<TrophyTier, number> = {
 
 /** Global anti-inflation ceilings across all unlocked tanks (up to 3 tanks / 36 fish) */
 export const AQUARIUM_BONUS_CAPS = {
-  xpBonusPct: 35,
-  goldBonusPct: 35,
-  treasureBonusPct: 25,
-  highRarityBonusPct: 15,
-  weightBonusPct: 20,
-  trophyRateBonusPct: 35,
-  variantRateBonusPct: 35,
+  xpBonusPct: 100,
+  goldBonusPct: 100,
+  treasureBonusPct: 60,
+  highRarityBonusPct: 35,
+  weightBonusPct: 50,
+  trophyRateBonusPct: 80,
+  variantRateBonusPct: 80,
 } as const;
 
 export interface AquariumHallTierDef {

@@ -113,13 +113,13 @@
   function renderActiveBonusesBarHtml(ab, subtitle) {
     if (!ab) return '';
     const caps = ab.caps || {
-      xpBonusPct: 35,
-      goldBonusPct: 35,
-      treasureBonusPct: 25,
-      highRarityBonusPct: 15,
-      weightBonusPct: 20,
-      trophyRateBonusPct: 35,
-      variantRateBonusPct: 35,
+      xpBonusPct: 100,
+      goldBonusPct: 100,
+      treasureBonusPct: 60,
+      highRarityBonusPct: 35,
+      weightBonusPct: 50,
+      trophyRateBonusPct: 80,
+      variantRateBonusPct: 80,
     };
     const cells = [
       { label: '⚡ 钓鱼经验', val: ab.xpBonusPct, cap: caps.xpBonusPct, hot: true },
@@ -477,24 +477,17 @@
       ctx.clearRect(0, 0, w, h);
 
       // Animated soft underwater caustic sunbeams
-      ctx.save();
       for (let i = 0; i < 4; i += 1) {
         const beamX = w * (0.14 + i * 0.25) + Math.sin(tSec * 0.45 + i * 1.4) * 26;
-        const topW = 36 + (i % 2) * 20;
-        const botW = topW * 2.6;
-        const grad = ctx.createLinearGradient(beamX, 0, beamX + 40, h * 0.88);
+        ctx.save();
+        ctx.transform(48 + (i % 2) * 22, 0, 40, h * 0.92, beamX, 0);
+        const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
         grad.addColorStop(0, pCfg.rayColor);
         grad.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(beamX - topW * 0.5, 0);
-        ctx.lineTo(beamX + topW * 0.5, 0);
-        ctx.lineTo(beamX + botW * 0.5 + 36, h * 0.92);
-        ctx.lineTo(beamX - botW * 0.5 + 36, h * 0.92);
-        ctx.closePath();
-        ctx.fill();
+        ctx.fillRect(-1, 0, 2, 1);
+        ctx.restore();
       }
-      ctx.restore();
 
       // Ambient particles
       for (const p of anim.particles) {
@@ -740,12 +733,7 @@
         <div id="aq-live-stage" class="aq-stage aq-theme--${esc(tank.themeId)} ${state.zenMode ? 'is-zen' : ''}">
           <div class="aq-stage-surface"></div>
           <canvas id="aq-live-canvas" class="aq-stage-canvas"></canvas>
-          <div class="aq-stage-floor">
-            <svg viewBox="0 0 1200 80" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M0,80 L0,44 Q90,20 180,48 T360,42 T560,52 T760,34 T980,48 T1200,38 L1200,80 Z" fill="#020617"></path>
-              <path d="M110,80 Q125,35 140,80 M132,80 Q152,24 166,80 M890,80 Q912,26 926,80 M920,80 Q940,36 955,80" fill="none" stroke="#0f172a" stroke-width="10" stroke-linecap="round"></path>
-            </svg>
-          </div>
+          <div class="aq-stage-floor"></div>
           <div class="aq-stage-hud-top">
             <div class="aq-hud-group">
               <span class="aq-hud-chip">${esc(tank.name)} · ${esc(tank.themeName)}</span>
@@ -762,7 +750,7 @@
           </div>
           ${entries.length === 0 && !g ? `
             <div class="aq-stage-empty">
-              <div style="font-size:28px;">🐠</div>
+              <img width="48" height="48" src="/illustrations/explore/pearl.webp" alt="" />
               <p>${isReadOnly ? '馆主尚未在这座展缸放入观赏鱼。' : '放入异色鱼、巨物或虚空异兽，提升展缸生态分。'}</p>
               ${!isReadOnly ? `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
                 <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" ${state.busy ? 'disabled' : ''}>智能一键布缸</button>
@@ -1090,7 +1078,7 @@
       </div>
 
       <div class="aq-section-title">
-        <span>🛍️ 海韵珠华补给商店（每周一北京时间 00:00 刷新限购）</span>
+        <span>海韵珠华补给商店（每周一北京时间 00:00 刷新限购）</span>
       </div>
       <div class="aq-grid-3">
         ${(ov.shop || []).map((item) => `
