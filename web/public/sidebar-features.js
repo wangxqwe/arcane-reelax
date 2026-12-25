@@ -3,10 +3,14 @@
 
   const entries = new Map();
   const listeners = new Set();
+  const routeListeners = new Set();
   let revision = 0;
   let current;
   let client;
   let navigate;
+  let shellApplyBiome;
+  let shellRequest;
+  let lastRouteKey = '';
   const path = id => '/explore/' + id;
   const subscribe = fn => {
     listeners.add(fn);
@@ -16,13 +20,24 @@
     revision++;
     listeners.forEach(fn => fn());
   }
+  function notifyRoute(loc) {
+    const key = `${loc.pathname}${loc.search}`;
+    if (key === lastRouteKey) return;
+    lastRouteKey = key;
+    routeListeners.forEach(fn => {
+      try { fn(loc); } catch {}
+    });
+  }
 
   // Use the same React instance, router and query cache as the player shell.
   function connect(React, NavLink, useNavigate, useLocation, useQueryClient, applyBiome, request) {
     const h = React.createElement;
+    shellApplyBiome = applyBiome;
+    shellRequest = request;
     function Group({ group, close }) {
       React.useSyncExternalStore(subscribe, () => revision);
       const go = useNavigate();
+      const loc = useLocation();
       const cache = useQueryClient();
       React.useEffect(() => {
         navigate = go;
@@ -31,6 +46,9 @@
           if (item.group === group) item.onSidebarReady?.();
         }
       }, [go, cache, group]);
+      React.useEffect(() => {
+        if (group === 'explore') notifyRoute(loc);
+      }, [loc.pathname, loc.search, group]);
       const items = [...entries.values()].filter(it => it.group === group && !it.hidden)
         .sort((a, b) => a.order - b.order);
       if (!items.length) return null;
@@ -41,7 +59,7 @@
           'data-reelax-nav': item.id,
           title: item.title || item.label,
           'aria-label': [item.label, item.dotLabel || item.badge].filter(Boolean).join('，'),
-          className: 'nav-item' + (!isPage && item.active ? ' active' : ''),
+          className: 'nav-item' + (!isPage && item.active ? ' active' : '') + (item.muted ? ' is-muted' : ''),
           onClick: () => { close(); if (!isPage) item.onClick(); },
         };
         if (isPage) props.to = path(item.id) + (item.startSearch?.() || '');
@@ -120,7 +138,7 @@
         ${escape(label)}${count > 0 ? `<small>${escape(count)}</small>` : ''}
       </button>`).join('');
     root.innerHTML = `
-      <header class="shop-page-heading">
+      <header class="shop-page-heading" style="--scene: url(/illustrations/explore/${id}.webp)">
         <div>${item.iconSvg}<span><h1>${item.label}</h1><p>${subtitle}</p></span></div>
         ${meta ? `<strong>${meta}</strong>` : ''}
       </header>
@@ -205,6 +223,13 @@
 
   window.__REELAX_SIDEBAR__ = {
     connect, open, render, refresh, loadSection, confirmAction,
+    go(url, opts = {}) {
+      (current?.go || navigate)?.(url, opts);
+    },
+    onRouteChange(fn) {
+      routeListeners.add(fn);
+      return () => routeListeners.delete(fn);
+    },
     register(config) {
       entries.set(config.id, config);
       refresh();
@@ -219,11 +244,20 @@
       for (const key of ['session', 'fishing']) client?.invalidateQueries({ queryKey: [key] });
     },
     async travel(biomeId) {
-      const page = current;
-      const data = await page.request('/api/player/current-biome', { method: 'PUT', body: { biomeId } });
-      if (page.cache.getQueryData(['session'])?.player.id !== data.player.id) return;
-      page.applyBiome(page.cache, data);
-      if (current === page) page.go('/fishing');
+      const req = current?.request || shellRequest;
+      const apply = current?.applyBiome || shellApplyBiome;
+      const cache = current?.cache || client;
+      const go = current?.go || navigate;
+      if (!req) throw new Error('暂无法切换海域');
+      const data = await req('/api/player/current-biome', { method: 'PUT', body: { biomeId } });
+      if (cache && cache.getQueryData(['session'])?.player.id !== data.player.id) return;
+      if (apply && cache) apply(cache, data);
+      if (cache) {
+        for (const key of ['biomes', 'weather', 'baits', 'fishing']) {
+          cache.invalidateQueries({ queryKey: [key] });
+        }
+      }
+      go?.('/fishing');
     },
   };
 })();

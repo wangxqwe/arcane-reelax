@@ -14,5 +14,7 @@ release/
 # Local reference and capture workspaces
 apps/
 explore/
+!/web/public/illustrations/explore/
+!/server/static/illustrations/explore/
 arcane-reelax-source/
 scripts/capture-online-*.mjs

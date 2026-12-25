@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import { api, apiGet, apiPost, apiPut } from '../lib/api';
 import { fmt } from '../lib/ui';
 import AdminPlayerInspector from './AdminPlayerInspector';
+import { AdminLotteryTab } from './AdminLotteryTab';
 import { AdminContentTab, AdminAnnouncementsTab, AdminSettingsTab, AdminMarketTab, AdminRmtTab, AdminSocialTab, AdminAuditTab, AdminBotsTab, AdminOpsAdminsTab } from './AdminExtended';
 
 const WEATHER_LABELS: Record<string, string> = {
@@ -215,6 +216,7 @@ export default function AdminPage() {
       {isSuper && tab === 'bots' && <AdminBotsTab toast={toast} />}
       {tab === 'cdk' && <AdminCdkTab cdks={cdks} toast={toast} onChanged={refresh} />}
       {tab === 'events' && <AdminEventsTab toast={toast} onChanged={refresh} />}
+      {tab === 'lottery' && <AdminLotteryTab toast={toast} />}
       {isSuper && tab === 'content' && <AdminContentTab toast={toast} />}
 
       {tab === 'announcements' && <AdminAnnouncementsTab toast={toast} />}

@@ -131,6 +131,8 @@ export function stackedBuffs(ctx: BuffContext, nowMs: number, blessing?: { xpBon
   return {
     experience: multiplier('experience'),
     gold: multiplier('gold'),
+    regularGoldBp: regular.gold,
+    eventGoldBp: event.gold,
     stat(key: Exclude<keyof Bonuses, 'experience' | 'gold'>, value: number) {
       return Math.floor(Math.max(0, value) * (10000 + Math.max(0, regular[key])) * (10000 + event[key]) / 100_000_000);
     },

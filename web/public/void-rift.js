@@ -115,7 +115,7 @@
   }
 
   function fetchLeaderboard() {
-    return pages.loadSection(state, 'leaderboard', 'leaderboard', () => {
+    return pages.loadSection(state, 'shop', 'leaderboard', () => {
       return apiJson('/api/events/void-rift/leaderboard?limit=50', { method: 'GET' });
     }, renderPage);
   }
@@ -284,10 +284,15 @@
     let badge = '';
     let dot = false;
     let dotLabel = '';
+    let muted = false;
     if (ov) {
+      const anyUnlocked = (ov.depths || []).some((d) => d.unlocked);
       const activeDepth = Number(ov.player?.activeDepth || 0);
       const claimableCount = (ov.milestones || []).filter((m) => m.canClaim).length;
-      if (claimableCount > 0) {
+      if (!anyUnlocked) {
+        badge = '3转解锁';
+        muted = true;
+      } else if (claimableCount > 0) {
         badge = activeDepth > 0 ? '深潜中' : `可领 ${claimableCount}`;
         dot = true;
         dotLabel = `有 ${claimableCount} 项裂隙周里程碑可领取`;
@@ -299,17 +304,19 @@
       badge,
       dot,
       dotLabel,
+      muted,
     });
   }
 
   function showPage(params) {
-    const tab = params.get('tab');
+    const rawTab = params.get('tab');
+    const tab = rawTab === 'milestones' ? 'entry' : (rawTab === 'leaderboard' ? 'shop' : rawTab);
     const entering = !state.pageOpen;
     state.pageOpen = true;
-    state.activeTab = ['entry', 'fishpedia', 'milestones', 'shop', 'leaderboard'].includes(tab) ? tab : 'entry';
+    state.activeTab = ['entry', 'fishpedia', 'shop'].includes(tab) ? tab : 'entry';
     if (entering) void fetchOverview(true);
     if (state.activeTab === 'fishpedia') void fetchFishpedia();
-    if (state.activeTab === 'leaderboard') void fetchLeaderboard();
+    if (state.activeTab === 'shop') void fetchLeaderboard();
     renderPage();
   }
 
@@ -573,22 +580,25 @@
     const ov = state.overview;
     let bodyHtml = `<div class="vr-loading">正在读取虚空潮汐裂隙状态…</div>`;
     if (ov) {
-      if (state.activeTab === 'entry') bodyHtml = buildEntryTabHtml(ov);
-      else if (state.activeTab === 'fishpedia') bodyHtml = buildFishpediaTabHtml(ov);
-      else if (state.activeTab === 'milestones') bodyHtml = buildMilestonesTabHtml(ov);
-      else if (state.activeTab === 'shop') bodyHtml = buildShopTabHtml(ov);
-      else if (state.activeTab === 'leaderboard') bodyHtml = buildLeaderboardTabHtml();
+      if (state.activeTab === 'entry') {
+        bodyHtml = `${buildEntryTabHtml(ov)}${buildMilestonesTabHtml(ov)}`;
+      } else if (state.activeTab === 'fishpedia') {
+        bodyHtml = buildFishpediaTabHtml(ov);
+      } else if (state.activeTab === 'shop') {
+        bodyHtml = `${buildShopTabHtml(ov)}${buildLeaderboardTabHtml()}`;
+      }
     }
 
     const claimable = (ov?.milestones || []).filter((m) => m.canClaim).length;
 
     pages.render(SIDEBAR_ID, {
-      subtitle: '每周一 00:00 轮换主题与词缀',
+      subtitle: '<span>每周一 00:00</span> <span>轮换主题与词缀（3转终局玩法）</span>',
       meta: ov ? `裂隙星尘 ${fmtNum(ov.player.stardust)}` : '',
       active: state.activeTab,
       tabs: [
-        ['entry', '裂隙入口'], ['fishpedia', '虚空图鉴'],
-        ['milestones', '周里程碑', claimable], ['shop', '星尘商店'], ['leaderboard', '深潜榜'],
+        ['entry', '裂隙出征', claimable],
+        ['fishpedia', '虚空图鉴'],
+        ['shop', '星尘与榜单'],
       ],
       body: bodyHtml, error: state.loadError, retry: () => fetchOverview(true), state,
     });
@@ -660,9 +670,9 @@
       window.__REELAX_SIDEBAR__.register({
         id: SIDEBAR_ID,
         group: 'explore',
-        order: 30,
+        order: 20,
         label: '虚空裂隙',
-        title: '虚空潮汐裂隙（每周轮换高转生终局海图与星尘商店）',
+        title: '虚空潮汐裂隙（3转终局 · 每周轮换海图与星尘商店）',
         iconSvg: SIDEBAR_ICON_SVG,
         onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
         onShow: showPage,

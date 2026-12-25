@@ -51,6 +51,11 @@ import {
   loadStatPointsPerLevel,
 } from '../services/levelProgressionConfig.js';
 import {
+  HIDDEN_RATES_SETTING_KEY,
+  invalidateHiddenRatesConfigCache,
+  normalizeHiddenRatesConfig,
+} from '../services/hiddenRatesConfig.js';
+import {
   EVENT_RED_PACKET_CONFIG_KEY,
   isRedPacketEventActive,
   loadEventRedPacketConfig,
@@ -76,6 +81,13 @@ import {
   getAdminTrophyFishState,
   settleWeeklyContestIfDue,
 } from '../services/trophyFish.js';
+import {
+  cancelLotteryById,
+  createLotteryEvent,
+  deleteLotteryById,
+  drawLotteryById,
+  listAdminLotteries,
+} from '../services/lottery.js';
 import { settleArcaneRound } from './competition.js';
 import {
   type AdminRole,
@@ -1237,17 +1249,21 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       throw new AppError('SETTING_PROTECTED', '请通过专用管理面板修改该配置。', 403);
     }
     const body = z.object({ value: z.unknown() }).parse(req.body as any);
-    const row = (await db.insert(schema.globalSettings).values({ key, value: body.value })
-      .onConflictDoUpdate({ target: [schema.globalSettings.key], set: { value: body.value, updatedAt: new Date() } }).returning())[0];
+    const storedValue = key === HIDDEN_RATES_SETTING_KEY ? normalizeHiddenRatesConfig(body.value) : body.value;
+    const row = (await db.insert(schema.globalSettings).values({ key, value: storedValue })
+      .onConflictDoUpdate({ target: [schema.globalSettings.key], set: { value: storedValue, updatedAt: new Date() } }).returning())[0];
     if (key === SAME_IP_TRADE_SETTING_KEY) {
       invalidateSameIpTradeConfigCache();
     }
     if (key === LEVEL_PROGRESSION_SETTING_KEY) {
       invalidateLevelProgressionConfigCache();
     }
-    const auditValue = key === 'mail.smtp' && body.value && typeof body.value === 'object'
-      ? { ...(body.value as Record<string, unknown>), password: body.value && (body.value as any).password ? '***' : '' }
-      : body.value;
+    if (key === HIDDEN_RATES_SETTING_KEY) {
+      invalidateHiddenRatesConfigCache();
+    }
+    const auditValue = key === 'mail.smtp' && storedValue && typeof storedValue === 'object'
+      ? { ...(storedValue as Record<string, unknown>), password: storedValue && (storedValue as any).password ? '***' : '' }
+      : storedValue;
     await audit(session.username, 'setting.update', 'setting', key, { value: auditValue });
     return { item: row };
   });
@@ -2113,6 +2129,64 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         createdAt: t.createdAt.toISOString(),
       })),
     };
+  });
+
+  // ============ In-game Timed Lottery / Raffle ============
+  app.get('/api/admin/lotteries', async (req, reply) => {
+    await requireOpsAdmin(req, reply);
+    const limit = Number((req.query as any)?.limit ?? 50);
+    return listAdminLotteries(limit);
+  });
+
+  app.post('/api/admin/lotteries', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const body = z.object({
+      title: z.string().trim().min(1).max(100),
+      description: z.string().max(600).optional().default(''),
+      entryMode: z.enum(['enroll', 'auto_active']).optional().default('enroll'),
+      minLevel: z.number().int().min(1).max(100000).optional().default(1),
+      minReincarnation: z.number().int().min(0).max(1000).optional().default(0),
+      autoPopup: z.boolean().optional().default(true),
+      durationMinutes: z.number().int().min(1).max(10080).optional(),
+      drawAt: z.string().optional().nullable(),
+      tiers: z.array(z.any()).min(1).max(8),
+    }).parse(req.body as any);
+    const created = await createLotteryEvent(body, session.username);
+    await audit(session.username, 'lottery.create', 'lottery', created.id, {
+      title: created.title,
+      entryMode: created.entryMode,
+      drawAt: created.drawAt,
+      tierCount: created.tiers.length,
+      totalPrizeSlots: created.totalPrizeSlots,
+    });
+    return { lottery: created };
+  });
+
+  app.post('/api/admin/lotteries/:id/draw-now', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const id = z.string().uuid().parse((req.params as any)?.id);
+    const result = await drawLotteryById(id);
+    if (!result.drawn) {
+      throw new AppError('LOTTERY_NOT_OPEN', '抽奖不存在或已开奖/已取消。', 400);
+    }
+    await audit(session.username, 'lottery.draw_now', 'lottery', id, { winnerCount: result.winnerCount });
+    return { success: true, winnerCount: result.winnerCount };
+  });
+
+  app.post('/api/admin/lotteries/:id/cancel', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const id = z.string().uuid().parse((req.params as any)?.id);
+    await cancelLotteryById(id);
+    await audit(session.username, 'lottery.cancel', 'lottery', id, {});
+    return { success: true };
+  });
+
+  app.delete('/api/admin/lotteries/:id', async (req, reply) => {
+    const session = await requireOpsAdmin(req, reply);
+    const id = z.string().uuid().parse((req.params as any)?.id);
+    await deleteLotteryById(id);
+    await audit(session.username, 'lottery.delete', 'lottery', id, {});
+    return { success: true };
   });
 }
 

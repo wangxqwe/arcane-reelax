@@ -4,12 +4,14 @@ import * as schema from '../db/schema.js';
 import { AppError } from '../util/errors.js';
 import { withPlayerLock } from './playerLock.js';
 import {
+  computeFourHueGrandSlamFishIds,
   ensurePhantomTideTables,
   higherTrophyTier,
   isValidVariantType,
   normalizeTrophyTier,
   TROPHY_TIER_RANK,
   VARIANT_TYPE_MAP,
+  VARIANT_TYPES,
   type VariantTypeId,
 } from './variantFish.js';
 import {
@@ -188,6 +190,9 @@ export const AQUARIUM_BONUS_TROPHY_MULT: Record<TrophyTier, number> = {
   trophy: 1.30,
   legendary_trophy: 1.60,
 };
+
+export const AQUARIUM_GRAND_SLAM_SCORE_MULT = 1.25;
+export const AQUARIUM_GRAND_SLAM_BONUS_MULT = 1.15;
 
 /** Global anti-inflation ceilings across all unlocked tanks (up to 3 tanks / 36 fish) */
 export const AQUARIUM_BONUS_CAPS = {
@@ -382,16 +387,26 @@ export function aquariumEntryKey(entry: { source: string; fishId: string; varian
 }
 
 export function doesFishMatchAquariumTheme(
-  fish: { biomeId: string; rarity: string; name: string; source: 'normal' | 'variant' | 'rift'; variantType: VariantTypeId | null; trophyTier: TrophyTier },
+  fish: {
+    biomeId: string;
+    rarity: string;
+    name: string;
+    source: 'normal' | 'variant' | 'rift';
+    variantType: VariantTypeId | null;
+    trophyTier: TrophyTier;
+    isFourHueGrandSlam?: boolean;
+  },
   themeId: AquariumThemeId,
 ): boolean {
+  const isGrandSlamVariant = fish.source === 'variant' && Boolean(fish.isFourHueGrandSlam);
   switch (themeId) {
     case 'coral_sunlight':
       return ['b_001', 'b_002', 'b_003', 'b_004', 'b_005'].includes(fish.biomeId);
     case 'starlight_sanctuary':
-      return fish.variantType === 'starlight' || ['b_013', 'b_014', 'b_015'].includes(fish.biomeId);
+      return isGrandSlamVariant || fish.variantType === 'starlight' || ['b_013', 'b_014', 'b_015'].includes(fish.biomeId);
     case 'glaze_rainforest':
       return (
+        isGrandSlamVariant ||
         fish.variantType === 'glaze' ||
         fish.name.includes('水母') ||
         fish.name.includes('灯') ||
@@ -399,6 +414,7 @@ export function doesFishMatchAquariumTheme(
       );
     case 'gilded_palace':
       return (
+        isGrandSlamVariant ||
         fish.variantType === 'gilded_tide' ||
         fish.trophyTier === 'trophy' ||
         fish.trophyTier === 'legendary_trophy'
@@ -409,7 +425,7 @@ export function doesFishMatchAquariumTheme(
         ['mythic', 'exotic', 'arcane'].includes(fish.rarity)
       );
     case 'void_starfield':
-      return fish.variantType === 'abyss_shade' || fish.source === 'rift';
+      return isGrandSlamVariant || fish.variantType === 'abyss_shade' || fish.source === 'rift';
     default:
       return false;
   }
@@ -451,12 +467,14 @@ export function computeAquariumFishBonuses(params: {
   source: 'normal' | 'variant' | 'rift';
   trophyTier: TrophyTier;
   themeMatch: boolean;
+  isFourHueGrandSlam?: boolean;
 }): AquariumFishBonusStats & { weightMultiplier: number } {
   const base = AQUARIUM_RARITY_BASE_BONUSES[params.rarity] ?? AQUARIUM_RARITY_BASE_BONUSES.common!;
   const size = computeFishWeightBonusMultiplier(params.weightGrams, params.trophyTier);
   const sourceMult = AQUARIUM_BONUS_SOURCE_MULT[params.source] ?? 1.0;
   const themeMult = params.themeMatch ? 1.1 : 1.0;
-  const mult = size.totalMult * sourceMult * themeMult;
+  const grandSlamMult = params.source === 'variant' && params.isFourHueGrandSlam ? AQUARIUM_GRAND_SLAM_BONUS_MULT : 1.0;
+  const mult = size.totalMult * sourceMult * themeMult * grandSlamMult;
 
   return {
     xpPct: round2(base.xpPct * mult),
@@ -476,6 +494,7 @@ export function computeAquariumFishScore(params: {
   trophyTier: TrophyTier;
   themeMatch: boolean;
   weightGrams?: number;
+  isFourHueGrandSlam?: boolean;
 }): number {
   const base = AQUARIUM_RARITY_BASE_SCORE[params.rarity] ?? 15;
   const sourceMult = AQUARIUM_SOURCE_MULT[params.source] ?? 1.0;
@@ -484,7 +503,8 @@ export function computeAquariumFishScore(params: {
   const weightKg = Math.max(0, Number(params.weightGrams ?? 0)) / 1000;
   // Heavier specimens also earn up to +40% bonus ecology score
   const kgScoreMult = weightKg > 0 ? 1 + Math.min(0.4, Math.log10(1 + weightKg) * 0.12) : 1.0;
-  return Math.max(1, Math.round(base * sourceMult * trophyMult * themeMult * kgScoreMult));
+  const grandSlamMult = params.source === 'variant' && params.isFourHueGrandSlam ? AQUARIUM_GRAND_SLAM_SCORE_MULT : 1.0;
+  return Math.max(1, Math.round(base * sourceMult * trophyMult * themeMult * kgScoreMult * grandSlamMult));
 }
 
 export function computeGuardianSpiritBonusAmp(spirit: {
@@ -532,6 +552,7 @@ export interface TankScoringInputEntry {
   variantType: VariantTypeId | null;
   trophyTier: TrophyTier;
   itemScore: number;
+  isFourHueGrandSlam?: boolean;
 }
 
 export function evaluateTankSynergies(params: {
@@ -559,7 +580,13 @@ export function evaluateTankSynergies(params: {
     if (e.biomeId && e.biomeId !== 'void_rift') {
       biomeCounts.set(e.biomeId, (biomeCounts.get(e.biomeId) ?? 0) + 1);
     }
-    if (e.variantType) {
+    const isGrandSlamVariant = e.source === 'variant' && Boolean(e.isFourHueGrandSlam);
+    if (isGrandSlamVariant) {
+      for (const vt of VARIANT_TYPES) distinctVariants.add(vt.id);
+      if (params.guardianAffinityVariant) {
+        matchingSpiritVariantCount += 1;
+      }
+    } else if (e.variantType) {
       distinctVariants.add(e.variantType);
       if (params.guardianAffinityVariant && e.variantType === params.guardianAffinityVariant) {
         matchingSpiritVariantCount += 1;
@@ -593,7 +620,7 @@ export function evaluateTankSynergies(params: {
     {
       id: 'four_hue_symphony',
       name: '四色幻潮交响',
-      description: '缸内集齐星辉、琉璃、古潮、蚀影全部 4 系异色标本，生态分 +22%',
+      description: '缸内集齐星辉、琉璃、古潮、蚀影全部 4 系异色标本（四色大满贯单条即可通配），生态分 +22%',
       active: distinctVariants.size >= 4,
       bonusPct: 22,
       progressText: `${distinctVariants.size}/4 异色系`,
@@ -1066,8 +1093,10 @@ async function loadPlayerTrophyBestMap(conn: any, playerId: string): Promise<Map
         tier: normalizeTrophyTier(r.tier),
       });
     }
-  } catch {
-    // ignore if empty
+  } catch (err: any) {
+    // Only ignore undefined_table (42P01); rethrow real DB errors so callers never overwrite cached bonuses with empty trophy data
+    const code = err?.code ?? err?.cause?.code;
+    if (code !== '42P01') throw err;
   }
   return map;
 }
@@ -1085,6 +1114,7 @@ interface ResolvedAquariumFishEntry {
   variantType: VariantTypeId | null;
   variantName: string | null;
   variantAccentColor: string | null;
+  isFourHueGrandSlam: boolean;
   bestWeightGrams: number;
   bestTrophyTier: TrophyTier;
   trophyTierLabel: string;
@@ -1144,6 +1174,7 @@ async function buildResolvedTanksAndTotalScore(
   for (const v of variantRows) {
     variantMap.set(`${v.fishId}:${v.variantType}`, v);
   }
+  const grandSlamFishIds = computeFourHueGrandSlamFishIds(variantRows);
   const riftMap = new Map<string, typeof schema.playerRiftFish.$inferSelect>();
   for (const r of riftRows) {
     riftMap.set(r.fishId, r);
@@ -1216,6 +1247,7 @@ async function buildResolvedTanksAndTotalScore(
           variantType: null,
           variantName: '虚空异兽',
           variantAccentColor: '#a855f7',
+          isFourHueGrandSlam: false,
           bestWeightGrams,
           bestTrophyTier,
           trophyTierLabel: TROPHY_TIER_LABELS[bestTrophyTier],
@@ -1247,6 +1279,7 @@ async function buildResolvedTanksAndTotalScore(
         }
       }
 
+      const isFourHueGrandSlam = source === 'variant' && grandSlamFishIds.has(fishId);
       const themeMatch = doesFishMatchAquariumTheme(
         {
           biomeId: fMeta.biomeId,
@@ -1255,6 +1288,7 @@ async function buildResolvedTanksAndTotalScore(
           source,
           variantType: vType,
           trophyTier: bestTrophyTier,
+          isFourHueGrandSlam,
         },
         themeId,
       );
@@ -1264,6 +1298,7 @@ async function buildResolvedTanksAndTotalScore(
         source,
         trophyTier: bestTrophyTier,
         themeMatch,
+        isFourHueGrandSlam,
       });
       const itemScore = computeAquariumFishScore({
         rarity: fMeta.rarity,
@@ -1271,6 +1306,7 @@ async function buildResolvedTanksAndTotalScore(
         trophyTier: bestTrophyTier,
         themeMatch,
         weightGrams: bestWeightGrams,
+        isFourHueGrandSlam,
       });
 
       resolvedEntries.push({
@@ -1286,6 +1322,7 @@ async function buildResolvedTanksAndTotalScore(
         variantType: vType,
         variantName: vDef?.shortName ?? null,
         variantAccentColor: vDef?.accentColor ?? null,
+        isFourHueGrandSlam,
         bestWeightGrams,
         bestTrophyTier,
         trophyTierLabel: TROPHY_TIER_LABELS[bestTrophyTier],
@@ -1347,6 +1384,7 @@ async function buildResolvedTanksAndTotalScore(
         variantType: e.variantType,
         trophyTier: e.bestTrophyTier,
         itemScore: e.itemScore,
+        isFourHueGrandSlam: e.isFourHueGrandSlam,
       })),
       guardianAffinityVariant: guardianAffinity,
       guardianScore,
@@ -1543,6 +1581,7 @@ export interface AquariumPickerCandidate {
   variantType: VariantTypeId | null;
   variantName: string | null;
   variantAccentColor: string | null;
+  isFourHueGrandSlam: boolean;
   bestWeightGrams: number;
   bestTrophyTier: TrophyTier;
   trophyTierLabel: string;
@@ -1589,6 +1628,7 @@ async function buildPlayerExhibitionCandidates(
     }
   }
 
+  const grandSlamFishIds = computeFourHueGrandSlamFishIds(variantRows);
   const out: AquariumPickerCandidate[] = [];
 
   for (const row of variantRows) {
@@ -1598,8 +1638,9 @@ async function buildPlayerExhibitionCandidates(
     const globalBest = trophyBestMap.get(row.fishId);
     const bestWeightGrams = Math.max(Number(row.bestWeightGrams ?? 0), globalBest?.weightGrams ?? 0);
     const bestTrophyTier = higherTrophyTier(normalizeTrophyTier(row.bestTrophyTier), globalBest?.tier ?? 'normal');
+    const isFourHueGrandSlam = grandSlamFishIds.has(row.fishId);
     const themeMatch = doesFishMatchAquariumTheme(
-      { biomeId: meta.biomeId, rarity: meta.rarity, name: meta.name, source: 'variant', variantType: vDef.id, trophyTier: bestTrophyTier },
+      { biomeId: meta.biomeId, rarity: meta.rarity, name: meta.name, source: 'variant', variantType: vDef.id, trophyTier: bestTrophyTier, isFourHueGrandSlam },
       targetThemeId,
     );
     const key = aquariumEntryKey({ source: 'variant', fishId: row.fishId, variantType: vDef.id });
@@ -1609,6 +1650,7 @@ async function buildPlayerExhibitionCandidates(
       source: 'variant',
       trophyTier: bestTrophyTier,
       themeMatch,
+      isFourHueGrandSlam,
     });
     out.push({
       key,
@@ -1622,13 +1664,21 @@ async function buildPlayerExhibitionCandidates(
       variantType: vDef.id,
       variantName: vDef.shortName,
       variantAccentColor: vDef.accentColor,
+      isFourHueGrandSlam,
       bestWeightGrams,
       bestTrophyTier,
       trophyTierLabel: TROPHY_TIER_LABELS[bestTrophyTier],
       themeMatch,
       weightMultiplier,
       estimatedBonuses,
-      estimatedScore: computeAquariumFishScore({ rarity: meta.rarity, source: 'variant', trophyTier: bestTrophyTier, themeMatch, weightGrams: bestWeightGrams }),
+      estimatedScore: computeAquariumFishScore({
+        rarity: meta.rarity,
+        source: 'variant',
+        trophyTier: bestTrophyTier,
+        themeMatch,
+        weightGrams: bestWeightGrams,
+        isFourHueGrandSlam,
+      }),
       placedTankIndex: placedMap.get(key) ?? null,
     });
   }
@@ -1662,6 +1712,7 @@ async function buildPlayerExhibitionCandidates(
       variantType: null,
       variantName: '虚空异兽',
       variantAccentColor: '#a855f7',
+      isFourHueGrandSlam: false,
       bestWeightGrams,
       bestTrophyTier,
       trophyTierLabel: TROPHY_TIER_LABELS[bestTrophyTier],
@@ -1703,6 +1754,7 @@ async function buildPlayerExhibitionCandidates(
       variantType: null,
       variantName: null,
       variantAccentColor: null,
+      isFourHueGrandSlam: false,
       bestWeightGrams,
       bestTrophyTier,
       trophyTierLabel: TROPHY_TIER_LABELS[bestTrophyTier],
@@ -1928,6 +1980,646 @@ export async function removeAquariumFish(playerId: string, tankIndex: number, sl
   return getPlayerAquariumOverview(playerId);
 }
 
+export interface AutoArrangeFishInput {
+  key: string;
+  biomeId: string;
+  rarity: string;
+  source: 'normal' | 'variant' | 'rift';
+  variantType: VariantTypeId | null;
+  bestTrophyTier: TrophyTier;
+  estimatedScore: number;
+  isFourHueGrandSlam?: boolean;
+}
+
+export interface AutoArrangeGuardianInput {
+  id: string;
+  affinityVariant: VariantTypeId;
+  score: number;
+}
+
+export interface OptimalAquariumArrangementResult<T extends AutoArrangeFishInput> {
+  chosen: T[];
+  guardianId: string | null;
+  totalSynergyBonusPct: number;
+  activeSynergyCount: number;
+  baseScore: number;
+  finalScore: number;
+}
+
+interface ArrangeEvalScore {
+  totalSynergyBonusPct: number;
+  activeSynergyCount: number;
+  finalScore: number;
+  baseScore: number;
+}
+
+function isApexRarity(rarity: string): boolean {
+  return rarity === 'mythic' || rarity === 'exotic' || rarity === 'arcane';
+}
+
+function isGiantTier(tier: TrophyTier): boolean {
+  return tier === 'trophy' || tier === 'legendary_trophy';
+}
+
+function isNormalBiomeId(biomeId: string): boolean {
+  return Boolean(biomeId && biomeId !== 'void_rift');
+}
+
+function isGrandSlamVariantFish(fish: { source: string; isFourHueGrandSlam?: boolean }): boolean {
+  return fish.source === 'variant' && Boolean(fish.isFourHueGrandSlam);
+}
+
+function compareArrangeScore(a: ArrangeEvalScore, b: ArrangeEvalScore): number {
+  if (a.totalSynergyBonusPct !== b.totalSynergyBonusPct) {
+    return a.totalSynergyBonusPct - b.totalSynergyBonusPct;
+  }
+  if (a.activeSynergyCount !== b.activeSynergyCount) {
+    return a.activeSynergyCount - b.activeSynergyCount;
+  }
+  if (a.finalScore !== b.finalScore) {
+    return a.finalScore - b.finalScore;
+  }
+  return a.baseScore - b.baseScore;
+}
+
+function evalArrangement<T extends AutoArrangeFishInput>(
+  chosen: T[],
+  guardianAffinityVariant: VariantTypeId | null,
+  guardianScore: number,
+): ArrangeEvalScore {
+  const res = evaluateTankSynergies({
+    entries: chosen.map((c) => ({
+      biomeId: c.biomeId,
+      rarity: c.rarity,
+      source: c.source,
+      variantType: c.variantType,
+      trophyTier: c.bestTrophyTier,
+      itemScore: c.estimatedScore,
+      isFourHueGrandSlam: c.isFourHueGrandSlam,
+    })),
+    guardianAffinityVariant,
+    guardianScore,
+  });
+  let activeSynergyCount = 0;
+  for (const s of res.synergies) {
+    if (s.active) activeSynergyCount += 1;
+  }
+  return {
+    totalSynergyBonusPct: res.totalSynergyBonusPct,
+    activeSynergyCount,
+    finalScore: res.finalScore,
+    baseScore: res.baseScore,
+  };
+}
+
+interface SynergyGoalSpec {
+  wantGiant: 0 | 1 | 2;
+  wantFourHue: boolean;
+  wantSpiritAffinity: boolean;
+  wantVoidSanctuary: boolean;
+  wantApex: boolean;
+  wantNativeBiome: boolean;
+  wantDiverseWaters: boolean;
+  targetBonusPct: number;
+  targetCount: number;
+}
+
+function minSlotsRequiredForRemaining(params: {
+  remRift: number;
+  remNative: number;
+  remDiverse: number;
+  hasNativeInChosen: boolean;
+  remVariantsCount: number;
+  remSpirit: number;
+  spiritVariantStillMissingInFourHue: boolean;
+  hasGrandSlamInPool: boolean;
+  remGiant: number;
+  remLegend: number;
+  remApex: number;
+}): number {
+  const normalFromBiomes =
+    params.remNative > 0 && params.remDiverse > 0
+      ? (params.hasNativeInChosen
+        ? params.remNative + params.remDiverse
+        : params.remNative + Math.max(0, params.remDiverse - 1))
+      : params.remNative + params.remDiverse;
+  const normalFromVariants = params.hasGrandSlamInPool
+    ? Math.max(params.remVariantsCount > 0 ? 1 : 0, params.remSpirit)
+    : (params.remVariantsCount > 0 && params.remSpirit > 0
+      ? (params.spiritVariantStillMissingInFourHue
+        ? params.remVariantsCount + Math.max(0, params.remSpirit - 1)
+        : params.remVariantsCount + params.remSpirit)
+      : params.remVariantsCount + params.remSpirit);
+  const normalMin = Math.max(normalFromBiomes, normalFromVariants);
+  return Math.max(
+    params.remRift + normalMin,
+    params.remGiant,
+    params.remLegend,
+    params.remApex,
+  );
+}
+
+/**
+ * Synergy-first optimal tank auto-arrangement.
+ * Priority: maximize totalSynergyBonusPct -> activeSynergyCount -> finalScore -> baseScore.
+ */
+export function selectOptimalAquariumArrangement<T extends AutoArrangeFishInput>(params: {
+  available: T[];
+  capacity: number;
+  fixedGuardian: AutoArrangeGuardianInput | null;
+  idleGuardians: AutoArrangeGuardianInput[];
+}): OptimalAquariumArrangementResult<T> {
+  const capacity = Math.max(0, Math.floor(params.capacity));
+  const sortedAll = [...params.available].sort(
+    (a, b) =>
+      (b.estimatedScore - a.estimatedScore) ||
+      (TROPHY_TIER_RANK[b.bestTrophyTier] - TROPHY_TIER_RANK[a.bestTrophyTier]) ||
+      a.key.localeCompare(b.key),
+  );
+
+  if (sortedAll.length === 0 || capacity === 0) {
+    const g = params.fixedGuardian ?? params.idleGuardians[0] ?? null;
+    return {
+      chosen: [],
+      guardianId: g?.id ?? null,
+      totalSynergyBonusPct: 0,
+      activeSynergyCount: 0,
+      baseScore: g?.score ?? 0,
+      finalScore: g?.score ?? 0,
+    };
+  }
+
+  // Keep current guardian when synergy is tied, but allow switching to an idle spirit if it unlocks strictly higher synergy
+  const guardianOptions: Array<{ id: string | null; affinityVariant: VariantTypeId | null; score: number; isCurrent: boolean }> = [];
+  if (params.fixedGuardian) {
+    guardianOptions.push({ ...params.fixedGuardian, isCurrent: true });
+  }
+  if (params.idleGuardians.length > 0) {
+    const bestByVariant = new Map<VariantTypeId, AutoArrangeGuardianInput>();
+    for (const sp of params.idleGuardians) {
+      if (params.fixedGuardian && sp.id === params.fixedGuardian.id) continue;
+      if (params.fixedGuardian && sp.affinityVariant === params.fixedGuardian.affinityVariant) continue;
+      const prev = bestByVariant.get(sp.affinityVariant);
+      if (!prev || sp.score > prev.score) {
+        bestByVariant.set(sp.affinityVariant, sp);
+      }
+    }
+    const sortedOptions = [...bestByVariant.values()].sort((a, b) => b.score - a.score);
+    for (const sp of sortedOptions) guardianOptions.push({ ...sp, isCurrent: false });
+  }
+  if (guardianOptions.length === 0) {
+    guardianOptions.push({ id: null, affinityVariant: null, score: 0, isCurrent: true });
+  }
+
+  // Count pool capabilities to prune impossible synergies
+  const biomeBuckets = new Map<string, T[]>();
+  const variantCounts = new Map<VariantTypeId, number>();
+  let totalGiants = 0;
+  let totalLegendGiants = 0;
+  let totalRifts = 0;
+  let totalApex = 0;
+  let hasGrandSlamInPool = false;
+  const allFourVariants: VariantTypeId[] = ['starlight', 'glaze', 'gilded_tide', 'abyss_shade'];
+  for (const c of sortedAll) {
+    if (isNormalBiomeId(c.biomeId)) {
+      let arr = biomeBuckets.get(c.biomeId);
+      if (!arr) {
+        arr = [];
+        biomeBuckets.set(c.biomeId, arr);
+      }
+      arr.push(c);
+    }
+    if (isGrandSlamVariantFish(c)) {
+      hasGrandSlamInPool = true;
+      for (const v of allFourVariants) {
+        variantCounts.set(v, (variantCounts.get(v) ?? 0) + 1);
+      }
+    } else if (c.variantType) {
+      variantCounts.set(c.variantType, (variantCounts.get(c.variantType) ?? 0) + 1);
+    }
+    if (isGiantTier(c.bestTrophyTier)) totalGiants += 1;
+    if (c.bestTrophyTier === 'legendary_trophy') totalLegendGiants += 1;
+    if (c.source === 'rift') totalRifts += 1;
+    if (isApexRarity(c.rarity)) totalApex += 1;
+  }
+
+  // Candidate biomes for native_biome (>=4 fish): pick top 8 by top-4 score sum + trait richness
+  const nativeBiomeCandidates = [...biomeBuckets.entries()]
+    .filter(([, list]) => list.length >= 4)
+    .map(([biomeId, list]) => {
+      let top4Score = 0;
+      let traitBoost = 0;
+      for (let i = 0; i < Math.min(4, list.length); i++) {
+        const f = list[i]!;
+        top4Score += f.estimatedScore;
+        if (f.variantType) traitBoost += 150;
+        if (isGiantTier(f.bestTrophyTier)) traitBoost += 120;
+        if (isApexRarity(f.rarity)) traitBoost += 100;
+      }
+      return { biomeId, priority: top4Score + traitBoost };
+    })
+    .sort((a, b) => b.priority - a.priority)
+    .slice(0, 8)
+    .map((x) => x.biomeId);
+
+  // Build lossless working pool for fast construction & 1-swap refinement
+  const workingMap = new Map<string, T>();
+  const addToPool = (item: T) => {
+    if (!workingMap.has(item.key)) workingMap.set(item.key, item);
+  };
+  for (const c of sortedAll.slice(0, Math.max(capacity * 3, 36))) addToPool(c);
+  const sigCount = new Map<string, number>();
+  for (const c of sortedAll) {
+    const sig = `${c.source}|${c.variantType ?? ''}|${isGrandSlamVariantFish(c) ? 1 : 0}|${c.bestTrophyTier}|${isApexRarity(c.rarity) ? 1 : 0}`;
+    const cnt = sigCount.get(sig) ?? 0;
+    if (cnt < Math.max(capacity, 6)) {
+      addToPool(c);
+      sigCount.set(sig, cnt + 1);
+    }
+  }
+  for (const [biomeId, list] of biomeBuckets.entries()) {
+    const limit = nativeBiomeCandidates.includes(biomeId) ? Math.max(6, capacity) : 2;
+    for (const c of list.slice(0, limit)) addToPool(c);
+    // Also ensure best variant/giant/apex fish in each biome are preserved for overlap
+    const seenTrait = new Set<string>();
+    for (const c of list) {
+      if (!c.variantType && !isGiantTier(c.bestTrophyTier) && !isApexRarity(c.rarity)) continue;
+      const tKey = `${c.variantType ?? ''}|${isGrandSlamVariantFish(c) ? 1 : 0}|${c.bestTrophyTier}|${isApexRarity(c.rarity) ? 1 : 0}`;
+      if (!seenTrait.has(tKey)) {
+        seenTrait.add(tKey);
+        addToPool(c);
+      }
+    }
+  }
+  const workingPool = [...workingMap.values()].sort(
+    (a, b) =>
+      (b.estimatedScore - a.estimatedScore) ||
+      (TROPHY_TIER_RANK[b.bestTrophyTier] - TROPHY_TIER_RANK[a.bestTrophyTier]) ||
+      a.key.localeCompare(b.key),
+  );
+  const topSwapCandidates = workingPool.slice(0, Math.max(capacity * 4, 48));
+
+  const refineWithSwaps = (
+    initial: T[],
+    guardianAffinity: VariantTypeId | null,
+    guardianScore: number,
+  ): { chosen: T[]; evalScore: ArrangeEvalScore } => {
+    const chosen = [...initial];
+    const used = new Set(chosen.map((c) => c.key));
+    let bestScore = evalArrangement(chosen, guardianAffinity, guardianScore);
+
+    for (let pass = 0; pass < 3; pass++) {
+      let improved = false;
+      for (let i = 0; i < chosen.length; i++) {
+        const cur = chosen[i]!;
+        let bestCandidate: T | null = null;
+        let bestCandidateEval = bestScore;
+        for (const cand of topSwapCandidates) {
+          if (used.has(cand.key)) continue;
+          // Only skip lower-score candidates when they cannot possibly improve synergy
+          if (cand.estimatedScore <= cur.estimatedScore && bestScore.totalSynergyBonusPct >= 117) continue;
+          chosen[i] = cand;
+          const nextEval = evalArrangement(chosen, guardianAffinity, guardianScore);
+          if (compareArrangeScore(nextEval, bestCandidateEval) > 0) {
+            bestCandidateEval = nextEval;
+            bestCandidate = cand;
+          }
+        }
+        if (bestCandidate) {
+          used.delete(cur.key);
+          used.add(bestCandidate.key);
+          chosen[i] = bestCandidate;
+          bestScore = bestCandidateEval;
+          improved = true;
+        } else {
+          chosen[i] = cur;
+        }
+      }
+      if (!improved) break;
+    }
+    return { chosen, evalScore: bestScore };
+  };
+
+  const constructForGoal = (
+    goal: SynergyGoalSpec,
+    targetBiome: string | null,
+    guardianAffinity: VariantTypeId | null,
+    mode: 'overlap' | 'scarcity',
+  ): T[] | null => {
+    const chosen: T[] = [];
+    const used = new Set<string>();
+    const chosenVariants = new Set<VariantTypeId>();
+    const chosenBiomes = new Set<string>();
+    let giantCount = 0;
+    let legendCount = 0;
+    let spiritMatchCount = 0;
+    let riftCount = 0;
+    let apexCount = 0;
+    let nativeCount = 0;
+
+    const allFourVariants: VariantTypeId[] = ['starlight', 'glaze', 'gilded_tide', 'abyss_shade'];
+
+    const getRemaining = () => {
+      const remLegend = goal.wantGiant === 2 && legendCount < 1 ? 1 : 0;
+      const remGiant = goal.wantGiant >= 1 ? Math.max(0, 3 - giantCount) : 0;
+      let remVariantsCount = 0;
+      if (goal.wantFourHue) {
+        for (const v of allFourVariants) {
+          if (!chosenVariants.has(v)) remVariantsCount += 1;
+        }
+      }
+      const remSpirit = goal.wantSpiritAffinity && guardianAffinity ? Math.max(0, 2 - spiritMatchCount) : 0;
+      const remRift = goal.wantVoidSanctuary ? Math.max(0, 2 - riftCount) : 0;
+      const remApex = goal.wantApex ? Math.max(0, 3 - apexCount) : 0;
+      const remNative = goal.wantNativeBiome && targetBiome ? Math.max(0, 4 - nativeCount) : 0;
+      const remDiverse = goal.wantDiverseWaters ? Math.max(0, 5 - chosenBiomes.size) : 0;
+      return {
+        remLegend,
+        remGiant,
+        remVariantsCount,
+        remSpirit,
+        remRift,
+        remApex,
+        remNative,
+        remDiverse,
+      };
+    };
+
+    while (chosen.length < capacity) {
+      const rem = getRemaining();
+      const totalRem =
+        rem.remLegend + rem.remGiant + rem.remVariantsCount + rem.remSpirit +
+        rem.remRift + rem.remApex + rem.remNative + rem.remDiverse;
+      if (totalRem === 0) break;
+
+      const slotsLeftAfterPick = capacity - chosen.length - 1;
+      let bestPick: T | null = null;
+      let bestPickPriority = -1;
+
+      for (const c of workingPool) {
+        if (used.has(c.key)) continue;
+
+        const cGrandSlam = isGrandSlamVariantFish(c);
+        const addLegend = rem.remLegend > 0 && c.bestTrophyTier === 'legendary_trophy' ? 1 : 0;
+        const addGiant = rem.remGiant > 0 && isGiantTier(c.bestTrophyTier) ? 1 : 0;
+        const addVariant = goal.wantFourHue
+          ? (cGrandSlam
+            ? Math.max(0, 4 - chosenVariants.size)
+            : (c.variantType !== null && !chosenVariants.has(c.variantType) ? 1 : 0))
+          : 0;
+        const addSpirit =
+          rem.remSpirit > 0 && guardianAffinity !== null && (cGrandSlam || c.variantType === guardianAffinity) ? 1 : 0;
+        const addRift = rem.remRift > 0 && c.source === 'rift' ? 1 : 0;
+        const addApex = rem.remApex > 0 && isApexRarity(c.rarity) ? 1 : 0;
+        const addNative = rem.remNative > 0 && targetBiome !== null && c.biomeId === targetBiome ? 1 : 0;
+        const addDiverse =
+          rem.remDiverse > 0 && isNormalBiomeId(c.biomeId) && !chosenBiomes.has(c.biomeId) ? 1 : 0;
+
+        const covers = addLegend + addGiant + addVariant + addSpirit + addRift + addApex + addNative + addDiverse;
+        if (covers === 0) continue;
+
+        // Capacity lookahead guard: picking `c` must still leave enough slots for all remaining requirements
+        const nextHasNative = Boolean(targetBiome && (chosenBiomes.has(targetBiome) || c.biomeId === targetBiome));
+        const nextSpiritVariantMissing = Boolean(
+          goal.wantFourHue &&
+          guardianAffinity &&
+          !chosenVariants.has(guardianAffinity) &&
+          !cGrandSlam &&
+          c.variantType !== guardianAffinity,
+        );
+        const nextMinSlots = minSlotsRequiredForRemaining({
+          remRift: rem.remRift - addRift,
+          remNative: rem.remNative - addNative,
+          remDiverse: rem.remDiverse - addDiverse,
+          hasNativeInChosen: nextHasNative,
+          remVariantsCount: rem.remVariantsCount - addVariant,
+          remSpirit: rem.remSpirit - addSpirit,
+          spiritVariantStillMissingInFourHue: nextSpiritVariantMissing,
+          hasGrandSlamInPool,
+          remGiant: rem.remGiant - addGiant,
+          remLegend: rem.remLegend - addLegend,
+          remApex: rem.remApex - addApex,
+        });
+        if (nextMinSlots > slotsLeftAfterPick) continue;
+
+        let priority: number;
+        if (mode === 'overlap') {
+          const scarcityTie =
+            addLegend * 5 + addRift * 4 + addVariant * 4 + addSpirit * 3 + addNative * 3 + addDiverse * 2 + addGiant * 2 + addApex;
+          priority = covers * 10_000_000 + scarcityTie * 100_000 + c.estimatedScore;
+        } else {
+          const scarcityWeight =
+            addLegend * 9 + addRift * 8 + addVariant * 7 + addSpirit * 6 + addNative * 6 + addDiverse * 4 + addGiant * 3 + addApex * 2;
+          priority = scarcityWeight * 1_000_000 + covers * 100_000 + c.estimatedScore;
+        }
+
+        if (priority > bestPickPriority) {
+          bestPickPriority = priority;
+          bestPick = c;
+        }
+      }
+
+      if (!bestPick) return null;
+      chosen.push(bestPick);
+      used.add(bestPick.key);
+      if (isGrandSlamVariantFish(bestPick)) {
+        for (const v of allFourVariants) chosenVariants.add(v);
+        if (guardianAffinity) spiritMatchCount += 1;
+      } else if (bestPick.variantType) {
+        chosenVariants.add(bestPick.variantType);
+        if (guardianAffinity && bestPick.variantType === guardianAffinity) spiritMatchCount += 1;
+      }
+      if (isNormalBiomeId(bestPick.biomeId)) {
+        chosenBiomes.add(bestPick.biomeId);
+        if (targetBiome && bestPick.biomeId === targetBiome) nativeCount += 1;
+      }
+      if (isGiantTier(bestPick.bestTrophyTier)) giantCount += 1;
+      if (bestPick.bestTrophyTier === 'legendary_trophy') legendCount += 1;
+      if (bestPick.source === 'rift') riftCount += 1;
+      if (isApexRarity(bestPick.rarity)) apexCount += 1;
+    }
+
+    const finalRem = getRemaining();
+    if (
+      finalRem.remLegend > 0 || finalRem.remGiant > 0 || finalRem.remVariantsCount > 0 ||
+      finalRem.remSpirit > 0 || finalRem.remRift > 0 || finalRem.remApex > 0 ||
+      finalRem.remNative > 0 || finalRem.remDiverse > 0
+    ) {
+      return null;
+    }
+
+    // Fill any remaining free slots with highest-score available fish
+    for (const c of sortedAll) {
+      if (chosen.length >= capacity) break;
+      if (used.has(c.key)) continue;
+      chosen.push(c);
+      used.add(c.key);
+    }
+    return chosen;
+  };
+
+  const bestHolder: {
+    value: {
+      chosen: T[];
+      guardianId: string | null;
+      isCurrentGuardian: boolean;
+      evalScore: ArrangeEvalScore;
+    } | null;
+  } = { value: null };
+
+  const consider = (
+    chosen: T[],
+    guardian: { id: string | null; affinityVariant: VariantTypeId | null; score: number; isCurrent: boolean },
+    skipRefine = false,
+  ) => {
+    const res = skipRefine
+      ? { chosen, evalScore: evalArrangement(chosen, guardian.affinityVariant, guardian.score) }
+      : refineWithSwaps(chosen, guardian.affinityVariant, guardian.score);
+    const curBest = bestHolder.value;
+    if (!curBest) {
+      bestHolder.value = {
+        chosen: res.chosen,
+        guardianId: guardian.id,
+        isCurrentGuardian: guardian.isCurrent,
+        evalScore: res.evalScore,
+      };
+      return;
+    }
+    // If replacing an existing manually assigned guardian, only switch when the idle spirit unlocks strictly higher synergy
+    if (curBest.isCurrentGuardian && !guardian.isCurrent) {
+      const synergyDelta =
+        (res.evalScore.totalSynergyBonusPct - curBest.evalScore.totalSynergyBonusPct) ||
+        (res.evalScore.activeSynergyCount - curBest.evalScore.activeSynergyCount);
+      if (synergyDelta <= 0) return;
+    }
+    if (compareArrangeScore(res.evalScore, curBest.evalScore) > 0) {
+      bestHolder.value = {
+        chosen: res.chosen,
+        guardianId: guardian.id,
+        isCurrentGuardian: guardian.isCurrent,
+        evalScore: res.evalScore,
+      };
+    }
+  };
+
+  const canFourHue = variantCounts.size >= 4;
+  const canVoidSanctuary = totalRifts >= 2;
+  const canApex = totalApex >= 3;
+  const canNative = nativeBiomeCandidates.length > 0;
+  const canDiverse = biomeBuckets.size >= 5;
+  const giantModes: Array<0 | 1 | 2> =
+    totalGiants >= 3
+      ? (totalLegendGiants >= 1 ? [2, 1, 0] : [1, 0])
+      : [0];
+
+  for (const guardian of guardianOptions) {
+    // Seed 0: pure score-greedy baseline refined with swaps
+    consider(sortedAll.slice(0, capacity), guardian);
+
+    const canSpiritAffinity = Boolean(
+      guardian.affinityVariant && (variantCounts.get(guardian.affinityVariant) ?? 0) >= 2,
+    );
+
+    const goals: SynergyGoalSpec[] = [];
+    for (const wantGiant of giantModes) {
+      for (const wantFourHue of canFourHue ? [true, false] : [false]) {
+        for (const wantSpiritAffinity of canSpiritAffinity ? [true, false] : [false]) {
+          for (const wantVoidSanctuary of canVoidSanctuary ? [true, false] : [false]) {
+            for (const wantApex of canApex ? [true, false] : [false]) {
+              for (const wantNativeBiome of canNative ? [true, false] : [false]) {
+                for (const wantDiverseWaters of canDiverse ? [true, false] : [false]) {
+                  const minSlots = minSlotsRequiredForRemaining({
+                    remRift: wantVoidSanctuary ? 2 : 0,
+                    remNative: wantNativeBiome ? 4 : 0,
+                    remDiverse: wantDiverseWaters ? 5 : 0,
+                    hasNativeInChosen: false,
+                    remVariantsCount: wantFourHue ? 4 : 0,
+                    remSpirit: wantSpiritAffinity ? 2 : 0,
+                    spiritVariantStillMissingInFourHue: Boolean(wantFourHue && wantSpiritAffinity),
+                    hasGrandSlamInPool,
+                    remGiant: wantGiant >= 1 ? 3 : 0,
+                    remLegend: wantGiant === 2 ? 1 : 0,
+                    remApex: wantApex ? 3 : 0,
+                  });
+                  if (minSlots > capacity) continue;
+
+                  const targetBonusPct =
+                    (wantGiant === 2 ? 28 : wantGiant === 1 ? 18 : 0) +
+                    (wantFourHue ? 22 : 0) +
+                    (wantSpiritAffinity ? 16 : 0) +
+                    (wantVoidSanctuary ? 15 : 0) +
+                    (wantApex ? 14 : 0) +
+                    (wantNativeBiome ? 12 : 0) +
+                    (wantDiverseWaters ? 10 : 0);
+                  if (targetBonusPct === 0) continue;
+
+                  const targetCount =
+                    (wantGiant > 0 ? 1 : 0) +
+                    (wantFourHue ? 1 : 0) +
+                    (wantSpiritAffinity ? 1 : 0) +
+                    (wantVoidSanctuary ? 1 : 0) +
+                    (wantApex ? 1 : 0) +
+                    (wantNativeBiome ? 1 : 0) +
+                    (wantDiverseWaters ? 1 : 0);
+
+                  goals.push({
+                    wantGiant,
+                    wantFourHue,
+                    wantSpiritAffinity,
+                    wantVoidSanctuary,
+                    wantApex,
+                    wantNativeBiome,
+                    wantDiverseWaters,
+                    targetBonusPct,
+                    targetCount,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    goals.sort((a, b) => (b.targetBonusPct - a.targetBonusPct) || (b.targetCount - a.targetCount));
+
+    let bestBonusForGuardian = bestHolder.value ? bestHolder.value.evalScore.totalSynergyBonusPct : 0;
+    for (const goal of goals) {
+      if (goal.targetBonusPct < bestBonusForGuardian) break;
+
+      const biomesToTry: Array<string | null> = goal.wantNativeBiome ? nativeBiomeCandidates : [null];
+      for (const targetBiome of biomesToTry) {
+        for (const mode of ['overlap', 'scarcity'] as const) {
+          const constructed = constructForGoal(goal, targetBiome, guardian.affinityVariant, mode);
+          if (!constructed) continue;
+          consider(constructed, guardian);
+          const updatedBest = bestHolder.value;
+          if (updatedBest && updatedBest.evalScore.totalSynergyBonusPct > bestBonusForGuardian) {
+            bestBonusForGuardian = updatedBest.evalScore.totalSynergyBonusPct;
+          }
+        }
+      }
+    }
+  }
+
+  const bestSnapshot = bestHolder.value;
+  const finalChosen: T[] = (bestSnapshot ? bestSnapshot.chosen : sortedAll.slice(0, capacity)).sort(
+    (a, b) =>
+      (b.estimatedScore - a.estimatedScore) ||
+      (TROPHY_TIER_RANK[b.bestTrophyTier] - TROPHY_TIER_RANK[a.bestTrophyTier]),
+  );
+  const finalEval = bestSnapshot ? bestSnapshot.evalScore : evalArrangement(finalChosen, null, 0);
+
+  return {
+    chosen: finalChosen,
+    guardianId: bestSnapshot ? bestSnapshot.guardianId : (guardianOptions[0]?.id ?? null),
+    totalSynergyBonusPct: finalEval.totalSynergyBonusPct,
+    activeSynergyCount: finalEval.activeSynergyCount,
+    baseScore: finalEval.baseScore,
+    finalScore: finalEval.finalScore,
+  };
+}
+
 export async function autoArrangeAquariumTank(playerId: string, tankIndex: number) {
   await withPlayerLock(playerId, async () => {
     await db.transaction(async (tx) => {
@@ -1942,86 +2634,59 @@ export async function autoArrangeAquariumTank(playerId: string, tankIndex: numbe
 
       // Clear target tank's entries temporarily in memory so its own fish are eligible for optimal re-selection
       const otherTanks = tankRows.filter((t: any) => Number(t.tankIndex) !== tankIndex);
-      const candidates = await buildPlayerExhibitionCandidates(tx, playerId, themeId, otherTanks);
+      const [candidates, spirits] = await Promise.all([
+        buildPlayerExhibitionCandidates(tx, playerId, themeId, otherTanks),
+        tx.select().from(schema.playerSeaSpirits).where(eq(schema.playerSeaSpirits.playerId, playerId)),
+      ]);
       const available = candidates.filter((c) => c.placedTankIndex === null);
       if (available.length === 0) {
         throw new AppError('NO_AVAILABLE_FISH', '暂无可放入的空闲收藏鱼，快去垂钓点亮更多图鉴或异色标本吧！', 400);
       }
 
-      // Greedy pick maximizing estimatedScore while nudging towards 4-hue diversity if close
-      available.sort((a, b) =>
-        (b.estimatedScore - a.estimatedScore)
-        || (TROPHY_TIER_RANK[b.bestTrophyTier] - TROPHY_TIER_RANK[a.bestTrophyTier]),
+      const usedSpiritIds = new Set(
+        otherTanks.map((t: any) => t.guardianSpiritId).filter(Boolean),
       );
+      const toGuardianInput = (sp: any): AutoArrangeGuardianInput | null => {
+        const def = SEA_SPIRIT_SPECIES_MAP.get(sp.speciesId);
+        if (!def) return null;
+        return {
+          id: sp.id,
+          affinityVariant: def.affinityVariant,
+          score: computeGuardianSpiritScore({
+            tier: def.tier,
+            level: sp.level,
+            stars: sp.stars,
+            isShiny: sp.isShiny,
+          }),
+        };
+      };
 
-      const chosen: AquariumPickerCandidate[] = [];
-      const chosenKeys = new Set<string>();
-      const seenVariants = new Set<VariantTypeId>();
-
-      // If player owns all 4 variants among top candidates, ensure at least 1 of each variant type enters when capacity >= 4
-      if (capacity >= 4) {
-        const bestByVariant = new Map<VariantTypeId, AquariumPickerCandidate>();
-        for (const c of available) {
-          if (c.variantType && !bestByVariant.has(c.variantType)) {
-            bestByVariant.set(c.variantType, c);
-          }
-        }
-        if (bestByVariant.size === 4) {
-          for (const c of bestByVariant.values()) {
-            chosen.push(c);
-            chosenKeys.add(c.key);
-            if (c.variantType) seenVariants.add(c.variantType);
-          }
-        }
+      let fixedGuardian: AutoArrangeGuardianInput | null = null;
+      if (tank.guardianSpiritId) {
+        const currentSp = spirits.find((sp: any) => sp.id === tank.guardianSpiritId);
+        if (currentSp) fixedGuardian = toGuardianInput(currentSp);
       }
+      const idleGuardians: AutoArrangeGuardianInput[] = spirits
+        .filter((sp: any) => !usedSpiritIds.has(sp.id) && sp.id !== tank.guardianSpiritId)
+        .map(toGuardianInput)
+        .filter((x: AutoArrangeGuardianInput | null): x is AutoArrangeGuardianInput => x !== null);
 
-      for (const c of available) {
-        if (chosen.length >= capacity) break;
-        if (chosenKeys.has(c.key)) continue;
-        chosen.push(c);
-        chosenKeys.add(c.key);
-      }
+      const arranged = selectOptimalAquariumArrangement({
+        available,
+        capacity,
+        fixedGuardian,
+        idleGuardians,
+      });
 
       const nowIso = new Date().toISOString();
-      const nextEntries: schema.AquariumTankEntry[] = chosen.map((c, idx) => ({
+      const nextEntries: schema.AquariumTankEntry[] = arranged.chosen.map((c, idx) => ({
         slot: idx,
         source: c.source,
         fishId: c.fishId,
         variantType: c.variantType,
         addedAt: nowIso,
       }));
-
-      // Auto-assign highest-scoring unassigned Sea Spirit if tank currently has no guardian
-      let nextGuardianId = tank.guardianSpiritId ?? null;
-      if (!nextGuardianId) {
-        const spirits = await tx.select().from(schema.playerSeaSpirits).where(eq(schema.playerSeaSpirits.playerId, playerId));
-        const usedSpiritIds = new Set(
-          otherTanks.map((t: any) => t.guardianSpiritId).filter(Boolean),
-        );
-        const variantCount = new Map<VariantTypeId, number>();
-        for (const c of chosen) {
-          if (c.variantType) variantCount.set(c.variantType, (variantCount.get(c.variantType) ?? 0) + 1);
-        }
-        const idleSpirits = spirits
-          .filter((sp: any) => !usedSpiritIds.has(sp.id))
-          .map((sp: any) => {
-            const def = SEA_SPIRIT_SPECIES_MAP.get(sp.speciesId);
-            if (!def) return null;
-            const score = computeGuardianSpiritScore({
-              tier: def.tier,
-              level: sp.level,
-              stars: sp.stars,
-              isShiny: sp.isShiny,
-            });
-            const affinityBonus = (variantCount.get(def.affinityVariant) ?? 0) >= 2 ? 300 : 0;
-            return { id: sp.id, priority: score + affinityBonus };
-          })
-          .filter(Boolean)
-          .sort((a: any, b: any) => b.priority - a.priority);
-        if (idleSpirits[0]) {
-          nextGuardianId = idleSpirits[0].id;
-        }
-      }
+      const nextGuardianId = arranged.guardianId ?? tank.guardianSpiritId ?? null;
 
       await tx.update(schema.playerAquariumTanks)
         .set({ entries: nextEntries, guardianSpiritId: nextGuardianId, updatedAt: new Date() })

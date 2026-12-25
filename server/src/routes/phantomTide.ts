@@ -40,6 +40,7 @@ export async function registerPhantomTideRoutes(app: FastifyInstance) {
       variantType: typeof q.variantType === 'string' ? q.variantType : undefined,
       onlyOwned: q.onlyOwned === '1' || q.onlyOwned === 'true',
       onlyExtractable: q.onlyExtractable === '1' || q.onlyExtractable === 'true',
+      onlyGrandSlam: q.onlyGrandSlam === '1' || q.onlyGrandSlam === 'true',
       search: typeof q.search === 'string' ? q.search : undefined,
       page: Number(q.page || 1),
       pageSize: Number(q.pageSize || 36),

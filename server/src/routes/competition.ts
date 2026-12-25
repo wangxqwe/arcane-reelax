@@ -13,6 +13,7 @@ import {
   redeemGoldenTideShopItem,
 } from '../services/goldenTideShop.js';
 import { getTrophyFishOverview } from '../services/trophyFish.js';
+import { getGlobalNotificationHistory } from '../services/globalNotifications.js';
 import {
   isRedPacketEventActive,
   loadEventRedPacketConfig,
@@ -1816,57 +1817,15 @@ export async function registerCompetitionRoutes(app: FastifyInstance) {
   });
 
   // ============ GLOBAL NOTIFICATIONS ============
-  app.get('/api/fishing/global-notifications/history', async (req, reply) => {
+  app.get('/api/fishing/global-notifications/history', async (req) => {
     const q = (req.query ?? {}) as any;
     const limit = Math.min(50, Math.max(1, Number(q.limit ?? 20)));
     const offset = parseOffsetCursor(q.cursor);
-    const category = String(q.category ?? 'arcane');
-    const [players, fish, biomeRows, reincMap] = await Promise.all([
-      db.select().from(schema.players),
-      db.select().from(schema.fish),
-      db.select().from(schema.biomes),
-      loadReincarnationRoundMap(),
-    ]);
-    const pMap = new Map(players.map((p) => [p.id, p]));
-    const fishMap = new Map(fish.map((f) => [f.id, f]));
-    const biomeMap = new Map(biomeRows.map((biome) => [biome.id, biome]));
-    const fetchedRows = category === 'gift_box'
-      ? await db.select().from(schema.globalNotifications)
-        .where(eq(schema.globalNotifications.kind, 'arcane_surge_gift_box'))
-        .orderBy(desc(schema.globalNotifications.startsAt), asc(schema.globalNotifications.id)).limit(limit + 1).offset(offset)
-      : category === 'arcane_guidance'
-        ? await db.select().from(schema.globalNotifications)
-          .where(eq(schema.globalNotifications.kind, ARCANE_GUIDANCE_NOTIFICATION_KIND))
-          .orderBy(desc(schema.globalNotifications.startsAt), asc(schema.globalNotifications.id)).limit(limit + 1).offset(offset)
-        : ['exotic', 'arcane'].includes(category)
-        ? (await db.select({ notification: schema.globalNotifications })
-          .from(schema.globalNotifications)
-          .innerJoin(schema.fish, eq(schema.fish.id, schema.globalNotifications.fishId))
-          .where(and(eq(schema.globalNotifications.kind, 'rare_catch'), eq(schema.fish.rarity, category)))
-          .orderBy(desc(schema.globalNotifications.startsAt), asc(schema.globalNotifications.id)).limit(limit + 1).offset(offset))
-          .map((row) => row.notification)
-        : [];
-    const { items: rawRows, nextCursor } = finalizePage(fetchedRows, offset, limit);
+    const category = String(q.category ?? 'all');
+    const { items, hasMore } = await getGlobalNotificationHistory({ category, limit, offset });
     return {
-      items: rawRows.map((n) => {
-        const p = pMap.get(n.playerId);
-        const f = n.fishId ? fishMap.get(n.fishId) : null;
-        const isGuidance = n.kind === ARCANE_GUIDANCE_NOTIFICATION_KIND;
-        return {
-          id: n.id, kind: isGuidance ? 'arcane_surge_gift_box' : n.kind,
-          startsAt: n.startsAt.toISOString(), endsAt: n.endsAt.toISOString(),
-          identity: p ? { publicId: p.publicId, nickname: p.nickname, guildTag: null, level: p.level, reincarnationRound: reincMap.get(p.id) ?? 0, avatar: { id: p.avatarId || 'moonfall-scout', name: p.avatarId || 'moonfall-scout', imagePath: `/api/avatars/${p.avatarId || 'moonfall-scout'}/image`, isActive: true }, equippedTitle: null, nameStyle: { mode: p.nameStyleMode ?? 'default', colors: p.nameStyleColors ?? [], angle: p.nameStyleAngle ?? undefined } } : null,
-          fish: f ? { id: f.id, name: f.name, biomeId: f.biomeId, biomeName: biomeMap.get(f.biomeId)?.name ?? f.biomeId, rarity: f.rarity } : null,
-          item: isGuidance
-            ? { id: ARCANE_GUIDANCE_ITEM_ID, name: ARCANE_GUIDANCE_ITEM_META.name, imagePath: ARCANE_GUIDANCE_ITEM_META.imagePath }
-            : n.kind === 'arcane_surge_gift_box'
-              ? { id: 'relic_fragment_gift_box', name: '遗物碎片礼盒', imagePath: '/items/relic-fragment-gift-box.webp' }
-              : undefined,
-          quantity: n.quantity,
-          caughtAt: n.startsAt.toISOString(),
-        };
-      }),
-      nextCursor,
+      items,
+      nextCursor: hasMore ? String(offset + limit) : null,
     };
   });
 

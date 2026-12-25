@@ -3,7 +3,16 @@ import path from 'node:path';
 const root = process.cwd();
 const content = JSON.parse(fs.readFileSync(path.join(root, 'server/src/seed/content.json'), 'utf8'));
 const shopAvatars = JSON.parse(fs.readFileSync(path.join(root, 'server/src/seed/shopAvatars.json'), 'utf8'));
+const explore = [
+  'phantom-tide', 'arcane-aquarium', 'void-rift', 'tide-migration', 'fishpedia-bonds', 'pearl',
+  'coral_sunlight', 'starlight_sanctuary', 'glaze_rainforest', 'gilded_palace', 'ember_abyss', 'void_starfield',
+];
 const checks = [
+  ...explore.map(id => ({ label: id, path: path.join(root, 'web/public/illustrations/explore', id + '.webp') })),
+  ...Array.from({ length: 21 }, (_, i) => {
+    const id = 'rift_' + String(i + 1).padStart(3, '0');
+    return { label: id, path: path.join(root, 'web/public/fish', id + '.webp') };
+  }),
   ...content.fish.map((fish) => ({ label: `fish ${fish.id}`, path: path.join(root, 'web/public', fish.imagePath) })),
   ...content.avatars.map((avatar) => ({ label: `avatar ${avatar.id}`, path: path.join(root, 'web/public', avatar.imagePath) })),
   ...content.biomes.map((biome) => ({ label: `biome ${biome.id}`, path: path.join(root, 'web/public/illustrations/biomes', `${biome.id}.webp`) })),

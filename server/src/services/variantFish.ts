@@ -203,6 +203,212 @@ export const VARIANT_EXTRACT_GLEAM_BY_RARITY: Record<string, number> = {
 };
 
 export const VARIANT_BROADCAST_RARITIES = new Set(['legendary', 'mythic', 'exotic', 'arcane']);
+export const FOUR_HUE_GRAND_SLAM_GLEAM_MULT = 2;
+
+export const VARIANT_COMBO_XP_GOLD_PCT = 0.1;
+export const VARIANT_COMBO_XP_GOLD_CAP_PCT = 60;
+export const VARIANT_GRAND_SLAM_XP_GOLD_PCT = 0.5;
+export const VARIANT_GRAND_SLAM_XP_GOLD_CAP_PCT = 40;
+export const VARIANT_TOTAL_XP_GOLD_CAP_PCT = 100;
+
+export interface VariantFishpediaBonusSummary {
+  discoveredCombos: number;
+  grandSlamCount: number;
+  comboXpBonusPct: number;
+  comboGoldBonusPct: number;
+  grandSlamXpBonusPct: number;
+  grandSlamGoldBonusPct: number;
+  xpBonusPct: number;
+  goldBonusPct: number;
+  xpMult: number;
+  goldMult: number;
+  comboCapPct: number;
+  grandSlamCapPct: number;
+  totalCapPct: number;
+}
+
+function roundVariantPct(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
+export function computeVariantFishpediaBonuses(
+  discoveredCombos: number,
+  grandSlamCount: number,
+): VariantFishpediaBonusSummary {
+  const safeCombos = Math.max(0, Math.floor(Number(discoveredCombos) || 0));
+  const safeGrandSlams = Math.max(0, Math.floor(Number(grandSlamCount) || 0));
+  const comboPct = roundVariantPct(
+    Math.min(VARIANT_COMBO_XP_GOLD_CAP_PCT, safeCombos * VARIANT_COMBO_XP_GOLD_PCT),
+  );
+  const grandSlamPct = roundVariantPct(
+    Math.min(VARIANT_GRAND_SLAM_XP_GOLD_CAP_PCT, safeGrandSlams * VARIANT_GRAND_SLAM_XP_GOLD_PCT),
+  );
+  const totalPct = roundVariantPct(
+    Math.min(VARIANT_TOTAL_XP_GOLD_CAP_PCT, comboPct + grandSlamPct),
+  );
+  const mult = 1 + totalPct / 100;
+  return {
+    discoveredCombos: safeCombos,
+    grandSlamCount: safeGrandSlams,
+    comboXpBonusPct: comboPct,
+    comboGoldBonusPct: comboPct,
+    grandSlamXpBonusPct: grandSlamPct,
+    grandSlamGoldBonusPct: grandSlamPct,
+    xpBonusPct: totalPct,
+    goldBonusPct: totalPct,
+    xpMult: mult,
+    goldMult: mult,
+    comboCapPct: VARIANT_COMBO_XP_GOLD_CAP_PCT,
+    grandSlamCapPct: VARIANT_GRAND_SLAM_XP_GOLD_CAP_PCT,
+    totalCapPct: VARIANT_TOTAL_XP_GOLD_CAP_PCT,
+  };
+}
+
+const variantBonusCache = new Map<string, { expiresAt: number; summary: VariantFishpediaBonusSummary }>();
+const VARIANT_BONUS_CACHE_TTL_MS = 30_000;
+
+export function invalidatePlayerVariantBonusCache(playerId: string) {
+  variantBonusCache.delete(playerId);
+}
+
+export async function loadPlayerVariantFishpediaBonuses(
+  playerId: string,
+  conn: any = db,
+  knownDiscoveredCombos?: number,
+): Promise<VariantFishpediaBonusSummary> {
+  const now = Date.now();
+  if (conn === db) {
+    const cached = variantBonusCache.get(playerId);
+    if (
+      cached &&
+      cached.expiresAt > now &&
+      (knownDiscoveredCombos === undefined || cached.summary.discoveredCombos === knownDiscoveredCombos)
+    ) {
+      return cached.summary;
+    }
+  }
+  await ensurePhantomTideTables();
+  let combos = knownDiscoveredCombos;
+  if (combos === undefined) {
+    const row = (await conn
+      .select({ totalDiscoveredCombos: schema.playerVariantState.totalDiscoveredCombos })
+      .from(schema.playerVariantState)
+      .where(eq(schema.playerVariantState.playerId, playerId)))[0];
+    combos = Number(row?.totalDiscoveredCombos ?? 0);
+  }
+  const grandSlamCount = combos >= VARIANT_TYPES.length
+    ? (await loadPlayerGrandSlamFishIds(playerId, conn)).size
+    : 0;
+  const summary = computeVariantFishpediaBonuses(combos, grandSlamCount);
+  if (conn === db) {
+    if (variantBonusCache.size > 2000) {
+      const oldest = variantBonusCache.keys().next().value;
+      if (oldest) variantBonusCache.delete(oldest);
+    }
+    variantBonusCache.set(playerId, { expiresAt: now + VARIANT_BONUS_CACHE_TTL_MS, summary });
+  }
+  return summary;
+}
+
+export interface VariantGrandSlamMilestoneDef {
+  id: string;
+  requiredGrandSlams: number;
+  label: string;
+  summary: string;
+  rewards: {
+    normalEggs?: number;
+    rareEggs?: number;
+    phantomGleam?: number;
+    elixirCharges?: number;
+    titleId?: string;
+  };
+}
+
+export const VARIANT_GRAND_SLAM_MILESTONES: readonly VariantGrandSlamMilestoneDef[] = [
+  {
+    id: 'grand_slam_1',
+    requiredGrandSlams: 1,
+    label: '初成四色冠 · 1 种',
+    summary: '潮汐灵蛋 ×2 + 幻潮微光 ×200',
+    rewards: { normalEggs: 2, phantomGleam: 200 },
+  },
+  {
+    id: 'grand_slam_3',
+    requiredGrandSlams: 3,
+    label: '幻彩初映 · 3 种',
+    summary: '星渊圣蛋 ×1 + 幻潮诱发露 ×50 层',
+    rewards: { rareEggs: 1, elixirCharges: 50 },
+  },
+  {
+    id: 'grand_slam_10',
+    requiredGrandSlams: 10,
+    label: '十鳞全彩 · 10 种',
+    summary: '专属称号「四色大满贯」+ 星渊圣蛋 ×1 + 幻潮微光 ×500',
+    rewards: { titleId: 'four_hue_grand_slam', rareEggs: 1, phantomGleam: 500 },
+  },
+  {
+    id: 'grand_slam_25',
+    requiredGrandSlams: 25,
+    label: '万华齐鸣 · 25 种',
+    summary: '星渊圣蛋 ×2 + 幻潮微光 ×1,000 + 幻潮诱发露 ×100 层',
+    rewards: { rareEggs: 2, phantomGleam: 1000, elixirCharges: 100 },
+  },
+  {
+    id: 'grand_slam_60',
+    requiredGrandSlams: 60,
+    label: '幻潮至尊 · 60 种',
+    summary: '终极称号「幻彩万鳞尊」+ 星渊圣蛋 ×3 + 幻潮微光 ×2,000',
+    rewards: { titleId: 'prismatic_scales_sovereign', rareEggs: 3, phantomGleam: 2000 },
+  },
+] as const;
+
+export const VARIANT_GRAND_SLAM_MILESTONE_MAP = new Map(
+  VARIANT_GRAND_SLAM_MILESTONES.map((m) => [m.id, m]),
+);
+
+/** Compute fishIds that have discovered all 4 ecological variant hues (totalCaught > 0). */
+export function computeFourHueGrandSlamFishIds(
+  rows: Iterable<{ fishId: string; variantType: string; totalCaught?: number | string | null }>,
+): Set<string> {
+  const huesByFish = new Map<string, Set<VariantTypeId>>();
+  for (const r of rows) {
+    if (!r || !r.fishId) continue;
+    if (!isValidVariantType(r.variantType)) continue;
+    if (r.totalCaught !== undefined && Number(r.totalCaught ?? 0) <= 0) continue;
+    let set = huesByFish.get(r.fishId);
+    if (!set) {
+      set = new Set();
+      huesByFish.set(r.fishId, set);
+    }
+    set.add(r.variantType);
+  }
+  const grandSlam = new Set<string>();
+  for (const [fishId, set] of huesByFish.entries()) {
+    if (set.size >= VARIANT_TYPES.length) grandSlam.add(fishId);
+  }
+  return grandSlam;
+}
+
+export async function loadPlayerGrandSlamFishIds(playerId: string, conn: any = db): Promise<Set<string>> {
+  try {
+    const res = await conn.execute(sql`
+      SELECT fish_id
+      FROM player_variant_fish
+      WHERE player_id = ${playerId}::uuid
+        AND total_caught > 0
+        AND variant_type IN ('starlight', 'glaze', 'gilded_tide', 'abyss_shade')
+      GROUP BY fish_id
+      HAVING COUNT(DISTINCT variant_type) >= 4
+    `);
+    const set = new Set<string>();
+    for (const r of ((res as any)?.rows ?? [])) {
+      if (r?.fish_id) set.add(String(r.fish_id));
+    }
+    return set;
+  } catch {
+    return new Set();
+  }
+}
 
 export interface VariantMilestoneDefinition {
   id: string;
@@ -325,6 +531,30 @@ export const PHANTOM_TIDE_TITLE_DEFS = [
     borderEffect: 'aurora',
     isInternal: false,
     orderIndex: 940,
+  },
+  {
+    id: 'four_hue_grand_slam',
+    name: '四色大满贯',
+    description: '异色图鉴累计达成 10 种鱼类四色大满贯（单鱼集齐星辉、琉璃、古潮、蚀影）后解锁。',
+    imagePath: '',
+    textColor: '#fef3c7',
+    backgroundColor: '#312e81',
+    borderColor: '#38bdf8',
+    borderEffect: 'aurora',
+    isInternal: false,
+    orderIndex: 942,
+  },
+  {
+    id: 'prismatic_scales_sovereign',
+    name: '幻彩万鳞尊',
+    description: '异色图鉴累计达成 60 种鱼类四色大满贯后解锁，执掌四色幻彩冠冕之极境。',
+    imagePath: '',
+    textColor: '#fef08a',
+    backgroundColor: '#3b0764',
+    borderColor: '#f59e0b',
+    borderEffect: 'aurora',
+    isInternal: false,
+    orderIndex: 944,
   },
 ] as const;
 
@@ -667,12 +897,17 @@ export function rollEcologicalVariant(input: VariantRollInput): VariantRollOutpu
   };
 }
 
-export function gleamPerVariantFish(rarity: string, bestTrophyTier?: TrophyTier | string | null): number {
+export function gleamPerVariantFish(
+  rarity: string,
+  bestTrophyTier?: TrophyTier | string | null,
+  isFourHueGrandSlam = false,
+): number {
   const base = VARIANT_EXTRACT_GLEAM_BY_RARITY[rarity] ?? 10;
   const tier = normalizeTrophyTier(bestTrophyTier);
-  if (tier === 'legendary_trophy') return Math.round(base * 2.5);
-  if (tier === 'trophy') return Math.round(base * 1.5);
-  return base;
+  let val = base;
+  if (tier === 'legendary_trophy') val = Math.round(base * 2.5);
+  else if (tier === 'trophy') val = Math.round(base * 1.5);
+  return isFourHueGrandSlam ? val * FOUR_HUE_GRAND_SLAM_GLEAM_MULT : val;
 }
 
 export async function loadGlobalVariantRateMultiplier(conn: any = db): Promise<number> {
@@ -819,6 +1054,7 @@ export async function persistVariantBatchTx(
       });
     }
     await recomputeVariantDiscoveryCountsTx(tx, params.playerId);
+    invalidatePlayerVariantBonusCache(params.playerId);
   }
 
   const bonusGleam = Math.max(0, Math.floor(Number(params.bonusGleamDelta ?? 0)));
@@ -895,6 +1131,7 @@ export async function extractExcessVariantFish(
         fishId: schema.playerVariantFish.fishId,
         variantType: schema.playerVariantFish.variantType,
         quantity: schema.playerVariantFish.quantity,
+        totalCaught: schema.playerVariantFish.totalCaught,
         bestTrophyTier: schema.playerVariantFish.bestTrophyTier,
         isLocked: schema.playerVariantFish.isLocked,
         rarity: schema.fish.rarity,
@@ -904,6 +1141,7 @@ export async function extractExcessVariantFish(
       .innerJoin(schema.fish, eq(schema.fish.id, schema.playerVariantFish.fishId))
       .where(eq(schema.playerVariantFish.playerId, playerId));
 
+    const grandSlamSet = computeFourHueGrandSlamFishIds(ownedRows);
     let extractedCount = 0;
     let gleamGained = 0;
     const updates: Array<{ fishId: string; variantType: string; keepQty: number; extractQty: number }> = [];
@@ -920,7 +1158,7 @@ export async function extractExcessVariantFish(
       }
       const extractQty = qty - 1;
       extractedCount += extractQty;
-      gleamGained += extractQty * gleamPerVariantFish(row.rarity, row.bestTrophyTier);
+      gleamGained += extractQty * gleamPerVariantFish(row.rarity, row.bestTrophyTier, grandSlamSet.has(row.fishId));
       updates.push({ fishId: row.fishId, variantType: row.variantType, keepQty: 1, extractQty });
     }
 
@@ -1000,7 +1238,9 @@ export async function craftVariantElixir(playerId: string, variantType: VariantT
 
 export async function claimVariantMilestone(playerId: string, milestoneId: string) {
   await ensurePhantomTideTables();
-  const def = VARIANT_MILESTONE_MAP.get(milestoneId);
+  const comboDef = VARIANT_MILESTONE_MAP.get(milestoneId);
+  const grandSlamDef = comboDef ? null : VARIANT_GRAND_SLAM_MILESTONE_MAP.get(milestoneId);
+  const def = comboDef ?? grandSlamDef;
   if (!def) {
     throw new AppError('NOT_FOUND', '不存在该异色图鉴里程碑。', 404);
   }
@@ -1011,9 +1251,20 @@ export async function claimVariantMilestone(playerId: string, milestoneId: strin
     if (claimed.includes(milestoneId)) {
       throw new AppError('ALREADY_CLAIMED', '该里程碑奖励已经领取过了。', 400);
     }
-    const combos = Number(state.totalDiscoveredCombos ?? 0);
-    if (combos < def.requiredCombos) {
-      throw new AppError('NOT_ELIGIBLE', `需要点亮 ${def.requiredCombos} 条异色鱼获（当前 ${combos} 条）。`, 400);
+    if (comboDef) {
+      const combos = Number(state.totalDiscoveredCombos ?? 0);
+      if (combos < comboDef.requiredCombos) {
+        throw new AppError('NOT_ELIGIBLE', `需要点亮 ${comboDef.requiredCombos} 条异色鱼获（当前 ${combos} 条）。`, 400);
+      }
+    } else if (grandSlamDef) {
+      const grandSlamSet = await loadPlayerGrandSlamFishIds(playerId, tx);
+      if (grandSlamSet.size < grandSlamDef.requiredGrandSlams) {
+        throw new AppError(
+          'NOT_ELIGIBLE',
+          `需要累计达成 ${grandSlamDef.requiredGrandSlams} 种鱼类四色大满贯（当前 ${grandSlamSet.size} 种）。`,
+          400,
+        );
+      }
     }
 
     claimed.push(milestoneId);
@@ -1050,8 +1301,8 @@ export async function claimVariantMilestone(playerId: string, milestoneId: strin
     if (def.rewards.titleId) {
       await grantPlayerSpecialTitleTx(tx, playerId, def.rewards.titleId);
     }
-    if (def.rewards.avatarFrameId) {
-      await unlockPlayerAvatarFrameTx(tx, playerId, def.rewards.avatarFrameId);
+    if (comboDef?.rewards.avatarFrameId) {
+      await unlockPlayerAvatarFrameTx(tx, playerId, comboDef.rewards.avatarFrameId);
     }
 
     return {
@@ -1071,6 +1322,7 @@ export async function getPlayerVariantFishpedia(
     variantType?: string;
     onlyOwned?: boolean;
     onlyExtractable?: boolean;
+    onlyGrandSlam?: boolean;
     search?: string;
     page?: number;
     pageSize?: number;
@@ -1086,7 +1338,7 @@ export async function getPlayerVariantFishpedia(
 
   const biomeMap = new Map(allBiomes.map((b) => [b.id, b]));
   const ownedByFish = new Map<string, Map<VariantTypeId, typeof schema.playerVariantFish.$inferSelect>>();
-  const biomeProgress = new Map<string, { biomeId: string; biomeName: string; totalCombos: number; discoveredCombos: number; totalSpecies: number; discoveredSpecies: number }>();
+  const biomeProgress = new Map<string, { biomeId: string; biomeName: string; totalCombos: number; discoveredCombos: number; totalSpecies: number; discoveredSpecies: number; grandSlamSpecies: number }>();
 
   for (const b of allBiomes) {
     biomeProgress.set(b.id, {
@@ -1096,6 +1348,7 @@ export async function getPlayerVariantFishpedia(
       discoveredCombos: 0,
       totalSpecies: 0,
       discoveredSpecies: 0,
+      grandSlamSpecies: 0,
     });
   }
 
@@ -1112,6 +1365,7 @@ export async function getPlayerVariantFishpedia(
   let totalExtractableQty = 0;
   let totalExtractableGleam = 0;
   let trophyCrownCombos = 0;
+  let grandSlamCount = 0;
   const rarityOrder = ['common', 'uncommon', 'fine', 'rare', 'epic', 'legendary', 'mythic', 'exotic', 'arcane'];
 
   const items: Array<{
@@ -1122,6 +1376,7 @@ export async function getPlayerVariantFishpedia(
     rarity: string;
     imagePath: string;
     discoveredCount: number;
+    isFourHueGrandSlam: boolean;
     extractableQty: number;
     variants: Array<{
       variantType: VariantTypeId;
@@ -1146,6 +1401,16 @@ export async function getPlayerVariantFishpedia(
     }
 
     let discoveredCount = 0;
+    for (const vt of VARIANT_TYPES) {
+      const rec = ownedMap?.get(vt.id);
+      if (rec && Number(rec.totalCaught ?? 0) > 0) discoveredCount += 1;
+    }
+    const isFourHueGrandSlam = discoveredCount >= VARIANT_TYPES.length;
+    if (isFourHueGrandSlam) {
+      grandSlamCount += 1;
+      if (bp) bp.grandSlamSpecies += 1;
+    }
+
     let fishExtractableQty = 0;
     const variantCells = VARIANT_TYPES.map((vt) => {
       const rec = ownedMap?.get(vt.id);
@@ -1153,9 +1418,8 @@ export async function getPlayerVariantFishpedia(
       const qty = Number(rec?.quantity ?? 0);
       const locked = Boolean(rec?.isLocked);
       const bestTrophyTier = normalizeTrophyTier(rec?.bestTrophyTier);
-      const gleamEach = gleamPerVariantFish(f.rarity, bestTrophyTier);
+      const gleamEach = gleamPerVariantFish(f.rarity, bestTrophyTier, isFourHueGrandSlam);
       if (discovered) {
-        discoveredCount += 1;
         if (bestTrophyTier === 'trophy' || bestTrophyTier === 'legendary_trophy') {
           trophyCrownCombos += 1;
         }
@@ -1184,6 +1448,7 @@ export async function getPlayerVariantFishpedia(
 
     if (filters.biomeId && filters.biomeId !== 'all' && f.biomeId !== filters.biomeId) continue;
     if (filters.rarity && filters.rarity !== 'all' && f.rarity !== filters.rarity) continue;
+    if (filters.onlyGrandSlam && !isFourHueGrandSlam) continue;
     if (searchLower && !f.name.toLowerCase().includes(searchLower)) continue;
     if (filters.variantType && isValidVariantType(filters.variantType)) {
       const cell = variantCells.find((c) => c.variantType === filters.variantType);
@@ -1202,6 +1467,7 @@ export async function getPlayerVariantFishpedia(
       rarity: f.rarity,
       imagePath: f.imagePath,
       discoveredCount,
+      isFourHueGrandSlam,
       extractableQty: fishExtractableQty,
       variants: variantCells,
     });
@@ -1231,6 +1497,7 @@ export async function getPlayerVariantFishpedia(
       totalPossibleCombos: allFish.length * VARIANT_TYPES.length,
       discoveredSpecies: Number(st?.totalDiscoveredSpecies ?? 0),
       totalSpecies: allFish.length,
+      grandSlamCount,
       phantomGleam: Number(st?.phantomGleam ?? 0),
       dryCasts: Number(st?.dryCasts ?? 0),
       hardPity: computeEffectiveVariantHardPity(discoveredCombos),
@@ -1240,6 +1507,7 @@ export async function getPlayerVariantFishpedia(
       totalExtractableQty,
       totalExtractableGleam,
       trophyCrownCombos,
+      bonuses: computeVariantFishpediaBonuses(discoveredCombos, grandSlamCount),
     },
     variantTypes: VARIANT_TYPES,
     biomeProgress: Array.from(biomeProgress.values()),
@@ -1247,6 +1515,11 @@ export async function getPlayerVariantFishpedia(
       ...m,
       claimed: claimedSet.has(m.id),
       canClaim: discoveredCombos >= m.requiredCombos && !claimedSet.has(m.id),
+    })),
+    grandSlamMilestones: VARIANT_GRAND_SLAM_MILESTONES.map((m) => ({
+      ...m,
+      claimed: claimedSet.has(m.id),
+      canClaim: grandSlamCount >= m.requiredGrandSlams && !claimedSet.has(m.id),
     })),
     pagination: { page, pageSize, totalItems, totalPages },
     items: paged,

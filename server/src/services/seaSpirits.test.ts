@@ -3,14 +3,18 @@ import {
   applySpiritExpProgress,
   applyStarShardsProgress,
   computeCompanionModifiers,
+  computeDispatchFishingProfile,
   computeEffectiveDispatchDurationMs,
   computeEffectiveDispatchRations,
+  DISPATCH_DURATIONS,
   expRequiredForSpiritLevel,
   maxTraitSlotsForSpirit,
   NORMAL_EGG_HARD_PITY,
+  RATION_GOLD_PER_POINT,
   rollSpiritEggDrop,
   rollTrophyCastSpiritBonus,
   SEA_SPIRIT_SPECIES,
+  simulateDispatchFishing,
   SPIRIT_MAX_LEVEL,
 } from './seaSpirits.js';
 
@@ -122,5 +126,72 @@ describe('seaSpirits service', () => {
       { id: 'light_rations', tier: 'epic', value: 25 },
     ]);
     expect(rations).toBe(75);
+  });
+
+  it('computes realistic time-based dispatch casts and inherited luck profile', () => {
+    expect(RATION_GOLD_PER_POINT).toBe(2000);
+    expect(DISPATCH_DURATIONS.map((d) => d.variantRolls)).toEqual([2, 4, 6]);
+
+    // Lv.1 0★ non-preferred non-shiny: 18s/cast, 20% luck inheritance
+    const rookie = computeDispatchFishingProfile({
+      durationHours: 12,
+      level: 1,
+      stars: 0,
+      isShiny: false,
+      isPreferredBiome: false,
+      playerTotalLuck: 10_000,
+    });
+    expect(rookie.castIntervalSec).toBe(18);
+    expect(rookie.totalCasts).toBe(2400);
+    expect(rookie.luckInheritPct).toBe(20);
+    expect(rookie.inheritedLuck).toBe(2000);
+
+    // Lv.60 5★ preferred shiny: capped at 12s/cast (3600 casts/12h), 65% luck inheritance
+    const maxed = computeDispatchFishingProfile({
+      durationHours: 12,
+      level: 60,
+      stars: 5,
+      isShiny: true,
+      isPreferredBiome: true,
+      playerTotalLuck: 20_000,
+    });
+    expect(maxed.castIntervalSec).toBe(12);
+    expect(maxed.totalCasts).toBe(3600);
+    expect(maxed.luckInheritPct).toBe(65);
+    expect(maxed.inheritedLuck).toBe(13_000);
+  });
+
+  it('simulates 1-fish-per-cast dispatch fishing with inherited luck, catch-up bias, and trophies', () => {
+    const biomeFish = [
+      { id: 'f_common_1', name: '普通鱼1', rarity: 'common' },
+      { id: 'f_common_2', name: '普通鱼2', rarity: 'common' },
+      { id: 'f_rare_1', name: '稀有鱼1', rarity: 'rare' },
+      { id: 'f_legend_1', name: '传说鱼1', rarity: 'legendary' },
+      { id: 'f_exotic_1', name: '奇异鱼1', rarity: 'exotic' },
+      { id: 'f_arcane_1', name: '奥秘鱼1', rarity: 'arcane' },
+    ];
+    let seed = 123456;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const res = simulateDispatchFishing({
+      totalCasts: 2400,
+      inheritedLuck: 15_000,
+      biomeFish,
+      discoveredFishIds: new Set(['f_common_1']),
+      neededMasteryFishIds: new Set(['f_common_2']),
+      masteryHunterPct: 25,
+      biomeOrderIndex: 10,
+      weightMult: 1.05,
+      trophyRateMult: 2.0,
+      rng,
+    });
+    const sumQty = Array.from(res.fishAgg.values()).reduce((s, x) => s + x.qty, 0);
+    expect(sumQty).toBe(2400);
+    // f_common_2 has catch-up bias vs f_common_1
+    expect((res.fishAgg.get('f_common_2')?.qty ?? 0)).toBeGreaterThan(res.fishAgg.get('f_common_1')?.qty ?? 0);
+    expect(res.rarityCounts.legendary ?? 0).toBeGreaterThan(0);
+    expect(res.trophiesFound.length).toBeGreaterThan(0);
   });
 });

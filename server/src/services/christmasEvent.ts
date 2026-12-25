@@ -944,6 +944,28 @@ export async function performFestivalAction(playerId: string, action: FestivalAc
     }
     await grantChristmasBundleTx(tx, playerId, bundle, row);
     await saveFestival(tx, playerId, record);
+    if (action.kind === 'wish') {
+      if ((bundle.arcaneGuidance ?? 0) > 0) {
+        await tx.insert(schema.globalNotifications).values({
+          kind: 'christmas_wish_jackpot',
+          playerId,
+          fishId: 'arcane_guidance',
+          quantity: bundle.arcaneGuidance ?? 1,
+          startsAt: now,
+          endsAt: new Date(now.getTime() + 5 * 60_000),
+        });
+      }
+      if ((bundle.exoticCrystal ?? 0) > 0) {
+        await tx.insert(schema.globalNotifications).values({
+          kind: 'christmas_wish_jackpot',
+          playerId,
+          fishId: 'exotic_gear_crystal',
+          quantity: bundle.exoticCrystal ?? 1,
+          startsAt: now,
+          endsAt: new Date(now.getTime() + 5 * 60_000),
+        });
+      }
+    }
     return { rewardText: formatChristmasRewardText(bundle) };
   });
 }
@@ -1007,8 +1029,22 @@ export async function tryDropChristmasEventRewardsTx(
 
   if (rolled.caughtFishIds.length) {
     const record = await readFestival(tx, params.playerId);
-    caughtFishNames.push(...rollKings(record, rolled.caughtFishIds.length, now));
+    const kingsCaught = rollKings(record, rolled.caughtFishIds.length, now);
+    caughtFishNames.push(...kingsCaught);
     await saveFestival(tx, params.playerId, record);
+    for (const kName of kingsCaught) {
+      const kDef = KINGS.find((k) => k.name === kName);
+      if (kDef) {
+        await tx.insert(schema.globalNotifications).values({
+          kind: 'christmas_fish_king',
+          playerId: params.playerId,
+          fishId: kDef.id,
+          quantity: record.kings[kDef.id]?.bestGrams ?? 1,
+          startsAt: now,
+          endsAt: new Date(now.getTime() + 3 * 60_000),
+        });
+      }
+    }
   }
 
   return {
@@ -1503,7 +1539,17 @@ export async function openChristmasStockings(playerId: string, countRaw: number)
         fishId: 'exotic_gear_crystal',
         quantity: exoticCount,
         startsAt: now,
-        endsAt: new Date(now.getTime() + 10 * 60_000),
+        endsAt: new Date(now.getTime() + 5 * 60_000),
+      });
+    }
+    if ((agg.arcaneGuidance ?? 0) > 0) {
+      await tx.insert(schema.globalNotifications).values({
+        kind: 'christmas_jackpot',
+        playerId,
+        fishId: 'arcane_guidance',
+        quantity: agg.arcaneGuidance ?? 1,
+        startsAt: now,
+        endsAt: new Date(now.getTime() + 5 * 60_000),
       });
     }
 

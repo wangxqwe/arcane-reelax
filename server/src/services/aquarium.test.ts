@@ -16,6 +16,7 @@ import {
   computeGuardianSpiritScore,
   doesFishMatchAquariumTheme,
   evaluateTankSynergies,
+  selectOptimalAquariumArrangement,
 } from './aquarium.js';
 
 describe('Arcane Aquarium service pure logic', () => {
@@ -212,5 +213,176 @@ describe('Arcane Aquarium service pure logic', () => {
     expect(aquariumEntryKey({ source: 'normal', fishId: 'f1' })).not.toBe(
       aquariumEntryKey({ source: 'variant', fishId: 'f1', variantType: 'starlight' }),
     );
+  });
+
+  it('auto-arrange prioritizes activating all 7 synergies (+117%) over pure high-score fish when feasible', () => {
+    const pool = [
+      // 4 high-score "distractor" normal fish from scattered biomes that do NOT form synergies well
+      { key: 'n:d1', biomeId: 'b_010', rarity: 'legendary', source: 'normal' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 950 },
+      { key: 'n:d2', biomeId: 'b_011', rarity: 'legendary', source: 'normal' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 940 },
+      { key: 'n:d3', biomeId: 'b_012', rarity: 'legendary', source: 'normal' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 930 },
+      { key: 'n:d4', biomeId: 'b_013', rarity: 'legendary', source: 'normal' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 920 },
+      // 4 fish in biome b_001 (native_biome), including 2 starlight variants (spirit_affinity) + legendary giant + giant + apex
+      { key: 'v:b1_1', biomeId: 'b_001', rarity: 'arcane', source: 'variant' as const, variantType: 'starlight' as const, bestTrophyTier: 'legendary_trophy' as const, estimatedScore: 600 },
+      { key: 'v:b1_2', biomeId: 'b_001', rarity: 'exotic', source: 'variant' as const, variantType: 'starlight' as const, bestTrophyTier: 'trophy' as const, estimatedScore: 550 },
+      { key: 'n:b1_3', biomeId: 'b_001', rarity: 'epic', source: 'normal' as const, variantType: null, bestTrophyTier: 'trophy' as const, estimatedScore: 300 },
+      { key: 'n:b1_4', biomeId: 'b_001', rarity: 'rare', source: 'normal' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 200 },
+      // 4 fish from 4 other biomes covering the remaining 3 variant hues (four_hue_symphony + diverse_waters = 5 biomes)
+      { key: 'v:b2', biomeId: 'b_002', rarity: 'mythic', source: 'variant' as const, variantType: 'glaze' as const, bestTrophyTier: 'normal' as const, estimatedScore: 500 },
+      { key: 'v:b3', biomeId: 'b_003', rarity: 'epic', source: 'variant' as const, variantType: 'gilded_tide' as const, bestTrophyTier: 'normal' as const, estimatedScore: 420 },
+      { key: 'v:b4', biomeId: 'b_004', rarity: 'rare', source: 'variant' as const, variantType: 'abyss_shade' as const, bestTrophyTier: 'normal' as const, estimatedScore: 380 },
+      { key: 'n:b5', biomeId: 'b_005', rarity: 'fine', source: 'normal' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 180 },
+      // 2 Void Rift fish (void_sanctuary)
+      { key: 'r:1', biomeId: 'void_rift', rarity: 'mythic', source: 'rift' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 460 },
+      { key: 'r:2', biomeId: 'void_rift', rarity: 'exotic', source: 'rift' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 480 },
+    ];
+
+    const res = selectOptimalAquariumArrangement({
+      available: pool,
+      capacity: 12,
+      fixedGuardian: null,
+      idleGuardians: [
+        { id: 'sp-glaze', affinityVariant: 'glaze', score: 900 },
+        { id: 'sp-starlight', affinityVariant: 'starlight', score: 650 },
+      ],
+    });
+
+    // Must choose the starlight spirit to activate spirit_affinity (+16%) and hit all 7/7 synergies (+117%)
+    expect(res.guardianId).toBe('sp-starlight');
+    expect(res.activeSynergyCount).toBe(7);
+    expect(res.totalSynergyBonusPct).toBe(117);
+    expect(res.chosen).toHaveLength(12);
+    // Remaining 2 slots + biome-5 slot should have upgraded to highest-score distractors via 1-swap refinement
+    const keys = new Set(res.chosen.map((c) => c.key));
+    expect(keys.has('n:d1')).toBe(true);
+    expect(keys.has('n:d2')).toBe(true);
+    expect(keys.has('n:d3')).toBe(true);
+  });
+
+  it('auto-arrange picks optimal synergy subset under tight 6-slot capacity and respects fixed guardian', () => {
+    const pool = [
+      { key: 'v:1', biomeId: 'b_001', rarity: 'arcane', source: 'variant' as const, variantType: 'glaze' as const, bestTrophyTier: 'legendary_trophy' as const, estimatedScore: 800 },
+      { key: 'v:2', biomeId: 'b_002', rarity: 'exotic', source: 'variant' as const, variantType: 'glaze' as const, bestTrophyTier: 'trophy' as const, estimatedScore: 700 },
+      { key: 'v:3', biomeId: 'b_003', rarity: 'mythic', source: 'variant' as const, variantType: 'starlight' as const, bestTrophyTier: 'trophy' as const, estimatedScore: 650 },
+      { key: 'v:4', biomeId: 'b_004', rarity: 'epic', source: 'variant' as const, variantType: 'gilded_tide' as const, bestTrophyTier: 'normal' as const, estimatedScore: 400 },
+      { key: 'v:5', biomeId: 'b_005', rarity: 'rare', source: 'variant' as const, variantType: 'abyss_shade' as const, bestTrophyTier: 'normal' as const, estimatedScore: 350 },
+      { key: 'r:1', biomeId: 'void_rift', rarity: 'mythic', source: 'rift' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 900 },
+      { key: 'r:2', biomeId: 'void_rift', rarity: 'arcane', source: 'rift' as const, variantType: null, bestTrophyTier: 'normal' as const, estimatedScore: 950 },
+    ];
+
+    // With 6 slots and fixed glaze guardian:
+    // 5 variants give: giant_parade(+28) + four_hue(+22) + spirit_affinity(+16) + apex(+14) + diverse_waters(+10) = +90% (5/7)
+    // Plus 1 free slot takes r:2 (950 score)
+    const res = selectOptimalAquariumArrangement({
+      available: pool,
+      capacity: 6,
+      fixedGuardian: { id: 'sp-fixed', affinityVariant: 'glaze', score: 500 },
+      idleGuardians: [],
+    });
+
+    expect(res.guardianId).toBe('sp-fixed');
+    expect(res.activeSynergyCount).toBe(5);
+    expect(res.totalSynergyBonusPct).toBe(90);
+    expect(res.chosen).toHaveLength(6);
+    expect(res.chosen.some((c) => c.key === 'r:2')).toBe(true);
+
+    // If current guardian cannot activate spirit_affinity but an idle guardian can, auto-arrange switches to unlock +16%
+    const switched = selectOptimalAquariumArrangement({
+      available: pool,
+      capacity: 6,
+      fixedGuardian: { id: 'sp-unmatched', affinityVariant: 'abyss_shade', score: 900 },
+      idleGuardians: [{ id: 'sp-idle-glaze', affinityVariant: 'glaze', score: 450 }],
+    });
+    expect(switched.guardianId).toBe('sp-idle-glaze');
+    expect(switched.totalSynergyBonusPct).toBe(90);
+  });
+
+  it('grants Four-Hue Grand Slam variant specimens +25% score, +15% bonuses, 4-theme matching, and full-hue wildcard synergies', () => {
+    // Score +25% and bonuses +15% on variant specimen (normal fish unaffected)
+    const regularScore = computeAquariumFishScore({
+      rarity: 'legendary',
+      source: 'variant',
+      trophyTier: 'normal',
+      themeMatch: false,
+      weightGrams: 0,
+      isFourHueGrandSlam: false,
+    });
+    const gsScore = computeAquariumFishScore({
+      rarity: 'legendary',
+      source: 'variant',
+      trophyTier: 'normal',
+      themeMatch: false,
+      weightGrams: 0,
+      isFourHueGrandSlam: true,
+    });
+    expect(gsScore).toBe(Math.round(regularScore * 1.25));
+
+    const regularBonuses = computeAquariumFishBonuses({
+      rarity: 'mythic',
+      weightGrams: 20_000,
+      source: 'variant',
+      trophyTier: 'trophy',
+      themeMatch: true,
+      isFourHueGrandSlam: false,
+    });
+    const gsBonuses = computeAquariumFishBonuses({
+      rarity: 'mythic',
+      weightGrams: 20_000,
+      source: 'variant',
+      trophyTier: 'trophy',
+      themeMatch: true,
+      isFourHueGrandSlam: true,
+    });
+    expect(gsBonuses.xpPct).toBeCloseTo(regularBonuses.xpPct * 1.15, 1);
+    expect(gsBonuses.variantRatePct).toBeCloseTo(regularBonuses.variantRatePct * 1.15, 1);
+
+    // Matches all 4 variant-affinity themes regardless of displayed hue
+    const gsFish = {
+      biomeId: 'b_001',
+      rarity: 'rare',
+      name: '普通鱼',
+      source: 'variant' as const,
+      variantType: 'starlight' as const,
+      trophyTier: 'normal' as const,
+      isFourHueGrandSlam: true,
+    };
+    expect(doesFishMatchAquariumTheme(gsFish, 'starlight_sanctuary')).toBe(true);
+    expect(doesFishMatchAquariumTheme(gsFish, 'glaze_rainforest')).toBe(true);
+    expect(doesFishMatchAquariumTheme(gsFish, 'gilded_palace')).toBe(true);
+    expect(doesFishMatchAquariumTheme(gsFish, 'void_starfield')).toBe(true);
+
+    // 1 Grand Slam fish alone activates four_hue_symphony (+22%), and 2 activate spirit_affinity (+16%) for ANY guardian!
+    const synRes = evaluateTankSynergies({
+      guardianAffinityVariant: 'abyss_shade',
+      guardianScore: 300,
+      entries: [
+        { biomeId: 'b_001', rarity: 'epic', source: 'variant', variantType: 'starlight', trophyTier: 'normal', itemScore: 400, isFourHueGrandSlam: true },
+        { biomeId: 'b_002', rarity: 'epic', source: 'variant', variantType: 'glaze', trophyTier: 'normal', itemScore: 400, isFourHueGrandSlam: true },
+      ],
+    });
+    const active = new Set(synRes.synergies.filter((s) => s.active).map((s) => s.id));
+    expect(active.has('four_hue_symphony')).toBe(true);
+    expect(active.has('spirit_affinity')).toBe(true);
+
+    // Auto-arrange leverages a single Grand Slam fish to unlock four_hue_symphony + spirit_affinity even without all 4 individual hues
+    const arranged = selectOptimalAquariumArrangement({
+      capacity: 6,
+      fixedGuardian: { id: 'sp-abyss', affinityVariant: 'abyss_shade', score: 500 },
+      idleGuardians: [],
+      available: [
+        { key: 'v:gs1', biomeId: 'b_001', rarity: 'legendary', source: 'variant', variantType: 'starlight', bestTrophyTier: 'legendary_trophy', estimatedScore: 700, isFourHueGrandSlam: true },
+        { key: 'v:ab1', biomeId: 'b_002', rarity: 'epic', source: 'variant', variantType: 'abyss_shade', bestTrophyTier: 'trophy', estimatedScore: 500, isFourHueGrandSlam: false },
+        { key: 'n:1', biomeId: 'b_003', rarity: 'arcane', source: 'normal', variantType: null, bestTrophyTier: 'trophy', estimatedScore: 900 },
+        { key: 'n:2', biomeId: 'b_004', rarity: 'exotic', source: 'normal', variantType: null, bestTrophyTier: 'normal', estimatedScore: 850 },
+        { key: 'n:3', biomeId: 'b_005', rarity: 'mythic', source: 'normal', variantType: null, bestTrophyTier: 'normal', estimatedScore: 800 },
+        { key: 'n:4', biomeId: 'b_006', rarity: 'legendary', source: 'normal', variantType: null, bestTrophyTier: 'normal', estimatedScore: 750 },
+        { key: 'n:5', biomeId: 'b_007', rarity: 'legendary', source: 'normal', variantType: null, bestTrophyTier: 'normal', estimatedScore: 740 },
+      ],
+    });
+    expect(arranged.chosen.some((c) => c.key === 'v:gs1')).toBe(true);
+    expect(arranged.chosen.some((c) => c.key === 'v:ab1')).toBe(true);
+    // giant_parade(+28) + four_hue(+22) + spirit_affinity(+16) + apex(+14) + diverse_waters(+10) = +90%
+    expect(arranged.totalSynergyBonusPct).toBe(90);
+    expect(arranged.activeSynergyCount).toBe(5);
   });
 });

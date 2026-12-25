@@ -370,7 +370,7 @@ export async function openEventRedPacketsTx(
     });
     if (f.rarity === 'arcane' || f.rarity === 'exotic') {
       await tx.insert(schema.globalNotifications).values({
-        kind: 'rare_catch',
+        kind: 'red_packet_fish',
         playerId,
         fishId: f.fishId,
         quantity: f.quantity,
@@ -390,13 +390,13 @@ export async function openEventRedPacketsTx(
       });
   }
 
-  // Global notifications for rare items
+  // Global notifications for rare items (distinct red_packet_item kind)
   const guidanceAward = itemMap.get(ARCANE_GUIDANCE_ITEM_ID);
   if (guidanceAward && guidanceAward.quantity > 0) {
     await tx.insert(schema.globalNotifications).values({
-      kind: ARCANE_GUIDANCE_NOTIFICATION_KIND,
+      kind: 'red_packet_item',
       playerId,
-      fishId: null,
+      fishId: ARCANE_GUIDANCE_ITEM_ID,
       quantity: guidanceAward.quantity,
       startsAt: now,
       endsAt: new Date(now.getTime() + 60_000),
@@ -405,9 +405,9 @@ export async function openEventRedPacketsTx(
   const giftBoxAward = itemMap.get('relic_fragment_gift_box');
   if (giftBoxAward && giftBoxAward.quantity > 0) {
     await tx.insert(schema.globalNotifications).values({
-      kind: 'arcane_surge_gift_box',
+      kind: 'red_packet_item',
       playerId,
-      fishId: null,
+      fishId: 'relic_fragment_gift_box',
       quantity: giftBoxAward.quantity,
       startsAt: now,
       endsAt: new Date(now.getTime() + 60_000),

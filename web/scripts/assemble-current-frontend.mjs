@@ -1,23 +1,46 @@
 import fs from 'node:fs';
+import { GoldDetails } from './gold-details.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 // Inlined into the recovered fishing panel. Keep the separate source rows
-// for the tooltip, but apply the event group once to the regular subtotal.
+// for the tooltip, apply the event group once to the regular subtotal, and
+// multiply each independent system zone (including arcane_aquarium) separately.
 function fishingBuffPreview(rows, stats) {
+  const independentSources = new Set([
+    'special_bait',
+    'tide_compass',
+    'fishpedia_bonds',
+    'fish_migration',
+    'void_rift',
+    'void_fishpedia',
+    'arcane_aquarium',
+    'variant_fishpedia',
+  ]);
   const groups = (key) => {
     let regular = 0, event = 0;
+    const indep = Object.create(null);
     for (const row of rows) {
       if (row.buffType !== key) continue;
-      const christmasGold = key === 'gold' && row.id?.startsWith('christmas-tree:');
-      if (row.source === 'admin_event' && !christmasGold) event += row.bonusBasisPoints;
-      else regular += row.bonusBasisPoints;
+      if (independentSources.has(row.source)) {
+        indep[row.source] = (indep[row.source] || 0) + row.bonusBasisPoints;
+        continue;
+      }
+      if (row.source === 'admin_event' || row.source === 'reincarnation_catch_up') {
+        event += row.bonusBasisPoints;
+      } else {
+        regular += row.bonusBasisPoints;
+      }
     }
-    return [regular, event];
+    return [regular, event, indep];
   };
   const rate = key => {
-    const [regular, event] = groups(key);
-    return regular + event + regular * event / 10000;
+    const [regular, event, indep] = groups(key);
+    let mult = (1 + regular / 10000) * (1 + event / 10000);
+    for (const bp of Object.values(indep)) {
+      mult *= 1 + bp / 10000;
+    }
+    return Math.round((mult - 1) * 10000);
   };
   const effective = { ...stats };
   for (const key of ['strength', 'intelligence', 'luck', 'endurance']) {
@@ -25,7 +48,7 @@ function fishingBuffPreview(rows, stats) {
     if (regular || event) effective[key] = Math.floor(Math.max(0, stats[key]) *
       (10000 + Math.max(0, regular)) * (10000 + event) / 100000000);
   }
-  return { stats: effective, xp: rate('experience'), gold: rate('gold') };
+  return { stats: effective, xp: rate('experience') };
 }
 
 const playerRelease = JSON.parse(fs.readFileSync(new URL('./player-release.json', import.meta.url), 'utf8'));
@@ -36,6 +59,16 @@ let index = fs.readFileSync(path.join(recovered, 'index.html'), 'utf8');
 index = index.replaceAll('https://static.reelax.cn', '');
 index = index.replace(/<link rel="canonical"[^>]*>/i, '');
 if (!index.includes('/site-config.js')) index = index.replace('</body>', '  <script src="/site-config.js?v=20261215-1"></script>\n</body>');
+// Standalone player builds also need the exploration artwork.
+for (const subdir of ['illustrations/explore', 'sea-spirits']) {
+  fs.cpSync(path.join(root, 'public', subdir), path.join(dist, subdir), { recursive: true });
+}
+fs.mkdirSync(path.join(dist, 'fish'), { recursive: true });
+for (const file of fs.readdirSync(path.join(root, 'public', 'fish'))) {
+  if (/^rift_\d{3}\.webp$/.test(file)) {
+    fs.copyFileSync(path.join(root, 'public', 'fish', file), path.join(dist, 'fish', file));
+  }
+}
 function featureAsset(file) {
   const data = fs.readFileSync(path.join(root, 'public', file));
   fs.writeFileSync(path.join(dist, file), data);
@@ -49,11 +82,11 @@ if (!index.includes('/crystal-exchange.js')) index = index.replace('</body>', ' 
 if (!index.includes('/trophy-fish.js')) index = index.replace('</body>', '  <script src="/trophy-fish.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/bait-workshop.js')) index = index.replace('</body>', '  <script src="/bait-workshop.js?v=20261219-1"></script>\n</body>');
 if (!index.includes('/custom-avatar.js')) index = index.replace('</body>', '  <script src="/custom-avatar.js?v=20261222-3"></script>\n</body>');
-for (const file of ['tide-ecology.js', 'void-rift.js', 'phantom-tide.js', 'arcane-aquarium.js']) {
+for (const file of ['tide-ecology.js', 'void-rift.js', 'phantom-tide.js', 'arcane-aquarium.js', 'lottery-popup.js']) {
   index = index.replace('</body>', `  <script src="${featureAsset(file)}"></script>\n</body>`);
 }
 if (!index.includes('/christmas-event.js')) index = index.replace('</body>', '  <script src="/christmas-event.js?v=20261223-3"></script>\n</body>');
-for (const file of ['phantom-tide.css', 'arcane-aquarium.css', 'explore.css']) {
+for (const file of ['phantom-tide.css', 'arcane-aquarium.css', 'explore.css', 'lottery-popup.css']) {
   index = index.replace('</head>', `  <link rel="stylesheet" href="${featureAsset(file)}" />\n</head>`);
 }
 // Keep the player theme after the recovered bundle and event styles.
@@ -77,7 +110,7 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
       .replaceAll('https://sync.api.reelax.cn', '')
       .replace(
         'In=d.data.activeBuffs.filter(pe=>pe.buffType==="experience"),cs=d.data.activeBuffs.filter(pe=>pe.buffType==="gold"),ln=d.data.activeBuffs.filter(pe=>pe.buffType==="strength"||pe.buffType==="luck"),zn=In.reduce((pe,Ve)=>pe+Ve.bonusBasisPoints,0),Si=cs.reduce((pe,Ve)=>pe+Ve.bonusBasisPoints,0),dr=ln.filter(pe=>pe.buffType==="strength").reduce((pe,Ve)=>pe+Ve.bonusBasisPoints,0),ur=ln.filter(pe=>pe.buffType==="luck").reduce((pe,Ve)=>pe+Ve.bonusBasisPoints,0)',
-        () => `buffPreview=(${fishingBuffPreview.toString()})(d.data.activeBuffs,Rt?z.stats:o.stats.total),zn=buffPreview.xp,Si=buffPreview.gold,dr=0,ur=0`,
+        () => `buffPreview=(${fishingBuffPreview.toString()})(d.data.activeBuffs,Rt?z.stats:o.stats.total),zn=buffPreview.xp,goldInfo=d.data.goldPreview,dr=0,ur=0`,
       )
       .replace('Ae=Rt?z.stats:ct?J:o.stats.total,Oe=', 'Ae=buffPreview.stats,Oe=')
       .replace('children:"活动加成"}),g.data.globalBuffs.activeAdminBuffs', 'children:"全服与活动加成"}),g.data.globalBuffs.activeAdminBuffs')
@@ -111,12 +144,32 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
         'e.jsx("small",{children:l.itemId==="arcane_guidance"?"张指引":l.itemId==="event_red_packet"?"个红包":o?"个礼盒":"份材料"})]}),o?e.jsxs("button",{className:"primary-button",type:"button",disabled:l.quantity<1,onClick:()=>i(l),children:[e.jsx(sn,{"aria-hidden":"true"}),l.itemId==="arcane_guidance"?"使用道具":l.itemId==="event_red_packet"?"开启红包":"开启礼盒"]})',
       )
       .replace(
+        'function _O({notification:t,fishImagePath:n,fishRarityColors:i}){return t.kind==="server_maintenance"?e.jsxs("span",{className:"global-notification-content global-maintenance-content",children:[e.jsx(v7,{"aria-hidden":"true"}),e.jsx("strong",{children:t.title}),e.jsx("span",{children:t.message})]}):t.kind==="arcane_surge_gift_box"?e.jsxs("span",{className:"global-notification-content global-gift-box-content",children:[e.jsx(mt,{identity:t.identity,showAvatar:!1,layout:"horizontal",link:!1}),e.jsx("span",{className:"global-notification-gift-source",children:"在奥秘涌流中"}),e.jsx("span",{children:"获得了"}),e.jsx(Zr,{"aria-hidden":"true"}),e.jsx("strong",{children:t.item.name}),t.quantity>1?e.jsxs("b",{children:["×",t.quantity.toLocaleString("zh-CN")]}):null]}):e.jsxs("span",{className:"global-notification-content",children:[e.jsx(mt,{identity:t.identity,showAvatar:!1,layout:"horizontal",link:!1}),e.jsxs("span",{className:"global-notification-biome",children:["在「",fy(t.fish.biomeId)??t.fish.biomeName,"」"]}),e.jsx("span",{children:"捕获了"}),e.jsx(an,{rarity:t.fish.rarity}),e.jsx(e5,{name:t.fish.name,imagePath:n,isFocusable:!1,rarityColors:i}),t.quantity>1?e.jsxs("b",{children:["×",t.quantity.toLocaleString("zh-CN")]}):null]})}',
+        'function _O({notification:t,fishImagePath:n,fishRarityColors:i}){if(t.kind==="server_maintenance")return e.jsxs("span",{className:"global-notification-content global-maintenance-content",children:[e.jsx(v7,{"aria-hidden":"true"}),e.jsx("strong",{children:t.title}),e.jsx("span",{children:t.message})]});if(t.fish){const src=t.kind==="rare_catch"?(fy(t.fish.biomeId)??t.fish.biomeName):(t.sourceLabel||fy(t.fish.biomeId)||t.fish.biomeName),act=t.actionLabel||"捕获了",nm=t.displayName||t.fish.name,img=n||t.displayImagePath||t.fish.imagePath;return e.jsxs("span",{className:"global-notification-content",children:[e.jsx(mt,{identity:t.identity,showAvatar:!1,layout:"horizontal",link:!1}),e.jsxs("span",{className:"global-notification-biome",children:["在「",src,"」"]}),e.jsx("span",{children:act}),e.jsx(an,{rarity:t.fish.rarity}),e.jsx(e5,{name:nm,imagePath:img,isFocusable:!1,rarityColors:i}),t.detailText?e.jsxs("span",{className:"global-notification-biome",children:["(",t.detailText,")"]}):null,t.quantity>1?e.jsxs("b",{children:["×",t.quantity.toLocaleString("zh-CN")]}):null]})}const src=t.sourceLabel||"奥秘涌流",act=t.actionLabel||"获得了",nm=t.displayName||t.item?.name||"珍稀奖励",img=t.displayImagePath||t.item?.imagePath;return e.jsxs("span",{className:"global-notification-content global-gift-box-content",children:[e.jsx(mt,{identity:t.identity,showAvatar:!1,layout:"horizontal",link:!1}),e.jsxs("span",{className:"global-notification-gift-source",children:["在「",src,"」"]}),e.jsx("span",{children:act}),img?e.jsx(Re,{src:img,alt:"","aria-hidden":"true",style:{width:18,height:18,objectFit:"contain",flex:"0 0 18px"}}):e.jsx(Zr,{"aria-hidden":"true"}),e.jsx("strong",{children:nm}),t.detailText?e.jsxs("span",{className:"global-notification-gift-source",children:["· ",t.detailText]}):null,t.quantity>1?e.jsxs("b",{children:["×",t.quantity.toLocaleString("zh-CN")]}):null]})}',
+      )
+      .replace(
         'const P2=[{id:"arcane",label:"奥秘",emptyMessage:"还没有奥秘鱼获记录"},{id:"exotic",label:"奇异",emptyMessage:"还没有奇异鱼获记录"},{id:"gift_box",label:"遗物碎片宝箱",emptyMessage:"还没有遗物碎片礼盒记录"}];',
-        'const P2=[{id:"arcane",label:"奥秘",emptyMessage:"还没有奥秘鱼获记录"},{id:"exotic",label:"奇异",emptyMessage:"还没有奇异鱼获记录"},{id:"gift_box",label:"遗物碎片礼盒",emptyMessage:"还没有遗物碎片礼盒记录"},{id:"arcane_guidance",label:"奥秘指引",emptyMessage:"还没有奥秘指引掉落记录"}];',
+        'const P2=[{id:"all",label:"全部",emptyMessage:"还没有全服播报记录"},{id:"arcane",label:"奥秘",emptyMessage:"还没有奥秘鱼获记录"},{id:"exotic",label:"奇异",emptyMessage:"还没有奇异鱼获记录"},{id:"variant_spirit",label:"异色·海灵",emptyMessage:"还没有异色鱼或闪光海灵记录"},{id:"trophy_rift",label:"巨物·裂隙",emptyMessage:"还没有传奇巨物、世界纪录或虚空真神记录"},{id:"rare_items",label:"礼盒·指引",emptyMessage:"还没有礼盒、奥秘指引或宝箱掉落记录"},{id:"events",label:"活动·庆典",emptyMessage:"还没有活动大奖或庆典祝福记录"}];',
+      )
+      .replace(
+        'function SO({onClose:t}){const[n,i]=x.useState("arcane"),',
+        'function SO({onClose:t}){const[n,i]=x.useState("all"),',
+      )
+      .replace(
+        'e.jsxs("div",{children:[e.jsx("span",{children:"奥秘 · 奇异 · 礼盒"}),e.jsx("h2",{id:"global-notification-history-title",children:"珍稀钓获记录"})]})',
+        'e.jsxs("div",{children:[e.jsx("span",{children:"奥秘 · 奇异 · 异色 · 海灵 · 裂隙 · 礼盒 · 活动"}),e.jsx("h2",{id:"global-notification-history-title",children:"全服出货记录"})]})',
       )
       .replace(
         'n==="gift_box"?e.jsx(Zr,{"aria-hidden":"true"}):e.jsx(xn,{"aria-hidden":"true"})',
-        '(n==="gift_box"||n==="arcane_guidance")?e.jsx(Zr,{"aria-hidden":"true"}):e.jsx(xn,{"aria-hidden":"true"})',
+        '(n==="rare_items"||n==="events"||n==="gift_box"||n==="arcane_guidance")?e.jsx(Zr,{"aria-hidden":"true"}):e.jsx(xn,{"aria-hidden":"true"})',
+      )
+      .replace(
+        'if(g.kind==="arcane_surge_gift_box")return e.jsxs("article",{className:"global-notification-history-item","data-kind":"arcane_surge_gift_box",style:xt(["var(--brass)"]),children:[e.jsxs("time",{dateTime:g.caughtAt,children:[e.jsx(Ns,{"aria-hidden":"true"}),e.jsx("span",{className:"global-notification-history-date",children:b.date}),e.jsx("span",{children:b.time})]}),e.jsxs("div",{className:"global-notification-history-catch global-notification-history-gift-box",children:[e.jsx(mt,{identity:g.identity,showAvatar:!1,showTitle:!1,layout:"horizontal",onNavigate:t}),e.jsx("span",{children:"获得"}),e.jsx(Re,{src:g.item.imagePath,alt:"","aria-hidden":"true"}),e.jsx("strong",{children:g.item.name}),g.quantity>1?e.jsxs("b",{children:["×",g.quantity.toLocaleString("zh-CN")]}):null]}),e.jsxs("span",{className:"global-notification-history-biome global-notification-history-source",children:[e.jsx(Ge,{"aria-hidden":"true"}),"奥秘涌流"]})]},g.id);const v=m.get(g.fish.id),S=h.data?.rarities.find(j=>j.id===g.fish.rarity),_=fy(g.fish.biomeId);return e.jsxs("article",{className:"global-notification-history-item","data-rarity":g.fish.rarity,style:xt(S?.colors),children:[e.jsxs("time",{dateTime:g.caughtAt,children:[e.jsx(Ns,{"aria-hidden":"true"}),e.jsx("span",{className:"global-notification-history-date",children:b.date}),e.jsx("span",{children:b.time})]}),e.jsxs("div",{className:"global-notification-history-catch",children:[e.jsx(mt,{identity:g.identity,showAvatar:!1,showTitle:!1,layout:"horizontal",onNavigate:t}),e.jsx("span",{children:"钓起"}),e.jsx(an,{rarity:g.fish.rarity}),e.jsx(e5,{name:g.fish.name,imagePath:v?.imagePath,isFocusable:!0,rarityColors:S?.colors}),g.quantity>1?e.jsxs("b",{children:["×",g.quantity.toLocaleString("zh-CN")]}):null]}),e.jsxs("span",{className:"global-notification-history-biome","data-has-code":_?"true":void 0,children:[e.jsx(Ac,{"aria-hidden":"true"}),_?e.jsx("span",{children:_}):null,e.jsx("span",{className:"global-notification-history-biome-name",children:g.fish.biomeName})]})]},g.id)',
+        'if(!g.fish){const cols=g.accentColors?.length?g.accentColors:["var(--brass)"],img=g.displayImagePath||g.item?.imagePath,nm=g.displayName||g.item?.name||"珍稀奖励",act=g.actionLabel||"获得",src=g.sourceLabel||"奥秘涌流";return e.jsxs("article",{className:"global-notification-history-item","data-kind":"arcane_surge_gift_box",style:xt(cols),children:[e.jsxs("time",{dateTime:g.caughtAt,children:[e.jsx(Ns,{"aria-hidden":"true"}),e.jsx("span",{className:"global-notification-history-date",children:b.date}),e.jsx("span",{children:b.time})]}),e.jsxs("div",{className:"global-notification-history-catch global-notification-history-gift-box",children:[e.jsx(mt,{identity:g.identity,showAvatar:!1,showTitle:!1,layout:"horizontal",onNavigate:t}),e.jsx("span",{children:act}),img?e.jsx(Re,{src:img,alt:"","aria-hidden":"true"}):e.jsx(Zr,{"aria-hidden":"true"}),e.jsx("strong",{children:nm}),g.detailText?e.jsxs("span",{className:"global-notification-history-detail",children:["· ",g.detailText]}):null,g.quantity>1?e.jsxs("b",{children:["×",g.quantity.toLocaleString("zh-CN")]}):null]}),e.jsxs("span",{className:"global-notification-history-biome global-notification-history-source",children:[e.jsx(Ge,{"aria-hidden":"true"}),src]})]},g.id)}const v=m.get(g.fish.id),S=h.data?.rarities.find(j=>j.id===g.fish.rarity),cols=g.accentColors?.length?g.accentColors:S?.colors,img=g.displayImagePath||g.fish.imagePath||v?.imagePath,isBiome=g.kind==="rare_catch"||g.kind==="phantom_variant_catch"||g.kind==="trophy_legendary"||g.kind==="trophy_world_record",_=isBiome?fy(g.fish.biomeId):null,rightSrc=isBiome?g.fish.biomeName:(g.sourceLabel||g.fish.biomeName);return e.jsxs("article",{className:"global-notification-history-item","data-rarity":g.fish.rarity,style:xt(cols),children:[e.jsxs("time",{dateTime:g.caughtAt,children:[e.jsx(Ns,{"aria-hidden":"true"}),e.jsx("span",{className:"global-notification-history-date",children:b.date}),e.jsx("span",{children:b.time})]}),e.jsxs("div",{className:"global-notification-history-catch",children:[e.jsx(mt,{identity:g.identity,showAvatar:!1,showTitle:!1,layout:"horizontal",onNavigate:t}),e.jsx("span",{children:g.actionLabel||"钓起"}),e.jsx(an,{rarity:g.fish.rarity}),e.jsx(e5,{name:g.displayName||g.fish.name,imagePath:img,isFocusable:!0,rarityColors:cols}),g.detailText?e.jsxs("span",{className:"global-notification-history-detail",children:["(",g.detailText,")"]}):null,g.quantity>1?e.jsxs("b",{children:["×",g.quantity.toLocaleString("zh-CN")]}):null]}),e.jsxs("span",{className:"global-notification-history-biome","data-has-code":_?"true":void 0,children:[e.jsx(isBiome?Ac:Ge,{"aria-hidden":"true"}),_?e.jsx("span",{children:_}):null,e.jsx("span",{className:"global-notification-history-biome-name",children:rightSrc})]})]},g.id)',
+      )
+      .replace(
+        'const p=h?.kind==="rare_catch"?n.data?.rarities.find(v=>v.id===h.fish.rarity):void 0,g=h?.kind==="rare_catch"?n.data?.fish.find(v=>v.id===h.fish.id):void 0,b=h?{...xt(h.kind==="arcane_surge_gift_box"?["var(--brass)"]:p?.colors),...jO(h,t.data?.serverTime)}:void 0;return e.jsxs(e.Fragment,{children:[e.jsxs("section",{className:"global-notification-bar","data-active":h?"true":"false","data-kind":h?.kind,"data-rarity":h?.kind==="rare_catch"?h.fish.rarity:void 0,style:b,"aria-label":"全服播报","aria-live":"polite",children:[e.jsxs("button",{className:"global-notification-channel",type:"button",title:"查看珍稀钓获记录",onClick:()=>o(!0),children:[e.jsx(Bk,{"aria-hidden":"true"}),e.jsx("b",{children:"全服播报"})]}),h?e.jsx("button",{className:"global-notification-message-button",type:"button",onClick:()=>o(!0),children:e.jsx(_O,{notification:h,fishImagePath:g?.imagePath,fishRarityColors:p?.colors})},h.id):',
+        'const p=h?.fish?n.data?.rarities.find(v=>v.id===h.fish.rarity):void 0,g=h?.fish?n.data?.fish.find(v=>v.id===h.fish.id):void 0,nc=h?.accentColors?.length?h.accentColors:(h?.fish?p?.colors:["var(--brass)"]),b=h?{...xt(nc),...jO(h,t.data?.serverTime)}:void 0;return e.jsxs(e.Fragment,{children:[e.jsxs("section",{className:"global-notification-bar","data-active":h?"true":"false","data-kind":h?.fish?"rare_catch":(h?.kind==="server_maintenance"?"server_maintenance":"arcane_surge_gift_box"),"data-rarity":h?.fish?h.fish.rarity:void 0,style:b,"aria-label":"全服播报","aria-live":"polite",children:[e.jsxs("button",{className:"global-notification-channel",type:"button",title:"查看全服出货记录",onClick:()=>o(!0),children:[e.jsx(Bk,{"aria-hidden":"true"}),e.jsx("b",{children:"全服播报"})]}),h?e.jsx("button",{className:"global-notification-message-button",type:"button",onClick:()=>o(!0),children:e.jsx(_O,{notification:h,fishImagePath:h.displayImagePath||h.fish?.imagePath||g?.imagePath,fishRarityColors:nc})},h.id):',
       )
       .replace(
         'v>0?e.jsxs("span",{children:["获得遗物碎片礼盒 ×",v.toLocaleString("zh-CN"),"，礼盒已放入道具背包"]}):null',
@@ -168,19 +221,35 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
       )
       .replace(
         'function aS(t){const n={permanentGrowthBasisPoints:t.permanentGrowthBasisPoints??0,artifactBasisPoints:t.artifactBasisPoints??0,weatherBasisPoints:t.weatherBasisPoints??0,wisdomBasisPoints:t.wisdomBasisPoints??0,guildBasisPoints:t.guildBasisPoints??0,partyBasisPoints:t.partyBasisPoints??0,shopBasisPoints:t.shopBasisPoints??0,eventBasisPoints:t.eventBasisPoints??0};for(const[r,l]of Object.entries(n))if(!Number.isInteger(l)||l<-rc)throw new RangeError(`${r} must be an integer no smaller than -10,000`);const i=[n.weatherBasisPoints,n.artifactBasisPoints,n.wisdomBasisPoints,n.guildBasisPoints,n.partyBasisPoints,n.shopBasisPoints,n.eventBasisPoints].reduce((r,l)=>r*(1+l/rc),1);return{...n,combinedMultiplierBasisPoints:Math.round(i*rc)}}function H9(t){const n=aS(t);return[n.permanentGrowthBasisPoints,n.artifactBasisPoints,n.weatherBasisPoints,n.wisdomBasisPoints,n.guildBasisPoints,n.partyBasisPoints,n.shopBasisPoints,n.eventBasisPoints].reduce((i,r)=>i*(1+r/rc),1)}',
-        'function aS(t){const n={permanentGrowthBasisPoints:t.permanentGrowthBasisPoints??0,artifactBasisPoints:t.artifactBasisPoints??0,weatherBasisPoints:t.weatherBasisPoints??0,wisdomBasisPoints:t.wisdomBasisPoints??0,guildBasisPoints:t.guildBasisPoints??0,partyBasisPoints:t.partyBasisPoints??0,shopBasisPoints:t.shopBasisPoints??0,eventBasisPoints:t.eventBasisPoints??0,specialBaitBasisPoints:t.specialBaitBasisPoints??0,compassBasisPoints:t.compassBasisPoints??0,bondBasisPoints:t.bondBasisPoints??0,migrationBasisPoints:t.migrationBasisPoints??0,voidRiftBasisPoints:t.voidRiftBasisPoints??0,voidFishpediaBasisPoints:t.voidFishpediaBasisPoints??0};for(const[r,l]of Object.entries(n))if(!Number.isInteger(l)||l<-rc)throw new RangeError(`${r} must be an integer no smaller than -10,000`);const i=[n.weatherBasisPoints,n.artifactBasisPoints,n.wisdomBasisPoints,n.guildBasisPoints,n.partyBasisPoints,n.shopBasisPoints,n.eventBasisPoints,n.specialBaitBasisPoints,n.compassBasisPoints,n.bondBasisPoints,n.migrationBasisPoints,n.voidRiftBasisPoints,n.voidFishpediaBasisPoints].reduce((r,l)=>r*(1+l/rc),1);return{...n,combinedMultiplierBasisPoints:Math.round(i*rc)}}function H9(t){const n=aS(t);return[n.permanentGrowthBasisPoints,n.artifactBasisPoints,n.weatherBasisPoints,n.wisdomBasisPoints,n.guildBasisPoints,n.partyBasisPoints,n.shopBasisPoints,n.eventBasisPoints,n.specialBaitBasisPoints,n.compassBasisPoints,n.bondBasisPoints,n.migrationBasisPoints,n.voidRiftBasisPoints,n.voidFishpediaBasisPoints].reduce((i,r)=>i*(1+r/rc),1)}',
+        'function aS(t){const n={permanentGrowthBasisPoints:t.permanentGrowthBasisPoints??0,artifactBasisPoints:t.artifactBasisPoints??0,weatherBasisPoints:t.weatherBasisPoints??0,wisdomBasisPoints:t.wisdomBasisPoints??0,guildBasisPoints:t.guildBasisPoints??0,partyBasisPoints:t.partyBasisPoints??0,shopBasisPoints:t.shopBasisPoints??0,eventBasisPoints:t.eventBasisPoints??0,specialBaitBasisPoints:t.specialBaitBasisPoints??0,compassBasisPoints:t.compassBasisPoints??0,bondBasisPoints:t.bondBasisPoints??0,migrationBasisPoints:t.migrationBasisPoints??0,voidRiftBasisPoints:t.voidRiftBasisPoints??0,voidFishpediaBasisPoints:t.voidFishpediaBasisPoints??0,aquariumBasisPoints:t.aquariumBasisPoints??0,variantFishpediaBasisPoints:t.variantFishpediaBasisPoints??0};for(const[r,l]of Object.entries(n))if(!Number.isInteger(l)||l<-rc)throw new RangeError(`${r} must be an integer no smaller than -10,000`);const i=[n.weatherBasisPoints,n.artifactBasisPoints,n.wisdomBasisPoints,n.guildBasisPoints,n.partyBasisPoints,n.shopBasisPoints,n.eventBasisPoints,n.specialBaitBasisPoints,n.compassBasisPoints,n.bondBasisPoints,n.migrationBasisPoints,n.voidRiftBasisPoints,n.voidFishpediaBasisPoints,n.aquariumBasisPoints,n.variantFishpediaBasisPoints].reduce((r,l)=>r*(1+l/rc),1);return{...n,combinedMultiplierBasisPoints:Math.round(i*rc)}}function H9(t){const n=aS(t);return[n.permanentGrowthBasisPoints,n.artifactBasisPoints,n.weatherBasisPoints,n.wisdomBasisPoints,n.guildBasisPoints,n.partyBasisPoints,n.shopBasisPoints,n.eventBasisPoints,n.specialBaitBasisPoints,n.compassBasisPoints,n.bondBasisPoints,n.migrationBasisPoints,n.voidRiftBasisPoints,n.voidFishpediaBasisPoints,n.aquariumBasisPoints,n.variantFishpediaBasisPoints].reduce((i,r)=>i*(1+r/rc),1)}',
       )
       .replace(
         'function i5(t){const n=t.buffs.filter(l=>l.buffType==="experience"),i=n.filter(l=>l.source!=="admin_event"&&l.source!=="reincarnation_catch_up").reduce((l,o)=>l+o.bonusBasisPoints,0),r=n.filter(l=>l.source==="admin_event"||l.source==="reincarnation_catch_up").reduce((l,o)=>l+o.bonusBasisPoints,0);return aS({permanentGrowthBasisPoints:t.mapBasisPoints+t.talentBasisPoints,artifactBasisPoints:t.artifactBasisPoints??0,weatherBasisPoints:t.weatherBasisPoints,wisdomBasisPoints:t.intelligenceBasisPoints,guildBasisPoints:t.guildTotemBasisPoints+t.guildBoostBasisPoints,partyBasisPoints:t.partyBasisPoints,shopBasisPoints:i,eventBasisPoints:r})}',
-        'function i5(t){const n=t.buffs.filter(l=>l.buffType==="experience"),ex=new Set(["admin_event","reincarnation_catch_up","special_bait","tide_compass","fishpedia_bonds","fish_migration","void_rift","void_fishpedia"]),i=n.filter(l=>!ex.has(l.source)).reduce((l,o)=>l+o.bonusBasisPoints,0),r=n.filter(l=>l.source==="admin_event"||l.source==="reincarnation_catch_up").reduce((l,o)=>l+o.bonusBasisPoints,0),sb=n.filter(l=>l.source==="special_bait").reduce((l,o)=>l+o.bonusBasisPoints,0),cp=n.filter(l=>l.source==="tide_compass").reduce((l,o)=>l+o.bonusBasisPoints,0),bd=n.filter(l=>l.source==="fishpedia_bonds").reduce((l,o)=>l+o.bonusBasisPoints,0),mg=n.filter(l=>l.source==="fish_migration").reduce((l,o)=>l+o.bonusBasisPoints,0),vr=n.filter(l=>l.source==="void_rift").reduce((l,o)=>l+o.bonusBasisPoints,0),vf=n.filter(l=>l.source==="void_fishpedia").reduce((l,o)=>l+o.bonusBasisPoints,0);return aS({permanentGrowthBasisPoints:t.mapBasisPoints+t.talentBasisPoints,artifactBasisPoints:t.artifactBasisPoints??0,weatherBasisPoints:t.weatherBasisPoints,wisdomBasisPoints:t.intelligenceBasisPoints,guildBasisPoints:t.guildTotemBasisPoints+t.guildBoostBasisPoints,partyBasisPoints:t.partyBasisPoints,shopBasisPoints:i,eventBasisPoints:r,specialBaitBasisPoints:sb,compassBasisPoints:cp,bondBasisPoints:bd,migrationBasisPoints:mg,voidRiftBasisPoints:vr,voidFishpediaBasisPoints:vf})}',
+        'function i5(t){const n=t.buffs.filter(l=>l.buffType==="experience"),ex=new Set(["admin_event","reincarnation_catch_up","special_bait","tide_compass","fishpedia_bonds","fish_migration","void_rift","void_fishpedia","arcane_aquarium","variant_fishpedia"]),i=n.filter(l=>!ex.has(l.source)).reduce((l,o)=>l+o.bonusBasisPoints,0),r=n.filter(l=>l.source==="admin_event"||l.source==="reincarnation_catch_up").reduce((l,o)=>l+o.bonusBasisPoints,0),sb=n.filter(l=>l.source==="special_bait").reduce((l,o)=>l+o.bonusBasisPoints,0),cp=n.filter(l=>l.source==="tide_compass").reduce((l,o)=>l+o.bonusBasisPoints,0),bd=n.filter(l=>l.source==="fishpedia_bonds").reduce((l,o)=>l+o.bonusBasisPoints,0),mg=n.filter(l=>l.source==="fish_migration").reduce((l,o)=>l+o.bonusBasisPoints,0),vr=n.filter(l=>l.source==="void_rift").reduce((l,o)=>l+o.bonusBasisPoints,0),vf=n.filter(l=>l.source==="void_fishpedia").reduce((l,o)=>l+o.bonusBasisPoints,0),aq=n.filter(l=>l.source==="arcane_aquarium").reduce((l,o)=>l+o.bonusBasisPoints,0),vp=n.filter(l=>l.source==="variant_fishpedia").reduce((l,o)=>l+o.bonusBasisPoints,0);return aS({permanentGrowthBasisPoints:t.mapBasisPoints+t.talentBasisPoints,artifactBasisPoints:t.artifactBasisPoints??0,weatherBasisPoints:t.weatherBasisPoints,wisdomBasisPoints:t.intelligenceBasisPoints,guildBasisPoints:t.guildTotemBasisPoints+t.guildBoostBasisPoints,partyBasisPoints:t.partyBasisPoints,shopBasisPoints:i,eventBasisPoints:r,specialBaitBasisPoints:sb,compassBasisPoints:cp,bondBasisPoints:bd,migrationBasisPoints:mg,voidRiftBasisPoints:vr,voidFishpediaBasisPoints:vf,aquariumBasisPoints:aq,variantFishpediaBasisPoints:vp})}',
       )
       .replace(
         'const o=i5(t),d=t.buffs.filter(g=>g.buffType==="experience"&&g.source!=="admin_event"&&g.source!=="reincarnation_catch_up"),h=t.buffs.filter(g=>g.buffType==="experience"&&(g.source==="admin_event"||g.source==="reincarnation_catch_up")),m=g=>g.length>0?g.map(b=>`${b.displayTag} ${Zi(b.bonusBasisPoints)}`).join(" · "):"当前无生效来源",p=[{id:"permanent-growth",label:"永久成长",basisPoints:o.permanentGrowthBasisPoints,detail:`地图专精 ${Zi(t.mapBasisPoints)} · 全局天赋 ${Zi(t.talentBasisPoints)}`},{id:"artifact",label:"神器",basisPoints:o.artifactBasisPoints,detail:`经验恩赐 ${Zi(t.artifactBasisPoints??0)}`},{id:"weather",label:"天气",basisPoints:o.weatherBasisPoints,detail:`${t.weatherName}天气`},{id:"wisdom",label:"智慧",basisPoints:o.wisdomBasisPoints,detail:"当前智力经验加成"},{id:"guild",label:"公会",basisPoints:o.guildBasisPoints,detail:`经验图腾 ${Zi(t.guildTotemBasisPoints)} · 区域增益 ${Zi(t.guildBoostBasisPoints)}`},{id:"party",label:"船队",basisPoints:o.partyBasisPoints,detail:`最近一杆由服务端结算 · ${String(t.partyEffectiveCrewCount)} 人同航`},{id:"shop",label:"商店",basisPoints:o.shopBasisPoints,detail:m(d)},{id:"event",label:"活动",basisPoints:o.eventBasisPoints,detail:m(h)}];',
-        'const o=i5(t),ex=new Set(["admin_event","reincarnation_catch_up","special_bait","tide_compass","fishpedia_bonds","fish_migration","void_rift","void_fishpedia"]),d=t.buffs.filter(g=>g.buffType==="experience"&&!ex.has(g.source)),h=t.buffs.filter(g=>g.buffType==="experience"&&(g.source==="admin_event"||g.source==="reincarnation_catch_up")),sb=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="special_bait"),cp=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="tide_compass"),bd=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="fishpedia_bonds"),mg=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="fish_migration"),vr=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="void_rift"),vf=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="void_fishpedia"),m=g=>g.length>0?g.map(b=>`${b.displayTag} ${Zi(b.bonusBasisPoints)}`).join(" · "):"当前无生效来源",p=[{id:"permanent-growth",label:"永久成长",basisPoints:o.permanentGrowthBasisPoints,detail:`地图专精 ${Zi(t.mapBasisPoints)} · 全局天赋 ${Zi(t.talentBasisPoints)}`},{id:"artifact",label:"神器",basisPoints:o.artifactBasisPoints,detail:`经验恩赐 ${Zi(t.artifactBasisPoints??0)}`},{id:"weather",label:"天气",basisPoints:o.weatherBasisPoints,detail:`${t.weatherName}天气`},{id:"wisdom",label:"智慧",basisPoints:o.wisdomBasisPoints,detail:"当前智力经验加成"},{id:"guild",label:"公会",basisPoints:o.guildBasisPoints,detail:`经验图腾 ${Zi(t.guildTotemBasisPoints)} · 区域增益 ${Zi(t.guildBoostBasisPoints)}`},{id:"party",label:"船队",basisPoints:o.partyBasisPoints,detail:`最近一杆由服务端结算 · ${String(t.partyEffectiveCrewCount)} 人同航`},{id:"shop",label:"商店",basisPoints:o.shopBasisPoints,detail:m(d)},{id:"event",label:"活动",basisPoints:o.eventBasisPoints,detail:m(h)},{id:"special-bait",label:"特制鱼饵",basisPoints:o.specialBaitBasisPoints,detail:m(sb)},{id:"tide-compass",label:"潮汐罗盘",basisPoints:o.compassBasisPoints,detail:m(cp)},{id:"fishpedia-bonds",label:"图鉴羁绊",basisPoints:o.bondBasisPoints,detail:m(bd)},{id:"fish-migration",label:"自然迁徙",basisPoints:o.migrationBasisPoints,detail:m(mg)},{id:"void-rift",label:"裂隙词缀",basisPoints:o.voidRiftBasisPoints,detail:m(vr)},{id:"void-fishpedia",label:"虚空共鸣",basisPoints:o.voidFishpediaBasisPoints,detail:m(vf)}];',
+        'const o=i5(t),ex=new Set(["admin_event","reincarnation_catch_up","special_bait","tide_compass","fishpedia_bonds","fish_migration","void_rift","void_fishpedia","arcane_aquarium","variant_fishpedia"]),d=t.buffs.filter(g=>g.buffType==="experience"&&!ex.has(g.source)),h=t.buffs.filter(g=>g.buffType==="experience"&&(g.source==="admin_event"||g.source==="reincarnation_catch_up")),sb=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="special_bait"),cp=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="tide_compass"),bd=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="fishpedia_bonds"),mg=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="fish_migration"),vr=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="void_rift"),vf=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="void_fishpedia"),aq=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="arcane_aquarium"),vp=t.buffs.filter(g=>g.buffType==="experience"&&g.source==="variant_fishpedia"),m=g=>g.length>0?g.map(b=>`${b.displayTag} ${Zi(b.bonusBasisPoints)}`).join(" · "):"当前无生效来源",p=[{id:"permanent-growth",label:"永久成长",basisPoints:o.permanentGrowthBasisPoints,detail:`地图专精 ${Zi(t.mapBasisPoints)} · 全局天赋 ${Zi(t.talentBasisPoints)}`},{id:"artifact",label:"神器",basisPoints:o.artifactBasisPoints,detail:`经验恩赐 ${Zi(t.artifactBasisPoints??0)}`},{id:"weather",label:"天气",basisPoints:o.weatherBasisPoints,detail:`${t.weatherName}天气`},{id:"wisdom",label:"智慧",basisPoints:o.wisdomBasisPoints,detail:"当前智力经验加成"},{id:"guild",label:"公会",basisPoints:o.guildBasisPoints,detail:`经验图腾 ${Zi(t.guildTotemBasisPoints)} · 区域增益 ${Zi(t.guildBoostBasisPoints)}`},{id:"party",label:"船队",basisPoints:o.partyBasisPoints,detail:`最近一杆由服务端结算 · ${String(t.partyEffectiveCrewCount)} 人同航`},{id:"shop",label:"商店",basisPoints:o.shopBasisPoints,detail:m(d)},{id:"event",label:"活动",basisPoints:o.eventBasisPoints,detail:m(h)},{id:"special-bait",label:"特制鱼饵",basisPoints:o.specialBaitBasisPoints,detail:m(sb)},{id:"tide-compass",label:"潮汐罗盘",basisPoints:o.compassBasisPoints,detail:m(cp)},{id:"fishpedia-bonds",label:"图鉴羁绊",basisPoints:o.bondBasisPoints,detail:m(bd)},{id:"fish-migration",label:"自然迁徙",basisPoints:o.migrationBasisPoints,detail:m(mg)},{id:"void-rift",label:"裂隙词缀",basisPoints:o.voidRiftBasisPoints,detail:m(vr)},{id:"void-fishpedia",label:"虚空共鸣",basisPoints:o.voidFishpediaBasisPoints,detail:m(vf)},{id:"arcane-aquarium",label:"奥术水族馆",basisPoints:o.aquariumBasisPoints,detail:m(aq)},{id:"variant-fishpedia",label:"异色图鉴",basisPoints:o.variantFishpediaBasisPoints,detail:m(vp)}];',
       )
       .replace(
         'e.jsx("p",{children:"当前钓鱼结算使用的八个经验分区"})',
-        'e.jsx("p",{children:"当前钓鱼结算使用的十四个经验分区"})',
+        'e.jsx("p",{children:"当前钓鱼结算使用的十六个独立经验乘区"})',
+      )
+      .replace(
+        'e.jsx("strong",{children:"同一分区内的加成先相加，八个分区再彼此相乘。"})',
+        'e.jsx("strong",{children:"同一乘区内的加成先相加，十六个独立乘区再彼此相乘。"})',
+      )
+      .replace(
+        'children:"每杆经验 = 向下取整（基础经验 × 等级倍率 × 稀有度倍率 × 永久成长倍率 × 天气倍率 × 智力倍率 × 公会倍率 × 商店倍率 × 活动倍率）"',
+        'children:"每杆经验 = 向下取整（基础经验 × 等级倍率 × 稀有度倍率 × 永久成长 × 神器 × 天气 × 智力 × 公会 × 船队 × 商店 × 活动 × 特制鱼饵 × 潮汐罗盘 × 图鉴羁绊 × 自然迁徙 × 裂隙与虚空共鸣 × 奥术水族馆 × 异色图鉴）"',
+      )
+      .replace(
+        'children:"同一类经验加成先相加，不同类别再相乘；整杆经验只在全部倍率计算完成后向下取整。"',
+        'children:"同一乘区内的加成先相加，各独立乘区再彼此相乘（奥术水族馆与异色图鉴均为独立乘区，不与商店等其他加成叠加稀释）；整杆经验只在全部倍率计算完成后向下取整。"',
+      )
+      .replace(
+        '16,000–16,999 级为基础值 2 倍，17,000–17,999 级为 3 倍，18,000–19,999 级为 5 倍。 20,000 级封顶后仍会累计经验，但不再升级。',
+        '16,000–16,999 级为基础值 2 倍，17,000–17,999 级为 3 倍，18,000–19,999 级为 5 倍；转生后升级所需经验按（1 + 0.25×转数）线性递增（1 转 ×1.25、2 转 ×1.5、3 转 ×1.75）。20,000 级封顶后不再升级。',
       )
       .replace(
         'className:"player-name-avatar","data-avatar-source":p.imagePath.startsWith("/fish/")?"fish":"catalog",children:',
@@ -241,6 +310,20 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
         (!content.includes('buffPreview=(function fishingBuffPreview') || !content.includes('Ae=buffPreview.stats,'))) {
       throw new Error('Fishing preview source changed, check buff calculations before publishing.');
     }
+    if (file === 'index-barter-lock-82627974d0c8.js' &&
+        (!content.includes('aquariumBasisPoints') ||
+         !content.includes('variantFishpediaBasisPoints') ||
+         !content.includes('当前钓鱼结算使用的十六个独立经验乘区') ||
+         !content.includes('十六个独立乘区再彼此相乘') ||
+         !content.includes('转生后升级所需经验按'))) {
+      throw new Error('Aquarium / Variant Fishpedia independent multiplier zone or reincarnation copy missing from frontend bundle.');
+    }
+    if (file === 'index-barter-lock-82627974d0c8.js' &&
+        (!content.includes('id:"variant_spirit"') ||
+         !content.includes('id:"trophy_rift"') ||
+         !content.includes('全服出货记录'))) {
+      throw new Error('Unified global notifications UI patch missing from frontend bundle.');
+    }
     if (file === 'index-barter-lock-82627974d0c8.js') {
       // Mount registered features under the signed-in layout. Keep the original
       // route fallback and native NavLink handling for the rest of the game.
@@ -248,6 +331,25 @@ for (const file of fs.readdirSync(path.join(recovered, 'assets'))) {
         if (output.split(anchor).length !== 2) throw new Error(`Player layout changed near ${anchor}`);
         output = output.replace(anchor, () => replacement);
       };
+      // Remove the recovered local gold formula. The API supplies the same boundaries
+      // as the roll, including rift base values and the live character's fixed bonuses.
+      const oldGold = output.match(/function uM\(t,n\)\{[^]*?(?=function hM\(t\))/);
+      if (!oldGold || oldGold[0].length > 1400) throw new Error('Gold range helper changed');
+      inject(oldGold[0], '');
+      inject('const i=hM(t),{range:[r,l],bonusBreakdown:o}=uM(t,i),d=1+((t.modifiers?.mapDirectGoldBonusBasisPoints??0)+(t.modifiers?.globalDirectGoldBonusBasisPoints??0))/1e4;',
+        'const i=hM(t);');
+      inject('directGoldMin:Math.floor(r*d),directGoldMax:Math.floor(l*d),directGoldBonusBreakdown:o,', '');
+      inject('globalDirectGoldBonusBasisPoints:Si,', '');
+      inject('gl=d$({breakdown:un?.directGoldBonusBreakdown??null,weatherName:h.weather.name,weatherEndsAt:h.weather.endsAt,mapBasisPoints:Ze.mapDirectGoldBonusBasisPoints,',
+        'gl=d$({breakdown:goldInfo?.directGoldBonusBreakdown??null,weatherName:goldInfo?.weatherName??h.weather.name,weatherEndsAt:goldInfo?.weatherEndsAt??h.weather.endsAt,mapBasisPoints:goldInfo?Math.round((goldInfo.mastery-1)*10000):0,');
+      inject('dg("steady-income","稳定收益",n.talentRangeBonus)', 'dg("steady-income","天赋与神器",n.talentRangeBonus)');
+      inject('un?`${un.directGoldMin.toLocaleString("zh-CN")}–${un.directGoldMax.toLocaleString("zh-CN")}`:"--"',
+        'goldInfo?`${goldInfo.directGoldMin.toLocaleString("zh-CN")}–${goldInfo.directGoldMax.toLocaleString("zh-CN")}`:"--"');
+      inject('function k$(){', GoldDetails.toString() + '\nfunction k$(){');
+      inject('[ne,U]=x.useState(!1),L=S.get', '[ne,U]=x.useState(!1),[goldOpen,setGoldOpen]=x.useState(false),closeGold=x.useCallback(()=>setGoldOpen(false),[]),L=S.get');
+      inject('e.jsx("span",{className:"configuration-label",children:"金币加成"})',
+        'e.jsxs("button",{className:"configuration-label experience-label",type:"button",disabled:!goldInfo,"aria-label":"查看金币倍率详情","aria-haspopup":"dialog","aria-expanded":goldOpen,onClick:()=>setGoldOpen(true),children:[e.jsx("span",{children:"金币加成"}),e.jsx("strong",{children:goldInfo?"×"+goldInfo.multiplier.toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:4}):"--"})]})');
+      inject('ne?e.jsx(_$,{input:pl,', 'goldOpen&&goldInfo?e.jsx(GoldDetails,{react:x,closeIcon:Qe,preview:goldInfo,buffs:d.data.activeBuffs,onClose:closeGold}):null,ne?e.jsx(_$,{input:pl,');
       inject('const MO=[', 'const reelaxFeatures=window.__REELAX_SIDEBAR__?.connect(x,_k,ll,Zn,Pe,um,ee);const MO=[');
       inject('{label:"经济",entries:', '{featureGroup:"explore"},{label:"经济",entries:');
       inject('{label:"排行榜",icon:Ja,path:"/leaderboards"}', '{featureGroup:"social"},{label:"排行榜",icon:Ja,path:"/leaderboards"}');

@@ -269,7 +269,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'abyssal_gravity',
     isTrueGod: false,
     description: '鳞甲在超重深渊压铸成玄黑金属，游过之处水流皆为之弯折。',
-    imagePath: '/fish/b_001_legendary_02.6a1467730063788f.webp',
+    imagePath: '/fish/rift_001.webp',
     voidFilter: 'gravity',
     weightMultiplier: 1.35,
     sellPrice: 420_000,
@@ -287,7 +287,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'abyssal_gravity',
     isTrueGod: false,
     description: '巨口吞吐引力漩涡，传闻每次呼吸都能吸干整片海底礁谷。',
-    imagePath: '/fish/b_001_arcane_05.04bb9e1b0fdbe986.webp',
+    imagePath: '/fish/rift_002.webp',
     voidFilter: 'gravity',
     weightMultiplier: 1.5,
     sellPrice: 1_050_000,
@@ -305,7 +305,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'abyssal_gravity',
     isTrueGod: false,
     description: '体内悬浮一颗微型中子星核，振鳍之时足以令深渊海床震颤。',
-    imagePath: '/fish/b_007_arcane_03.5e48f7ce66706036.webp',
+    imagePath: '/fish/rift_003.webp',
     voidFilter: 'gravity',
     weightMultiplier: 1.7,
     sellPrice: 2_800_000,
@@ -324,7 +324,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'astral_echo',
     isTrueGod: false,
     description: '身躯如一条流淌碎星的紫蓝电弧，总在钓线触水前折跃现身。',
-    imagePath: '/fish/b_001_mythic_01.9bff82a46716ed40.webp',
+    imagePath: '/fish/rift_004.webp',
     voidFilter: 'astral',
     weightMultiplier: 1.2,
     sellPrice: 420_000,
@@ -342,7 +342,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'astral_echo',
     isTrueGod: false,
     description: '双翼铭刻着古星图轨迹，双瞳映出远古潮汐的每一次回响。',
-    imagePath: '/fish/b_001_legendary_01.42f8d2886c4b38a6.webp',
+    imagePath: '/fish/rift_005.webp',
     voidFilter: 'astral',
     weightMultiplier: 1.3,
     sellPrice: 1_050_000,
@@ -360,7 +360,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'astral_echo',
     isTrueGod: false,
     description: '星流汇集所化的海龙圣影，吟唱之声可引动万千奥秘鱼群共鸣。',
-    imagePath: '/fish/b_001_mythic_02.bc9cbb05a9c5f092.webp',
+    imagePath: '/fish/rift_006.webp',
     voidFilter: 'astral',
     weightMultiplier: 1.45,
     sellPrice: 2_800_000,
@@ -379,7 +379,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'ember_forge',
     isTrueGod: false,
     description: '背壳由海底熔炉余烬锻成，螯钳开合间迸溅炽热金星。',
-    imagePath: '/fish/b_001_exotic_05.2f0e8af8f36ee6e9.webp',
+    imagePath: '/fish/rift_007.webp',
     voidFilter: 'ember',
     weightMultiplier: 1.25,
     sellPrice: 420_000,
@@ -397,7 +397,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'ember_forge',
     isTrueGod: false,
     description: '八腕常年缠抱熔金遗物匣，唯有技艺超凡的钓手方能令其松爪。',
-    imagePath: '/fish/b_003_epic_08.b2f65a0c9e806f23.webp',
+    imagePath: '/fish/rift_008.webp',
     voidFilter: 'ember',
     weightMultiplier: 1.35,
     sellPrice: 1_050_000,
@@ -415,7 +415,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'ember_forge',
     isTrueGod: false,
     description: '身披永不熄灭的熔金羽鳞，一跃出水便在裂隙上空燃起赤金火环。',
-    imagePath: '/fish/b_001_legendary_03.f6498b79ca40a2bb.webp',
+    imagePath: '/fish/rift_009.webp',
     voidFilter: 'ember',
     weightMultiplier: 1.4,
     sellPrice: 2_800_000,
@@ -434,7 +434,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'chrono_surge',
     isTrueGod: false,
     description: '腹中嵌着一枚逆向流淌的金色沙漏，能将瞬息化为漫长沉淀。',
-    imagePath: '/fish/b_006_legendary_02.6a213d292bee3636.webp',
+    imagePath: '/fish/rift_010.webp',
     voidFilter: 'chrono',
     weightMultiplier: 1.2,
     sellPrice: 420_000,
@@ -452,7 +452,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'chrono_surge',
     isTrueGod: false,
     description: '鳞片交错铭刻两个纪元的潮汐年轮，洄游所至经验如潮奔涌。',
-    imagePath: '/fish/b_001_mythic_05.33547e68b85523a4.webp',
+    imagePath: '/fish/rift_011.webp',
     voidFilter: 'chrono',
     weightMultiplier: 1.3,
     sellPrice: 1_050_000,
@@ -470,7 +470,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'chrono_surge',
     isTrueGod: false,
     description: '龟甲承载旋转不息的时空星盘，曾见证十七片海域的兴衰轮回。',
-    imagePath: '/fish/b_003_exotic_05.00a36d19d7f59b4c.webp',
+    imagePath: '/fish/rift_012.webp',
     voidFilter: 'chrono',
     weightMultiplier: 1.6,
     sellPrice: 2_800_000,
@@ -489,7 +489,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'mirror_twin',
     isTrueGod: false,
     description: '一明一暗两具伞盖如影随形，触须折射出迷离的霓虹幻光。',
-    imagePath: '/fish/b_002_arcane_03.ed060c9f9f8d7bee.webp',
+    imagePath: '/fish/rift_013.webp',
     voidFilter: 'mirror',
     weightMultiplier: 1.15,
     sellPrice: 420_000,
@@ -507,7 +507,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'mirror_twin',
     isTrueGod: false,
     description: '每片鱼鳞都是一面微缩海镜，每次翻身都会幻化出千重倒影。',
-    imagePath: '/fish/b_005_legendary_01.8528636ee759f204.webp',
+    imagePath: '/fish/rift_014.webp',
     voidFilter: 'mirror',
     weightMultiplier: 1.3,
     sellPrice: 1_050_000,
@@ -525,7 +525,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'mirror_twin',
     isTrueGod: false,
     description: '栖于镜面虚实交界处的圣龙，所到之处渔获与星影皆成双映现。',
-    imagePath: '/fish/b_001_mythic_02.bc9cbb05a9c5f092.webp',
+    imagePath: '/fish/rift_015.webp',
     voidFilter: 'mirror',
     weightMultiplier: 1.5,
     sellPrice: 2_800_000,
@@ -544,7 +544,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'draconic_astral',
     isTrueGod: false,
     description: '额角初生龙纹，鳞片凝聚了多片古海潮汐的璀璨星辉。',
-    imagePath: '/fish/b_003_legendary_03.9657ed8188748390.webp',
+    imagePath: '/fish/rift_016.webp',
     voidFilter: 'draconic',
     weightMultiplier: 1.25,
     sellPrice: 420_000,
@@ -562,7 +562,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'draconic_astral',
     isTrueGod: false,
     description: '螺旋巨壳刻满十七海域古徽，轻轻摇晃便可听见百海潮声。',
-    imagePath: '/fish/b_007_epic_07.b6423fcecc30f223.webp',
+    imagePath: '/fish/rift_017.webp',
     voidFilter: 'draconic',
     weightMultiplier: 1.35,
     sellPrice: 1_050_000,
@@ -580,7 +580,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: 'draconic_astral',
     isTrueGod: false,
     description: '万海龙脉的源头化身，金紫龙须拂过星海即可令众兽俯首。',
-    imagePath: '/fish/b_001_mythic_02.bc9cbb05a9c5f092.webp',
+    imagePath: '/fish/rift_018.webp',
     voidFilter: 'draconic',
     weightMultiplier: 1.65,
     sellPrice: 2_800_000,
@@ -599,7 +599,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: null,
     isTrueGod: true,
     description: '【Ⅲ 阶虚空真神】编织世界裂隙与星海潮汐的古老神祇，现世之时全服星辉共鸣。',
-    imagePath: '/fish/b_002_arcane_03.ed060c9f9f8d7bee.webp',
+    imagePath: '/fish/rift_019.webp',
     voidFilter: 'truegod',
     weightMultiplier: 1.85,
     sellPrice: 5_600_000,
@@ -617,7 +617,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: null,
     isTrueGod: true,
     description: '【Ⅲ 阶虚空真神】游弋于深渊尽头的灭世巨鲸，天生拥有双倍体重倍率。',
-    imagePath: '/fish/b_003_arcane_05.fae395e142696622.webp',
+    imagePath: '/fish/rift_020.webp',
     voidFilter: 'truegod',
     weightMultiplier: 2.0,
     sellPrice: 5_600_000,
@@ -635,7 +635,7 @@ export const VOID_RIFT_FISH: readonly VoidRiftFishDefinition[] = [
     themeId: null,
     isTrueGod: true,
     description: '【Ⅲ 阶虚空真神】执掌转生与星渊轮回的至高圣影，仅回应 8 转以上绝巅钓手的垂钓。',
-    imagePath: '/fish/b_007_arcane_03.5e48f7ce66706036.webp',
+    imagePath: '/fish/rift_021.webp',
     voidFilter: 'truegod',
     weightMultiplier: 1.9,
     sellPrice: 5_600_000,
@@ -1200,6 +1200,19 @@ export interface RiftBatchPersistSummary {
   caughtTrueGods: VoidRiftFishDefinition[];
 }
 
+const RIFT_TROPHY_TIER_RANK: Record<string, number> = {
+  normal: 0,
+  plump: 1,
+  trophy: 2,
+  legendary_trophy: 3,
+};
+
+export function higherRiftTrophyTier(a: string | null | undefined, b: string | null | undefined): string {
+  const normA = a && a in RIFT_TROPHY_TIER_RANK ? a : 'normal';
+  const normB = b && b in RIFT_TROPHY_TIER_RANK ? b : 'normal';
+  return RIFT_TROPHY_TIER_RANK[normB] > RIFT_TROPHY_TIER_RANK[normA] ? normB : normA;
+}
+
 export async function persistRiftBatchTx(
   tx: any,
   payload: RiftBatchPersistPayload,
@@ -1232,8 +1245,8 @@ export async function persistRiftBatchTx(
       cur.qty += 1;
       if (item.weightGrams > cur.bestWeight) {
         cur.bestWeight = item.weightGrams;
-        cur.bestTier = item.tier;
       }
+      cur.bestTier = higherRiftTrophyTier(cur.bestTier, item.tier);
     }
   }
 
@@ -1250,7 +1263,7 @@ export async function persistRiftBatchTx(
 
     if (existing) {
       const newBestWeight = Math.max(Number(existing.bestWeightGrams ?? 0), entry.bestWeight);
-      const newBestTier = entry.bestWeight > Number(existing.bestWeightGrams ?? 0) ? entry.bestTier : existing.bestTier;
+      const newBestTier = higherRiftTrophyTier(existing.bestTier, entry.bestTier);
       await tx
         .update(schema.playerRiftFish)
         .set({

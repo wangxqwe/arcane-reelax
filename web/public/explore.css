@@ -20,13 +20,56 @@
   padding: 22px 24px 36px;
   overflow-wrap: anywhere;
 }
-.explore-page .shop-page-heading { gap: 8px; padding-block: 6px; }
-.explore-page .shop-page-heading svg { flex-shrink: 0; }
+.explore-page .shop-page-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  flex-direction: column;
+  min-height: clamp(128px, 12vw, 184px);
+  gap: 10px;
+  padding: 18px clamp(16px, 2vw, 30px);
+  border: 0;
+  border-radius: var(--ui-radius);
+  color: white;
+  background:
+    linear-gradient(90deg, #041c31 0%, #041c31ee 24%, #041c3100 56%),
+    var(--scene) right center / auto 100% no-repeat, #041c31;
+  text-shadow: 0 1px 4px #000a;
+  box-shadow: inset 0 0 0 1px #ffffff1a;
+}
+.explore-page .shop-page-heading > div { max-width: 55%; }
+.explore-page .shop-page-heading > div > svg { display: none; }
+.explore-page .shop-page-heading h1 {
+  font-size: clamp(23px, 2vw, 30px);
+  line-height: 1.25;
+  letter-spacing: .04em;
+}
+.explore-page .shop-page-heading p {
+  text-wrap: balance;
+  font-size: 13px;
+  line-height: 1.55;
+  margin-top: 6px;
+  color: #e2f8ff;
+}
+.explore-page .shop-page-heading p > span { display: inline-block; }
 .explore-page .shop-page-heading > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #a8eaff4d;
+  background: #062438b8;
+  border-radius: 20px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-  color: var(--tide-deep);
-  flex: none;
+  color: #a8ffef;
+}
+.explore-page[data-explore="arcane-aquarium"] .shop-page-heading > strong::before {
+  content: "";
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: url('/illustrations/explore/pearl.webp') center / cover;
 }
 .explore-page .shop-tabs { display: flex; }
 .explore-page .shop-tabs button {
@@ -142,8 +185,6 @@
   .explore-content .aq-settings-row > :is(input,button) { width: 100% !important; }
 }
 @media (max-width: 640px) {
-  .explore-page .shop-page-heading { flex-wrap: wrap; }
-  .explore-page .shop-page-heading > strong { font-size: 12px; }
   .explore-content { gap: 10px; }
   .explore-page .shop-tabs button { gap: 2px; font-size: 12px; padding-inline: 1px; white-space: nowrap; }
   .explore-page .shop-tabs small { font-size: 10px; padding-inline: 3px; }
@@ -167,3 +208,76 @@
   .explore-page .shop-tabs:has(:nth-child(5)) button { grid-column: span 2; }
   .explore-page .shop-tabs:has(:nth-child(5)) button:nth-child(n+4) { grid-column: span 3; }
 }
+
+/* Collection and aquarium art keep their hand-painted colours. */
+.explore-content .vr-fish-art {
+  width: 84px;
+  height: 72px;
+  flex-basis: 84px;
+  background: radial-gradient(ellipse at 50% 70%, #334872, #09162f 90%);
+  border-radius: 10px;
+}
+.explore-content .vr-fish-art:not(.is-silhouette) img { filter: drop-shadow(0 3px 4px #040923a6); }
+.explore-content .vr-fish-art.is-silhouette { background: radial-gradient(ellipse, #7191a8, #334461); }
+.explore-content .vr-fish-art.is-silhouette img { filter: brightness(0) opacity(.75); }
+.explore-content .pt-spirit-art.is-locked img { filter: saturate(.38) brightness(.8); }
+.explore-content .pt-spirit-top .pt-spirit-art { width: 68px; height: 68px; }
+.explore-content .pt-egg-card img { width: 82px; height: 82px; }
+.explore-content .te-fish-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr));
+  gap: 6px;
+}
+.explore-content .te-fish-pill {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  row-gap: 1px;
+  align-items: center;
+  opacity: 1;
+  padding: 5px;
+}
+.explore-content .te-fish-pill :is(img,i) { grid-row: 1 / 3; }
+.explore-content .te-fish-pill img {
+  width: 38px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--rarity) 15%, var(--surface));
+  border-bottom: 2px solid var(--rarity);
+}
+.explore-content .te-fish-pill em { grid-area: 1 / 3 / 3 / 4; }
+.explore-content .te-fish-pill small { grid-area: 2 / 2; }
+.explore-content .te-fish-pill:not(.is-got) img { filter: saturate(.6); }
+@media (max-width: 900px) {
+  .explore-page .shop-page-heading {
+    background: linear-gradient(90deg, #02192df7, #02192dbd 34%, transparent 69%),
+      var(--scene) 68% center / cover no-repeat, #061f36;
+    min-height: 120px;
+  }
+}
+@media (max-width: 640px) {
+  .explore-page .shop-page-heading {
+    min-height: 108px;
+    padding: 12px 14px;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .explore-page .shop-page-heading > div { max-width: 54%; }
+  .explore-page .shop-page-heading h1 { font-size: 21px; }
+  .explore-page .shop-page-heading p { margin-top: 4px; font-size: 12px; }
+  .explore-page .shop-page-heading > strong { font-size: 11px; padding: 3px 7px; }
+  .explore-content .pt-egg-card img { width: 62px; height: 62px; }
+  .explore-content .te-fish-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .explore-content .te-fish-pill { column-gap: 4px; font-size: 11px; }
+  .explore-content .te-fish-pill img { width: 30px; height: 30px; }
+  .explore-content .vr-fish-art { width: 72px; height: 64px; flex-basis: 72px; }
+}
+.nav-item.is-muted { opacity: .62; }
+.nav-item.is-muted:hover, .nav-item.is-muted.active { opacity: 1; }
+.explore-page--inline { padding-bottom: 0; }
+.pt-embed-stack { display: flex; flex-direction: column; gap: 12px; }
+.global-notification-history-tabs { display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.global-notification-history-tabs button { flex: 0 0 auto; padding: 7px 11px 9px; white-space: nowrap; }
+.global-notification-history-detail { color: var(--muted); font-size: 11px; white-space: nowrap; }

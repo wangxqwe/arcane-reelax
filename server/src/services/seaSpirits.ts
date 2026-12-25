@@ -4,24 +4,33 @@ import * as schema from '../db/schema.js';
 import { AppError } from '../util/errors.js';
 import { withPlayerLock } from './playerLock.js';
 import { loadFishMasteryProtection } from '../routes/inventory.js';
-import { rollSingleFishWeight, type TrophyTier } from './trophyFish.js';
+import { ensureTrophyFishTables, rollSingleFishWeight, type TrophyTier } from './trophyFish.js';
+import { fishRarityProbabilities } from '../config/fishingProbability.js';
+import { RARITY_ORDER } from '../constants.js';
+import { loadPlayerContext } from './playerState.js';
+import { invalidatePlayerBondCache } from './fishpediaBonds.js';
 import {
   computeEffectiveVariantHardPity,
   computeTrophyResonance,
   computeUnlockedDispatchSlots,
+  computeVariantFishpediaBonuses,
   computeVariantPityReductionPct,
   computeVariantWeights,
   ensurePhantomTideTables,
   ensurePlayerVariantStateTx,
+  loadPlayerGrandSlamFishIds,
   loadPlayerTrophySpeciesCount,
+  loadPlayerVariantFishpediaBonuses,
   normalizeTrophyTier,
   persistVariantBatchTx,
   pickVariantType,
+  VARIANT_GRAND_SLAM_MILESTONES,
   VARIANT_MILESTONES,
   VARIANT_TYPE_MAP,
   VARIANT_TYPES,
   type PendingVariantCatch,
   type TrophyResonanceSummary,
+  type VariantFishpediaBonusSummary,
   type VariantTypeId,
 } from './variantFish.js';
 
@@ -58,7 +67,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '星海游灯',
     tier: 'fine',
     affinityVariant: 'starlight',
-    imagePath: '/sea-spirits/star-jelly.webp',
+    imagePath: '/sea-spirits/star-jelly.webp?v=2',
     description: '体内闪烁微型星图的水母灵，擅长感知星辉系异色鱼的踪迹。',
     preferredBiomes: ['b_001', 'b_005', 'b_007', 'b_015'],
     baseVariantBonus: 0.08,
@@ -72,7 +81,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '晶珠拾贝者',
     tier: 'fine',
     affinityVariant: 'glaze',
-    imagePath: '/sea-spirits/glaze-otter.webp',
+    imagePath: '/sea-spirits/glaze-otter.webp?v=2',
     description: '怀抱琉璃折射珠的俏皮海獭，最爱帮钓友搜罗各水域欠缺的专精鱼。',
     preferredBiomes: ['b_002', 'b_003', 'b_006', 'b_009'],
     baseVariantBonus: 0.08,
@@ -86,7 +95,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '古潮藏壳客',
     tier: 'fine',
     affinityVariant: 'gilded_tide',
-    imagePath: '/sea-spirits/gilded-crab.webp',
+    imagePath: '/sea-spirits/gilded-crab.webp?v=2',
     description: '栖身鎏金古螺壳里的守财小蟹，巡游归来总能顺手捎回额外海灵露。',
     preferredBiomes: ['b_008', 'b_010', 'b_012', 'b_016'],
     baseVariantBonus: 0.08,
@@ -100,7 +109,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '暗渊微光',
     tier: 'fine',
     affinityVariant: 'abyss_shade',
-    imagePath: '/sea-spirits/abyss-angler.webp',
+    imagePath: '/sea-spirits/abyss-angler.webp?v=2',
     description: '顶着紫焰灵灯的深海小幼鱼，越是雷暴枯潮，它越精力充沛。',
     preferredBiomes: ['b_004', 'b_011', 'b_013', 'b_014'],
     baseVariantBonus: 0.08,
@@ -114,7 +123,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '星渊行者',
     tier: 'legendary',
     affinityVariant: 'starlight',
-    imagePath: '/sea-spirits/astral-whale.webp',
+    imagePath: '/sea-spirits/astral-whale.webp?v=2',
     description: '背负星轨的袖珍天穹巨鲸，在晴朗与奥秘涌流中鸣唱即可引动星辉潮汐。',
     preferredBiomes: ['b_007', 'b_013', 'b_015', 'b_017'],
     baseVariantBonus: 0.14,
@@ -128,7 +137,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '折光秘使',
     tier: 'legendary',
     affinityVariant: 'glaze',
-    imagePath: '/sea-spirits/prism-seahorse.webp',
+    imagePath: '/sea-spirits/prism-seahorse.webp?v=2',
     description: '由海晶雕琢而成的优雅海马灵，在雨幕与浓雾中常会捞起晶莹海灵露。',
     preferredBiomes: ['b_003', 'b_009', 'b_014', 'b_015'],
     baseVariantBonus: 0.14,
@@ -142,7 +151,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '岁潮守望',
     tier: 'legendary',
     affinityVariant: 'gilded_tide',
-    imagePath: '/sea-spirits/amber-turtle.webp',
+    imagePath: '/sea-spirits/amber-turtle.webp?v=2',
     description: '背甲铭刻古潮铭文的袖珍玄龟，深谙洋流捷径，巡游极快且善寻沉宝。',
     preferredBiomes: ['b_010', 'b_012', 'b_016', 'b_017'],
     baseVariantBonus: 0.14,
@@ -156,7 +165,7 @@ export const SEA_SPIRIT_SPECIES: readonly SeaSpiritSpeciesDef[] = [
     title: '渊海秘嗣',
     tier: 'legendary',
     affinityVariant: 'abyss_shade',
-    imagePath: '/sea-spirits/void-wyrmling.webp',
+    imagePath: '/sea-spirits/void-wyrmling.webp?v=2',
     description: '自深渊裂隙缝隙中游出的袖珍海龙，在高阶水域能嗅出最隐秘的蚀影生灵。',
     preferredBiomes: ['b_004', 'b_014', 'b_016', 'b_017'],
     baseVariantBonus: 0.14,
@@ -174,13 +183,13 @@ export const SPIRIT_EGG_ASSETS = {
   normal: {
     id: 'tide_egg',
     name: '潮汐灵蛋',
-    imagePath: '/sea-spirits/egg-tide.webp',
+    imagePath: '/sea-spirits/egg-tide.webp?v=2',
     description: '任意水域钓鱼概率掉落（4,000 杆必得保底）。孵化 90% 得精良海灵、10% 得传说海灵，3% 概率诞生闪光海灵。',
   },
   rare: {
     id: 'astral_egg',
     name: '星渊圣蛋',
-    imagePath: '/sea-spirits/egg-astral.webp',
+    imagePath: '/sea-spirits/egg-astral.webp?v=2',
     description: '高阶水域/裂隙稀有掉落、异色里程碑赠送或海灵印记兑换。必出传说海灵，5% 概率诞生闪光海灵（25 颗圣蛋硬保底）。',
   },
 } as const;
@@ -268,7 +277,12 @@ export const RARE_EGG_MARKS_COST = 120;
 export const TRAIT_REROLL_GLEAM_COST = 80;
 export const TRAIT_REROLL_LOCKED_GLEAM_COST = 180;
 export const DAILY_DISPATCH_CLAIM_LIMIT = 6;
-export const RATION_GOLD_PER_POINT = 500;
+export const RATION_GOLD_PER_POINT = 2_000; // 4h=120k, 8h=220k, 12h=320k
+export const DISPATCH_BASE_CAST_INTERVAL_SEC = 18; // 基础 18 秒/杆（每杆固定 1 条鱼，不吃力量）
+export const DISPATCH_MIN_CAST_INTERVAL_SEC = 12;  // 满级满星 + 偏好海域最快 12 秒/杆
+export const DISPATCH_BASE_LUCK_INHERIT_RATIO = 0.20; // 基础继承人物总运气 20%
+export const DISPATCH_MAX_LUCK_INHERIT_RATIO = 0.65;  // 满级满星 + 偏好 + 闪光最高继承 65%
+export const DISPATCH_TROPHY_EFFICIENCY = 0.5;        // 巡游巨物触发效率为亲钓的 50%（静默计入个人巨物最佳，助推生态羁绊二阶）
 
 export const ALLOWED_FEED_RARITIES = ['common', 'uncommon', 'fine', 'rare', 'epic'] as const;
 export const ALLOWED_FEED_RARITY_SET = new Set<string>(ALLOWED_FEED_RARITIES);
@@ -302,9 +316,9 @@ export const DISPATCH_DURATIONS: readonly DispatchDurationConfig[] = [
     hours: 4,
     label: '短途巡游 · 4 小时',
     rationPoints: 60,
-    fishMin: 10,
-    fishMax: 16,
-    variantRolls: 1,
+    fishMin: 800,
+    fishMax: 1200,
+    variantRolls: 2,
     baseVariantChance: 0.18,
     dewMin: 3,
     dewMax: 6,
@@ -318,9 +332,9 @@ export const DISPATCH_DURATIONS: readonly DispatchDurationConfig[] = [
     hours: 8,
     label: '深海远航 · 8 小时',
     rationPoints: 110,
-    fishMin: 22,
-    fishMax: 34,
-    variantRolls: 2,
+    fishMin: 1600,
+    fishMax: 2400,
+    variantRolls: 4,
     baseVariantChance: 0.20,
     dewMin: 7,
     dewMax: 12,
@@ -334,9 +348,9 @@ export const DISPATCH_DURATIONS: readonly DispatchDurationConfig[] = [
     hours: 12,
     label: '跨潮长航 · 12 小时',
     rationPoints: 160,
-    fishMin: 35,
-    fishMax: 52,
-    variantRolls: 3,
+    fishMin: 2400,
+    fishMax: 3600,
+    variantRolls: 6,
     baseVariantChance: 0.22,
     dewMin: 12,
     dewMax: 18,
@@ -347,6 +361,223 @@ export const DISPATCH_DURATIONS: readonly DispatchDurationConfig[] = [
     bonusEggChance: 0.06,
   },
 ] as const;
+
+export interface DispatchFishingProfile {
+  castIntervalSec: number;
+  totalCasts: number;
+  luckInheritRatio: number;
+  luckInheritPct: number;
+  inheritedLuck: number;
+}
+
+/**
+ * 计算海灵巡游的拟真垂钓参数：
+ * - 不吃力量，每杆固定收获 1 条鱼，不吃主号保底/奥秘指引/鱼饵/经验/直接金币
+ * - 单杆间隔：基础 18 秒/杆；每升 1 级 -0.05s、每星 -0.35s（合计最多 -4.5s），偏好海域额外 -1.5s，最低 12 秒/杆
+ * - 运气继承：基础 20% + 等级最高 +18% + 星级最高 +12% + 偏好海域 +10% + 闪光 +5%（封顶 65%）
+ */
+export function computeDispatchFishingProfile(params: {
+  durationHours: number;
+  level: number;
+  stars: number;
+  isShiny: boolean;
+  isPreferredBiome: boolean;
+  playerTotalLuck: number;
+}): DispatchFishingProfile {
+  const safeHours = Math.max(1, Number(params.durationHours) || 4);
+  const lv = Math.max(1, Math.min(SPIRIT_MAX_LEVEL, Math.floor(Number(params.level) || 1)));
+  const stars = Math.max(0, Math.min(SPIRIT_MAX_STARS, Math.floor(Number(params.stars) || 0)));
+  const lvStarReduction = Math.min(4.5, (lv - 1) * 0.05 + stars * 0.35);
+  const preferredReduction = params.isPreferredBiome ? 1.5 : 0;
+  const castIntervalSec = Math.max(
+    DISPATCH_MIN_CAST_INTERVAL_SEC,
+    Number((DISPATCH_BASE_CAST_INTERVAL_SEC - lvStarReduction - preferredReduction).toFixed(2)),
+  );
+  const totalCasts = Math.max(1, Math.floor((safeHours * 3600) / castIntervalSec));
+
+  const lvLuckBonus = Math.min(0.18, ((lv - 1) / Math.max(1, SPIRIT_MAX_LEVEL - 1)) * 0.18);
+  const starLuckBonus = Math.min(0.12, stars * 0.024);
+  const prefLuckBonus = params.isPreferredBiome ? 0.10 : 0;
+  const shinyLuckBonus = params.isShiny ? 0.05 : 0;
+  const luckInheritRatio = Math.min(
+    DISPATCH_MAX_LUCK_INHERIT_RATIO,
+    Number((DISPATCH_BASE_LUCK_INHERIT_RATIO + lvLuckBonus + starLuckBonus + prefLuckBonus + shinyLuckBonus).toFixed(4)),
+  );
+  const inheritedLuck = Math.floor(Math.max(0, Number(params.playerTotalLuck) || 0) * luckInheritRatio);
+  return {
+    castIntervalSec,
+    totalCasts,
+    luckInheritRatio,
+    luckInheritPct: Math.round(luckInheritRatio * 1000) / 10,
+    inheritedLuck,
+  };
+}
+
+const DISPATCH_RARITY_BASE_KG: Record<string, number> = {
+  common: 0.8,
+  uncommon: 1.8,
+  fine: 3.5,
+  rare: 7.5,
+  epic: 18.0,
+  legendary: 45.0,
+  mythic: 110.0,
+  exotic: 260.0,
+  arcane: 600.0,
+};
+
+const DISPATCH_RARITY_RANK: Record<string, number> = Object.fromEntries(
+  RARITY_ORDER.map((r, idx) => [r, idx]),
+);
+
+export interface DispatchSimulatedTrophy {
+  fishId: string;
+  fishName: string;
+  rarity: string;
+  weightGrams: number;
+  tier: 'trophy' | 'legendary_trophy';
+  count: number;
+}
+
+export interface DispatchFishingSimulationResult {
+  totalCasts: number;
+  fishAgg: Map<string, { fish: any; qty: number; isNewDiscovery: boolean; isMasteryNeed: boolean }>;
+  rarityCounts: Record<string, number>;
+  trophiesFound: DispatchSimulatedTrophy[];
+}
+
+export function simulateDispatchFishing(params: {
+  totalCasts: number;
+  inheritedLuck: number;
+  biomeFish: Array<{ id: string; name: string; rarity: string; imagePath?: string | null }>;
+  discoveredFishIds: Set<string>;
+  neededMasteryFishIds: Set<string>;
+  masteryHunterPct: number;
+  biomeOrderIndex: number;
+  weightMult: number;
+  trophyRateMult: number;
+  rng?: () => number;
+}): DispatchFishingSimulationResult {
+  const rng = params.rng ?? Math.random;
+  const totalCasts = Math.max(0, Math.floor(params.totalCasts));
+  const fishAgg = new Map<string, { fish: any; qty: number; isNewDiscovery: boolean; isMasteryNeed: boolean }>();
+  const rarityCounts: Record<string, number> = {};
+  const trophyMap = new Map<string, DispatchSimulatedTrophy>();
+
+  if (totalCasts <= 0 || params.biomeFish.length === 0) {
+    return { totalCasts, fishAgg, rarityCounts, trophiesFound: [] };
+  }
+
+  const catchupMult = 1 + 1.0 + Math.max(0, Number(params.masteryHunterPct) || 0) / 100;
+  const fishByRarity = new Map<string, Array<{ fish: any; cumWeight: number }>>();
+  const totalWeightByRarity = new Map<string, number>();
+
+  for (const f of params.biomeFish) {
+    const r = String(f.rarity);
+    const w = (params.neededMasteryFishIds.has(f.id) || !params.discoveredFishIds.has(f.id)) ? catchupMult : 1;
+    const prevTotal = totalWeightByRarity.get(r) ?? 0;
+    const nextTotal = prevTotal + w;
+    totalWeightByRarity.set(r, nextTotal);
+    const bucket = fishByRarity.get(r) ?? [];
+    bucket.push({ fish: f, cumWeight: nextTotal });
+    fishByRarity.set(r, bucket);
+  }
+
+  const rawProbs = fishRarityProbabilities({
+    minRarityIndex: 0,
+    maxRarityIndex: RARITY_ORDER.length - 1,
+    selectedLuck: Math.max(0, params.inheritedLuck),
+    baitLuck: 0,
+  }).filter((entry) => (fishByRarity.get(entry.rarity)?.length ?? 0) > 0);
+
+  const probSum = rawProbs.reduce((sum, entry) => sum + entry.probability, 0);
+  if (probSum <= 0) {
+    return { totalCasts, fishAgg, rarityCounts, trophiesFound: [] };
+  }
+
+  const rarityCum: Array<{ rarity: string; cumProb: number }> = [];
+  let accProb = 0;
+  for (const entry of rawProbs) {
+    accProb += entry.probability / probSum;
+    rarityCum.push({ rarity: entry.rarity, cumProb: accProb });
+  }
+  rarityCum[rarityCum.length - 1]!.cumProb = 1;
+
+  // 巡游巨物概率（按亲钓的 DISPATCH_TROPHY_EFFICIENCY = 0.5 折算）
+  const effRateMult = Math.max(0.1, Math.min(10, Number(params.trophyRateMult || 1) * DISPATCH_TROPHY_EFFICIENCY));
+  const legendaryProb = 0.00005 * effRateMult;
+  const trophyProb = legendaryProb + 0.001 * effRateMult;
+  const weightScale = (1 + Math.max(0, Number(params.biomeOrderIndex) || 0) * 0.28) * Math.max(0.5, Number(params.weightMult) || 1);
+
+  for (let i = 0; i < totalCasts; i += 1) {
+    const rr = rng();
+    let rarity = rarityCum[rarityCum.length - 1]!.rarity;
+    for (let k = 0; k < rarityCum.length; k += 1) {
+      if (rr <= rarityCum[k]!.cumProb) {
+        rarity = rarityCum[k]!.rarity;
+        break;
+      }
+    }
+
+    const bucket = fishByRarity.get(rarity)!;
+    const bw = totalWeightByRarity.get(rarity)!;
+    const fr = rng() * bw;
+    let picked = bucket[bucket.length - 1]!.fish;
+    for (let k = 0; k < bucket.length; k += 1) {
+      if (fr <= bucket[k]!.cumWeight) {
+        picked = bucket[k]!.fish;
+        break;
+      }
+    }
+
+    rarityCounts[rarity] = (rarityCounts[rarity] ?? 0) + 1;
+    const prev = fishAgg.get(picked.id);
+    if (prev) {
+      prev.qty += 1;
+    } else {
+      fishAgg.set(picked.id, {
+        fish: picked,
+        qty: 1,
+        isNewDiscovery: !params.discoveredFishIds.has(picked.id),
+        isMasteryNeed: params.neededMasteryFishIds.has(picked.id),
+      });
+    }
+
+    // 轻量化巨物判定：仅对命中的巨物/传奇巨物计算体重并汇总
+    const tr = rng();
+    if (tr < trophyProb) {
+      const isLegend = tr < legendaryProb;
+      const tier: 'trophy' | 'legendary_trophy' = isLegend ? 'legendary_trophy' : 'trophy';
+      const u = rng();
+      const mult = isLegend ? (1.8 + 0.4 * u * u) : (1.5 + 0.29 * u);
+      const baseKg = DISPATCH_RARITY_BASE_KG[rarity] ?? 2.0;
+      const weightGrams = Math.max(50, Math.round(baseKg * weightScale * mult * 1000));
+      const prevTrophy = trophyMap.get(picked.id);
+      if (!prevTrophy) {
+        trophyMap.set(picked.id, {
+          fishId: picked.id,
+          fishName: picked.name,
+          rarity,
+          weightGrams,
+          tier,
+          count: 1,
+        });
+      } else {
+        prevTrophy.count += 1;
+        if (weightGrams > prevTrophy.weightGrams) prevTrophy.weightGrams = weightGrams;
+        if (tier === 'legendary_trophy') prevTrophy.tier = 'legendary_trophy';
+      }
+    }
+  }
+
+  return {
+    totalCasts,
+    fishAgg,
+    rarityCounts,
+    trophiesFound: Array.from(trophyMap.values()).sort(
+      (a, b) => (DISPATCH_RARITY_RANK[b.rarity] ?? 0) - (DISPATCH_RARITY_RANK[a.rarity] ?? 0) || b.weightGrams - a.weightGrams,
+    ),
+  };
+}
 
 export const DISPATCH_DURATION_MAP = new Map<number, DispatchDurationConfig>(
   DISPATCH_DURATIONS.map((d) => [d.hours, d]),
@@ -674,13 +905,20 @@ export async function loadPlayerPhantomRuntimeTx(tx: any, playerId: string) {
     )))[0] ?? null;
   }
   const trophyResonance: TrophyResonanceSummary = computeTrophyResonance(trophySpeciesCount);
+  const discoveredCombos = Number(variantState.totalDiscoveredCombos ?? 0);
+  const variantFishpediaBonuses: VariantFishpediaBonusSummary = await loadPlayerVariantFishpediaBonuses(
+    playerId,
+    tx,
+    discoveredCombos,
+  );
   return {
     variantState,
     spiritState,
     companion,
     companionModifiers: computeCompanionModifiers(companion),
     trophyResonance,
-    hardPity: computeEffectiveVariantHardPity(Number(variantState.totalDiscoveredCombos ?? 0)),
+    variantFishpediaBonuses,
+    hardPity: computeEffectiveVariantHardPity(discoveredCombos),
   };
 }
 
@@ -1366,7 +1604,11 @@ export async function startSpiritDispatch(
 
 export async function claimSpiritDispatch(playerId: string, dispatchId: string) {
   await ensurePhantomTideTables();
-  return withPlayerLock(playerId, async (tx) => {
+  await ensureTrophyFishTables();
+  const playerCtx = await loadPlayerContext(playerId);
+  const playerTotalLuck = Math.max(0, Number(playerCtx.stats.total.luck ?? 0));
+
+  const rewardSummary = await withPlayerLock(playerId, async (tx) => {
     const now = new Date();
     const today = chinaDateString(now);
 
@@ -1416,71 +1658,40 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
     const isPreferredBiome = species.preferredBiomes.includes(dispatch.biomeId);
     const lvScale = 1 + (Math.max(1, spirit.level) - 1) * 0.008 + spirit.stars * 0.06;
 
-    // 1. Smart catch-up normal fish sampling (biases toward incomplete mastery & undiscovered fishpedia!)
-    const discoveredFishIds = new Set(invRows.filter((r: any) => Number(r.totalCaught ?? 0) > 0).map((r: any) => r.fishId));
-    const completedTargetIds = new Set(masteryProgress.filter((p: any) => Number(p.completedLevel ?? 0) >= 1).map((p: any) => p.targetId));
-    const neededMasteryFishIds = new Set(
-      masteryTargets.filter((t: any) => !completedTargetIds.has(t.id)).map((t: any) => t.fishId),
+    // 1. 拟真时间垂钓：不吃力量（每杆固定 1 条鱼）、继承人物部分运气、无主号保底/奥秘指引、不产经验/直接金币/宝箱/装备
+    const discoveredFishIds = new Set<string>(invRows.filter((r: any) => Number(r.totalCaught ?? 0) > 0).map((r: any) => String(r.fishId)));
+    const completedTargetIds = new Set<string>(masteryProgress.filter((p: any) => Number(p.completedLevel ?? 0) >= 1).map((p: any) => String(p.targetId)));
+    const neededMasteryFishIds = new Set<string>(
+      masteryTargets.filter((t: any) => !completedTargetIds.has(String(t.id))).map((t: any) => String(t.fishId)),
     );
 
     const masteryHunterPct = getTraitValue(spirit.traits, 'mastery_hunter') + (species.id === 'glaze_otter' ? 25 : 0);
-    const catchupMult = 1 + 1.0 + masteryHunterPct / 100; // default 2x weight for mastery/fishpedia gaps
+    const trophySpeciesCount = await loadPlayerTrophySpeciesCount(playerId, tx);
+    const trophyResonance = computeTrophyResonance(trophySpeciesCount);
+    const spiritMods = computeCompanionModifiers(spirit);
+    const biomeOrderIndex = Number(biome?.orderIndex ?? 1);
 
-    const baseRarityWeight: Record<string, number> = {
-      common: 42,
-      uncommon: 30,
-      fine: 18,
-      rare: 10,
-      epic: 5,
-      legendary: spirit.level >= 20 ? 1.5 : 0.4,
-      mythic: spirit.level >= 40 ? 0.35 : 0,
-      exotic: 0,
-      arcane: 0,
-    };
+    const fishingProfile = computeDispatchFishingProfile({
+      durationHours: dispatch.durationHours,
+      level: spirit.level,
+      stars: spirit.stars,
+      isShiny: Boolean(spirit.isShiny),
+      isPreferredBiome,
+      playerTotalLuck,
+    });
 
-    const weightedFish = biomeFish
-      .map((f: any) => {
-        let w = baseRarityWeight[f.rarity] ?? 0;
-        if (w <= 0) return { fish: f, w: 0 };
-        if (neededMasteryFishIds.has(f.id) || !discoveredFishIds.has(f.id)) {
-          w *= catchupMult;
-        }
-        return { fish: f, w };
-      })
-      .filter((x: any) => x.w > 0);
-
-    const fishCount = Math.round(
-      (durCfg.fishMin + Math.random() * (durCfg.fishMax - durCfg.fishMin)) *
-      (isPreferredBiome ? 1.2 : 1) *
-      (1 + Math.min(0.4, (spirit.level - 1) * 0.005 + spirit.stars * 0.03)),
-    );
-
-    const fishAgg = new Map<string, { fish: typeof schema.fish.$inferSelect; qty: number; isNewDiscovery: boolean; isMasteryNeed: boolean }>();
-    const totalW = weightedFish.reduce((s: number, x: any) => s + x.w, 0);
-    if (totalW > 0) {
-      for (let i = 0; i < fishCount; i += 1) {
-        let roll = Math.random() * totalW;
-        let picked = weightedFish[weightedFish.length - 1]!.fish;
-        for (const entry of weightedFish) {
-          roll -= entry.w;
-          if (roll <= 0) {
-            picked = entry.fish;
-            break;
-          }
-        }
-        const prev = fishAgg.get(picked.id);
-        if (prev) {
-          prev.qty += 1;
-        } else {
-          fishAgg.set(picked.id, {
-            fish: picked,
-            qty: 1,
-            isNewDiscovery: !discoveredFishIds.has(picked.id),
-            isMasteryNeed: neededMasteryFishIds.has(picked.id),
-          });
-        }
-      }
-    }
+    const sim = simulateDispatchFishing({
+      totalCasts: fishingProfile.totalCasts,
+      inheritedLuck: fishingProfile.inheritedLuck,
+      biomeFish,
+      discoveredFishIds,
+      neededMasteryFishIds,
+      masteryHunterPct,
+      biomeOrderIndex,
+      weightMult: spiritMods.weightMult,
+      trophyRateMult: spiritMods.trophyRateMult * trophyResonance.trophyRateMult,
+    });
+    const fishAgg = sim.fishAgg;
 
     if (fishAgg.size > 0) {
       const insertRows = Array.from(fishAgg.values()).map((entry) => ({
@@ -1501,10 +1712,27 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
       });
     }
 
+    // 静默更新个人巨物最佳记录（仅助推生态图鉴羁绊二阶，不占世界纪录、不发全服通告）
+    if (sim.trophiesFound.length > 0) {
+      for (const tr of sim.trophiesFound) {
+        await tx.execute(sql`
+          INSERT INTO trophy_fish_player_bests (player_id, fish_id, biome_id, weight_grams, tier, trophy_count, caught_at)
+          VALUES (${playerId}::uuid, ${tr.fishId}, ${dispatch.biomeId}, ${tr.weightGrams}, ${tr.tier}, ${tr.count}, NOW())
+          ON CONFLICT (player_id, fish_id) DO UPDATE SET
+            weight_grams = GREATEST(trophy_fish_player_bests.weight_grams, EXCLUDED.weight_grams),
+            tier = CASE
+              WHEN EXCLUDED.tier = 'legendary_trophy' OR trophy_fish_player_bests.tier = 'legendary_trophy' THEN 'legendary_trophy'
+              WHEN EXCLUDED.tier = 'trophy' OR trophy_fish_player_bests.tier = 'trophy' THEN 'trophy'
+              WHEN EXCLUDED.tier = 'plump' OR trophy_fish_player_bests.tier = 'plump' THEN 'plump'
+              ELSE trophy_fish_player_bests.tier
+            END,
+            caught_at = CASE WHEN EXCLUDED.weight_grams > trophy_fish_player_bests.weight_grams THEN NOW() ELSE trophy_fish_player_bests.caught_at END,
+            trophy_count = trophy_fish_player_bests.trophy_count + EXCLUDED.trophy_count
+        `);
+      }
+    }
+
     // 2. Variant fish discovery rolls (core 5+3 + Trophy bridge!)
-    const trophySpeciesCount = await loadPlayerTrophySpeciesCount(playerId, tx);
-    const trophyResonance = computeTrophyResonance(trophySpeciesCount);
-    const spiritMods = computeCompanionModifiers(spirit);
     const extraVariantRolls =
       species.id === 'void_wyrmling' && DEEP_DISPATCH_BIOMES.has(dispatch.biomeId) ? 1 : 0;
     const totalVariantRolls = durCfg.variantRolls + extraVariantRolls;
@@ -1527,7 +1755,6 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
     variantWeights[species.affinityVariant] += 50;
 
     const variantFound: PendingVariantCatch[] = [];
-    const biomeOrderIndex = Number(biome?.orderIndex ?? 1);
     const variantPool = biomeFish.filter((f: any) => f.rarity !== 'arcane' || Math.random() < 0.08);
     if (variantPool.length > 0) {
       for (let r = 0; r < totalVariantRolls; r += 1) {
@@ -1584,6 +1811,30 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
         nextElixirVariantType: (vState.elixirVariantType as VariantTypeId | null) ?? null,
         now,
       });
+      const { refreshAquariumBonusesIfFishDisplayedTx } = await import('./aquarium.js');
+      await refreshAquariumBonusesIfFishDisplayedTx(tx, playerId, variantFound.map((v) => v.fishId));
+      // 巡游发现的异色鱼若对应鱼种尚未在普通图鉴点亮，同步记录 1 条 total_caught 助推图鉴与羁绊一阶
+      const variantDiscoveryIds = Array.from(new Set(
+        variantFound.map((v) => v.fishId).filter((fid) => !discoveredFishIds.has(fid) && !fishAgg.has(fid)),
+      ));
+      if (variantDiscoveryIds.length > 0) {
+        await tx.insert(schema.playerInventoryFish).values(
+          variantDiscoveryIds.map((fishId) => ({
+            playerId,
+            fishId,
+            quantity: 0,
+            totalCaught: 1,
+            firstCaughtAt: now,
+            lastCaughtAt: now,
+          })),
+        ).onConflictDoUpdate({
+          target: [schema.playerInventoryFish.playerId, schema.playerInventoryFish.fishId],
+          set: {
+            totalCaught: sql`GREATEST(${schema.playerInventoryFish.totalCaught}, 1)`,
+            lastCaughtAt: sql`GREATEST(${schema.playerInventoryFish.lastCaughtAt}, excluded.last_caught_at)`,
+          },
+        });
+      }
     }
 
     // 3. Spirit growth materials & rare extras
@@ -1636,9 +1887,14 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
       biomeName: biome?.name ?? dispatch.biomeId,
       spiritName: spirit.nickname || species.name,
       isPreferredBiome,
+      totalCasts: fishingProfile.totalCasts,
+      castIntervalSec: fishingProfile.castIntervalSec,
+      inheritedLuck: fishingProfile.inheritedLuck,
+      luckInheritPct: fishingProfile.luckInheritPct,
+      rarityCounts: sim.rarityCounts,
       totalFishCount: Array.from(fishAgg.values()).reduce((s, x) => s + x.qty, 0),
       fishCaught: Array.from(fishAgg.values())
-        .sort((a, b) => b.qty - a.qty)
+        .sort((a, b) => (DISPATCH_RARITY_RANK[b.fish.rarity] ?? 0) - (DISPATCH_RARITY_RANK[a.fish.rarity] ?? 0) || b.qty - a.qty)
         .map((x) => ({
           fishId: x.fish.id,
           name: x.fish.name,
@@ -1648,6 +1904,7 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
           isNewDiscovery: x.isNewDiscovery,
           isMasteryNeed: x.isMasteryNeed,
         })),
+      trophiesFound: sim.trophiesFound,
       variantFishFound: variantFound.map((v) => ({
         fishId: v.fishId,
         name: v.fishName,
@@ -1677,6 +1934,9 @@ export async function claimSpiritDispatch(playerId: string, dispatchId: string) 
 
     return rewardSummary;
   });
+
+  invalidatePlayerBondCache(playerId);
+  return rewardSummary;
 }
 
 export async function getPhantomTideOverview(playerId: string) {
@@ -1698,6 +1958,8 @@ export async function getPhantomTideOverview(playerId: string) {
     totalFishCountRow,
     trophySpeciesCount,
     trophyBiomeCounts,
+    grandSlamFishIds,
+    playerCtx,
   ] = await Promise.all([
     db.select({ totalCasts: schema.players.totalCasts, currentBiomeId: schema.players.currentBiomeId })
       .from(schema.players).where(eq(schema.players.id, playerId)),
@@ -1726,16 +1988,24 @@ export async function getPhantomTideOverview(playerId: string) {
       WHERE player_id = ${playerId}::uuid AND tier IN ('trophy', 'legendary_trophy')
       GROUP BY biome_id
     `).catch(() => ({ rows: [] })),
+    loadPlayerGrandSlamFishIds(playerId, db),
+    loadPlayerContext(playerId).catch(() => null),
   ]);
+  const playerTotalLuck = Math.max(0, Number(playerCtx?.stats?.total?.luck ?? 0));
 
   const discoveredCombos = Number(vState.totalDiscoveredCombos ?? 0);
+  const grandSlamCount = grandSlamFishIds.size;
   const totalFishSpecies = Number((totalFishCountRow as any)?.rows?.[0]?.cnt ?? 1122);
   const hardPity = computeEffectiveVariantHardPity(discoveredCombos);
   const unlockedDispatchSlots = computeUnlockedDispatchSlots(discoveredCombos);
   const claimedSet = new Set<string>(Array.isArray(vState.claimedMilestones) ? vState.claimedMilestones : []);
-  const claimableMilestones = VARIANT_MILESTONES.filter(
+  const claimableComboMilestones = VARIANT_MILESTONES.filter(
     (m) => discoveredCombos >= m.requiredCombos && !claimedSet.has(m.id),
   ).length;
+  const claimableGrandSlamMilestones = VARIANT_GRAND_SLAM_MILESTONES.filter(
+    (m) => grandSlamCount >= m.requiredGrandSlams && !claimedSet.has(m.id),
+  ).length;
+  const claimableMilestones = claimableComboMilestones + claimableGrandSlamMilestones;
 
   const spiritBySpecies = new Map(spirits.map((s) => [s.speciesId, s]));
   const spiritById = new Map(spirits.map((s) => [s.id, s]));
@@ -1849,6 +2119,8 @@ export async function getPhantomTideOverview(playerId: string) {
       totalPossibleCombos: totalFishSpecies * VARIANT_TYPES.length,
       discoveredSpecies: Number(vState.totalDiscoveredSpecies ?? 0),
       totalSpecies: totalFishSpecies,
+      grandSlamCount,
+      bonuses: computeVariantFishpediaBonuses(discoveredCombos, grandSlamCount),
       dryCasts: Number(vState.dryCasts ?? 0),
       hardPity,
       pityReductionPct: computeVariantPityReductionPct(discoveredCombos),
@@ -1859,11 +2131,17 @@ export async function getPhantomTideOverview(playerId: string) {
         ? (VARIANT_TYPE_MAP.get(vState.elixirVariantType as VariantTypeId)?.shortName ?? vState.elixirVariantType)
         : null,
       claimableMilestones,
+      claimableGrandSlamMilestones,
       types: VARIANT_TYPES,
       milestones: VARIANT_MILESTONES.map((m) => ({
         ...m,
         claimed: claimedSet.has(m.id),
         canClaim: discoveredCombos >= m.requiredCombos && !claimedSet.has(m.id),
+      })),
+      grandSlamMilestones: VARIANT_GRAND_SLAM_MILESTONES.map((m) => ({
+        ...m,
+        claimed: claimedSet.has(m.id),
+        canClaim: grandSlamCount >= m.requiredGrandSlams && !claimedSet.has(m.id),
       })),
     },
     spirits: {
@@ -1910,6 +2188,7 @@ export async function getPhantomTideOverview(playerId: string) {
       readyCount: readyDispatchesCount,
       durations: DISPATCH_DURATIONS,
       rationGoldPerPoint: RATION_GOLD_PER_POINT,
+      playerTotalLuck,
       active: formattedDispatches,
       unlockedBiomes: allBiomes
         .filter((b) => unlockedBiomeSet.has(b.id))

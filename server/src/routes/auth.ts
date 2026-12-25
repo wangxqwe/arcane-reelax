@@ -4,6 +4,7 @@ import argon2 from 'argon2';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
 import { eq, sql } from 'drizzle-orm';
+import { LEVEL_EXP_FORMULA } from '../constants.js';
 import { AppError } from '../util/errors.js';
 import { SESSION_COOKIE, requireAuth, requireAuthOrNull } from '../services/auth.js';
 import { USER_AGREEMENT_VERSION } from '../constants.js';
@@ -401,7 +402,7 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
       nickname: player.nickname,
       level: player.level,
       experience: player.experience,
-      experienceToNextLevel: nextLevelExp(player.level),
+      experienceToNextLevel: nextLevelExp(player.level, context.reincarnation.round),
       gold: player.gold,
       goldPenaltyTotal: player.goldPenaltyTotal,
       acknowledgedGoldPenaltyTotal: player.acknowledgedGoldPenaltyTotal,
@@ -454,6 +455,6 @@ export async function buildSession(player: typeof schema.players.$inferSelect) {
   };
 }
 
-export function nextLevelExp(level: number): number {
-  return Math.floor(100 + 29.0908424 * Math.pow(level, 1.5614014));
+export function nextLevelExp(level: number, reincarnationRound = 0): number {
+  return LEVEL_EXP_FORMULA(level, reincarnationRound);
 }

@@ -391,6 +391,10 @@ const SETTINGS_DEFAULTS = {
   'game.levelProgression': {
     statPointsPerLevel: 3,
   },
+  'game.hiddenRates': {
+    xpMultiplier: 1,
+    goldMultiplier: 1,
+  },
 };
 
 export function AdminSettingsTab({ toast }: { toast: Toast }) {
@@ -400,6 +404,8 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
   const [sameIpTrade, setSameIpTrade] = useState<any>(SETTINGS_DEFAULTS['security.sameIpTrade']);
   const [sameIpWhitelistText, setSameIpWhitelistText] = useState('');
   const [levelStatPtsInput, setLevelStatPtsInput] = useState<string>('3');
+  const [hiddenXpMultInput, setHiddenXpMultInput] = useState<string>('1');
+  const [hiddenGoldMultInput, setHiddenGoldMultInput] = useState<string>('1');
   const [appVersionInput, setAppVersionInput] = useState<string>('0.26.1');
   const [savedAppVersion, setSavedAppVersion] = useState<string>('0.26.1');
   const [qqEnabled, setQqEnabled] = useState(true);
@@ -464,6 +470,9 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
     setSameIpWhitelistText(Array.isArray(mergedSameIp.whitelistIps) ? mergedSameIp.whitelistIps.join('\n') : '');
     const mergedLp = { ...SETTINGS_DEFAULTS['game.levelProgression'], ...(map.get('game.levelProgression') as object || {}) };
     setLevelStatPtsInput(String(mergedLp.statPointsPerLevel ?? 3));
+    const mergedHidden = { ...SETTINGS_DEFAULTS['game.hiddenRates'], ...(map.get('game.hiddenRates') as object || {}) };
+    setHiddenXpMultInput(String(mergedHidden.xpMultiplier ?? 1));
+    setHiddenGoldMultInput(String(mergedHidden.goldMultiplier ?? 1));
   }, [data]);
   const saveStructured = async (key: keyof typeof SETTINGS_DEFAULTS, value: unknown) => {
     try {
@@ -506,6 +515,62 @@ export function AdminSettingsTab({ toast }: { toast: Toast }) {
               saveStructured('game.levelProgression', { statPointsPerLevel: val });
             }}
           >保存属性点配置</button>
+        </div>
+      </section>
+      <section className="admin-panel">
+        <h3>隐藏全服倍率配置（前端不可见）</h3>
+        <p className="admin-muted" style={{ marginBottom: 8 }}>
+          仅在服务端钓鱼结算（在线与离线）时静默生效，不会显示在玩家前端的活跃增益、经验倍率详情或金币倍率详情中。范围 0.1–100（1 为原倍率，1.5 表示 +50%，0.8 表示 -20%），保存后约 10 秒内全节点生效。
+        </p>
+        <div className="admin-toolbar" style={{ flexWrap: 'wrap', gap: 12 }}>
+          <label>隐藏经验倍率
+            <input
+              type="number"
+              min={0.1}
+              max={100}
+              step={0.05}
+              style={{ width: 108 }}
+              value={hiddenXpMultInput}
+              onChange={(e) => setHiddenXpMultInput(e.target.value)}
+            />
+          </label>
+          <label>隐藏金币倍率
+            <input
+              type="number"
+              min={0.1}
+              max={100}
+              step={0.05}
+              style={{ width: 108 }}
+              value={hiddenGoldMultInput}
+              onChange={(e) => setHiddenGoldMultInput(e.target.value)}
+            />
+          </label>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => {
+              const xpVal = Number(hiddenXpMultInput.trim());
+              const goldVal = Number(hiddenGoldMultInput.trim());
+              if (!Number.isFinite(xpVal) || xpVal < 0.1 || xpVal > 100 || !Number.isFinite(goldVal) || goldVal < 0.1 || goldVal > 100) {
+                toast('请输入 0.1–100 之间的有效倍率');
+                return;
+              }
+              const nextXp = Math.round(xpVal * 10000) / 10000;
+              const nextGold = Math.round(goldVal * 10000) / 10000;
+              setHiddenXpMultInput(String(nextXp));
+              setHiddenGoldMultInput(String(nextGold));
+              saveStructured('game.hiddenRates', { xpMultiplier: nextXp, goldMultiplier: nextGold });
+            }}
+          >保存隐藏倍率</button>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => {
+              setHiddenXpMultInput('1');
+              setHiddenGoldMultInput('1');
+              saveStructured('game.hiddenRates', { xpMultiplier: 1, goldMultiplier: 1 });
+            }}
+          >恢复默认 (×1)</button>
         </div>
       </section>
       <section className="admin-panel">

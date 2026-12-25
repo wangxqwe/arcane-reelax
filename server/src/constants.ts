@@ -43,7 +43,23 @@ export const MARKET_CONFIG = {
 
 export const ARCANE_CHEST_HARD_PITY = 1500;
 
-export const LEVEL_EXP_FORMULA = (level: number) => Math.floor(100 + 29.0908424 * Math.pow(level, 1.5614014));
+export const LEVEL_BAND_EXP_MULTIPLIER = (level: number) => {
+  if (level >= 18000) return 5;
+  if (level >= 17000) return 3;
+  if (level >= 16000) return 2;
+  return 1;
+};
+
+export const REINCARNATION_EXP_DIFFICULTY_MULTIPLIER = (reincarnationRound: number) => {
+  const r = Math.max(0, Math.floor(Number(reincarnationRound) || 0));
+  if (r <= 0) return 1;
+  return Number((1 + 0.25 * r).toFixed(2));
+};
+
+export const LEVEL_EXP_FORMULA = (level: number, reincarnationRound = 0) => {
+  const base = Math.floor(100 + 29.0908424 * Math.pow(level, 1.5614014));
+  return Math.floor(base * LEVEL_BAND_EXP_MULTIPLIER(level) * REINCARNATION_EXP_DIFFICULTY_MULTIPLIER(reincarnationRound));
+};
 
 export const STAT_COST_PER_POINT = 10000; // gold per stat point
 export const STAT_RESET_COST = 10000;

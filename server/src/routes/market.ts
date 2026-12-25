@@ -1113,7 +1113,7 @@ async function marketPlayer(playerId: string) {
     nickname: player.nickname,
     level: player.level,
     experience: player.experience,
-    experienceToNextLevel: nextLevelExp(player.level),
+    experienceToNextLevel: nextLevelExp(player.level, context.reincarnation.round),
     gold: player.gold,
     goldPenaltyTotal: player.goldPenaltyTotal,
     acknowledgedGoldPenaltyTotal: player.acknowledgedGoldPenaltyTotal,

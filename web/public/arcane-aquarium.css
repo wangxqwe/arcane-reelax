@@ -29,7 +29,7 @@
   filter: hue-rotate(278deg) contrast(1.24) saturate(1.5) brightness(0.96) drop-shadow(0 0 8px rgba(168, 85, 247, 0.96));
 }
 .aq-fish-img--rift {
-  filter: hue-rotate(265deg) saturate(1.42) brightness(1.08) drop-shadow(0 0 9px rgba(192, 132, 252, 0.95));
+  filter: drop-shadow(0 3px 5px #08052999) drop-shadow(0 0 6px #cc9fff99);
 }
 .aq-fish-img--normal {
   filter: drop-shadow(0 4px 8px rgba(2, 12, 28, 0.55));
@@ -476,41 +476,71 @@
 
 /* 6 Underwater Themes */
 .aq-theme--coral_sunlight {
+  --aquascape: url('/illustrations/explore/coral_sunlight.webp');
   background:
     radial-gradient(ellipse 85% 45% at 50% -5%, rgba(125, 211, 252, 0.55), transparent 72%),
     linear-gradient(180deg, #0ea5e9 0%, #0369a1 32%, #0c4a6e 72%, #082f49 100%);
 }
 .aq-theme--starlight_sanctuary {
+  --aquascape: url('/illustrations/explore/starlight_sanctuary.webp');
   background:
     radial-gradient(ellipse 90% 50% at 30% 0%, rgba(96, 165, 250, 0.42), transparent 65%),
     radial-gradient(ellipse 70% 45% at 75% 10%, rgba(129, 140, 248, 0.36), transparent 68%),
     linear-gradient(180deg, #0f172a 0%, #1e3a8a 38%, #172554 76%, #070d1f 100%);
 }
 .aq-theme--glaze_rainforest {
+  --aquascape: url('/illustrations/explore/glaze_rainforest.webp');
   background:
     radial-gradient(ellipse 80% 48% at 50% 0%, rgba(232, 121, 249, 0.34), transparent 70%),
     radial-gradient(ellipse 70% 55% at 15% 85%, rgba(45, 212, 191, 0.28), transparent 65%),
     linear-gradient(180deg, #3b0764 0%, #4c1d95 32%, #134e4a 75%, #042f2e 100%);
 }
 .aq-theme--gilded_palace {
+  --aquascape: url('/illustrations/explore/gilded_palace.webp');
   background:
     radial-gradient(ellipse 80% 45% at 50% -5%, rgba(251, 191, 36, 0.42), transparent 68%),
     linear-gradient(180deg, #134e4a 0%, #115e59 28%, #1e3a3a 64%, #271a0c 100%);
 }
 .aq-theme--ember_abyss {
+  --aquascape: url('/illustrations/explore/ember_abyss.webp');
   background:
     radial-gradient(ellipse 80% 45% at 50% 100%, rgba(251, 113, 133, 0.45), transparent 68%),
     radial-gradient(ellipse 60% 35% at 30% 95%, rgba(245, 158, 11, 0.35), transparent 65%),
     linear-gradient(180deg, #1c1018 0%, #3b0d1f 42%, #450a0a 78%, #1a0505 100%);
 }
 .aq-theme--void_starfield {
+  --aquascape: url('/illustrations/explore/void_starfield.webp');
   background:
     radial-gradient(ellipse 75% 45% at 50% 10%, rgba(168, 85, 247, 0.42), transparent 68%),
     radial-gradient(ellipse 65% 45% at 80% 80%, rgba(56, 189, 248, 0.24), transparent 65%),
     linear-gradient(180deg, #090314 0%, #1e1038 40%, #2e1065 76%, #05020d 100%);
 }
 
-/* Water surface shimmer & seafloor silhouette */
+/* Let the existing gradients show through until the selected scene loads. */
+.aq-stage::before, .aq-theme-swatch::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(#00122d63, transparent 32%, #01193229 70%, #01102777), var(--aquascape) center / cover no-repeat;
+}
+.aq-stage, .aq-theme-swatch { isolation: isolate; }
+.aq-theme-swatch::before {
+  background: linear-gradient(transparent 42%, #020f26e8), var(--aquascape) center / cover no-repeat;
+}
+.aq-stage-empty {
+  background: radial-gradient(ellipse, #03142aa3, #03142a69 45%, transparent 80%);
+  text-shadow: 0 1px 4px #000c;
+}
+.aq-stage-empty > img { border-radius: 50%; box-shadow: 0 0 20px #77ecff87; }
+.aq-stage-empty button { text-shadow: none; }
+/* Preserve the scenery on both sides of narrow tanks. */
+@media (max-width: 700px) {
+  .aq-stage::before { background-size: cover, 133% 100%; }
+  .aq-stage.is-zen::before { background-size: cover, 155% 100%; }
+}
+
+/* Water surface shimmer and floor shading */
 .aq-stage-surface {
   position: absolute;
   top: 0;
@@ -534,12 +564,6 @@
   height: 52px;
   background: linear-gradient(180deg, transparent, rgba(2, 6, 23, 0.65));
   pointer-events: none;
-}
-.aq-stage-floor svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-  opacity: 0.42;
 }
 .aq-stage-canvas {
   position: absolute;
@@ -754,7 +778,7 @@
   margin: 0;
   font-size: 13.5px;
   max-width: 380px;
-  color: rgba(224, 242, 254, 0.9);
+  color: #f2fbff;
 }
 
 /* Selected Fish Glass Inspector */
@@ -1156,7 +1180,9 @@
   border-color: rgba(148, 163, 184, 0.2);
 }
 .aq-theme-swatch {
-  height: 52px;
+  height: auto;
+  aspect-ratio: 3 / 1;
+  min-height: 84px;
   border-radius: 9px;
   border: 1px solid rgba(255, 255, 255, 0.25);
   position: relative;

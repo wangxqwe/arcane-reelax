@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { REINCARNATION_EXP_DIFFICULTY_MULTIPLIER } from '../constants.js';
 import { grantPlayerBuff } from '../services/buffs.js';
 import { reincarnationConfigVersion, reincarnationEffectiveLevel, reincarnationLevelPoints, reincarnationTalentCost, validateReincarnationRanks } from '../services/reincarnationTalents.js';
 import { ensureMagicStoneTx } from '../services/magicStone.js';
@@ -824,6 +825,8 @@ async function reincarnationState(playerId: string, conn: typeof db = db, hydrat
     levelShortfall: Math.max(0, 15000 - level),
     goldShortfall: Math.max(0, goldCost - current.gold),
     eligible: level >= 15000 && current.gold >= goldCost,
+    currentExpDifficultyMultiplier: REINCARNATION_EXP_DIFFICULTY_MULTIPLIER(round),
+    nextExpDifficultyMultiplier: REINCARNATION_EXP_DIFFICULTY_MULTIPLIER(round + 1),
   };
   const session = hydrate ? await buildSession(current) : null;
   if (session) session.player.reincarnation = {
@@ -833,6 +836,7 @@ async function reincarnationState(playerId: string, conn: typeof db = db, hydrat
   } as any;
   return {
     round,
+    expDifficultyMultiplier: REINCARNATION_EXP_DIFFICULTY_MULTIPLIER(round),
     arcaneFish: roundArcaneFish,
     lifetimeArcaneFish,
     totalPoints: setting.totalPoints,

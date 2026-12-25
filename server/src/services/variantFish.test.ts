@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeEffectiveVariantHardPity,
+  computeFourHueGrandSlamFishIds,
   computeTrophyResonance,
   computeUnlockedDispatchSlots,
+  computeVariantFishpediaBonuses,
   computeVariantPityReductionPct,
   computeVariantSoftPityMultiplier,
   computeVariantWeights,
+  FOUR_HUE_GRAND_SLAM_GLEAM_MULT,
   gleamPerVariantFish,
   pickVariantType,
   rollEcologicalVariant,
   VARIANT_BASE_HARD_PITY,
+  VARIANT_GRAND_SLAM_MILESTONES,
   VARIANT_MILESTONES,
   VARIANT_TYPES,
 } from './variantFish.js';
@@ -137,5 +141,62 @@ describe('variantFish service (Phantom Tide)', () => {
     expect(computeTrophyResonance(35).variantRateBonusPct).toBe(15);
     expect(computeTrophyResonance(150).dispatchVariantBonusPct).toBe(20);
     expect(computeTrophyResonance(999).trophyRateBonusPct).toBe(25);
+  });
+
+  it('detects Four-Hue Grand Slam species, doubles extraction gleam, and exposes 5 grand slam milestones', () => {
+    const grandSlam = computeFourHueGrandSlamFishIds([
+      { fishId: 'f_full', variantType: 'starlight', totalCaught: 1 },
+      { fishId: 'f_full', variantType: 'glaze', totalCaught: 2 },
+      { fishId: 'f_full', variantType: 'gilded_tide', totalCaught: 1 },
+      { fishId: 'f_full', variantType: 'abyss_shade', totalCaught: 3 },
+      { fishId: 'f_partial', variantType: 'starlight', totalCaught: 1 },
+      { fishId: 'f_partial', variantType: 'glaze', totalCaught: 1 },
+      { fishId: 'f_partial', variantType: 'gilded_tide', totalCaught: 1 },
+      { fishId: 'f_partial', variantType: 'abyss_shade', totalCaught: 0 },
+      { fishId: 'f_three', variantType: 'starlight', totalCaught: 4 },
+      { fishId: 'f_three', variantType: 'glaze', totalCaught: 4 },
+      { fishId: 'f_three', variantType: 'gilded_tide', totalCaught: 4 },
+    ]);
+    expect(grandSlam.has('f_full')).toBe(true);
+    expect(grandSlam.has('f_partial')).toBe(false);
+    expect(grandSlam.has('f_three')).toBe(false);
+    expect(grandSlam.size).toBe(1);
+
+    expect(FOUR_HUE_GRAND_SLAM_GLEAM_MULT).toBe(2);
+    expect(gleamPerVariantFish('legendary', 'normal', true)).toBe(gleamPerVariantFish('legendary', 'normal', false) * 2);
+    expect(gleamPerVariantFish('legendary', 'legendary_trophy', true)).toBe(
+      gleamPerVariantFish('legendary', 'legendary_trophy', false) * 2,
+    );
+    expect(VARIANT_GRAND_SLAM_MILESTONES).toHaveLength(5);
+    expect(VARIANT_GRAND_SLAM_MILESTONES.map((m) => m.requiredGrandSlams)).toEqual([1, 3, 10, 25, 60]);
+  });
+
+  it('computes Variant Fishpedia permanent XP and Gold bonuses with combo and grand slam caps', () => {
+    const empty = computeVariantFishpediaBonuses(0, 0);
+    expect(empty.xpBonusPct).toBe(0);
+    expect(empty.goldBonusPct).toBe(0);
+    expect(empty.xpMult).toBe(1);
+    expect(empty.goldMult).toBe(1);
+
+    const mid = computeVariantFishpediaBonuses(125, 6);
+    expect(mid.comboXpBonusPct).toBe(12.5);
+    expect(mid.grandSlamXpBonusPct).toBe(3);
+    expect(mid.xpBonusPct).toBe(15.5);
+    expect(mid.goldBonusPct).toBe(15.5);
+    expect(mid.xpMult).toBeCloseTo(1.155, 6);
+    expect(mid.goldMult).toBeCloseTo(1.155, 6);
+
+    const comboCapped = computeVariantFishpediaBonuses(1000, 10);
+    expect(comboCapped.comboXpBonusPct).toBe(60);
+    expect(comboCapped.grandSlamXpBonusPct).toBe(5);
+    expect(comboCapped.xpBonusPct).toBe(65);
+
+    const fullCapped = computeVariantFishpediaBonuses(4488, 200);
+    expect(fullCapped.comboXpBonusPct).toBe(60);
+    expect(fullCapped.grandSlamXpBonusPct).toBe(40);
+    expect(fullCapped.xpBonusPct).toBe(100);
+    expect(fullCapped.goldBonusPct).toBe(100);
+    expect(fullCapped.xpMult).toBe(2);
+    expect(fullCapped.goldMult).toBe(2);
   });
 });

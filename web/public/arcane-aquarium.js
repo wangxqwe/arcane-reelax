@@ -35,7 +35,8 @@
     overviewFetchedAt: 0,
     overviewLoading: false,
     pageOpen: false,
-    activeTab: 'hall', // 'hall' | 'picker' | 'workshop' | 'showcase' | 'visit'
+    activeTab: 'hall', // 'hall' | 'picker' | 'spirits' | 'workshop' | 'showcase' | 'visit'
+    showcaseFeedOpen: false,
     selectedTankIndex: 1,
     targetSlot: null, // null = first empty slot, or number = replace that slot
     zenMode: false,
@@ -133,12 +134,12 @@
     return `
       <div class="aq-bonuses-panel">
         <div class="aq-bonuses-head">
-          <span>缸内鱼群实时加成（品质 × 重量直接决定）</span>
-          <span class="aq-section-sub">${esc(subtitle || `已入馆 ${ab.displayedFishCount || 0} 尾 · 总重 ${fmtWeight(ab.totalWeightGrams)} · 钓获更重鱼王自动实时提升`)}</span>
+          <span>缸内鱼群实时加成（独立乘区 · 品质 × 重量直接决定）</span>
+          <span class="aq-section-sub">${esc(subtitle || `已入馆 ${ab.displayedFishCount || 0} 尾 · 总重 ${fmtWeight(ab.totalWeightGrams)} · 全属性独立乘区生效，钓获更重鱼王自动实时提升`)}</span>
         </div>
         <div class="aq-bonuses-grid">
           ${cells.map((c) => `
-            <div class="aq-bonus-cell ${c.hot ? 'is-hot' : ''}" title="全馆上限 +${c.cap}%">
+            <div class="aq-bonus-cell ${c.hot ? 'is-hot' : ''}" title="独立乘区加成 · 全馆上限 +${c.cap}%">
               <span class="aq-bonus-label">${c.label}</span>
               <span class="aq-bonus-val">${fmtPct(c.val, 1)}</span>
             </div>
@@ -286,24 +287,34 @@
   function syncSidebarItem() {
     if (!window.__REELAX_SIDEBAR__) return;
     const ov = state.overview;
+    const pt = window.__REELAX_PHANTOM__?.getPendingSummary?.();
     let badge = '';
     let dot = false;
     let dotLabel = '';
-    if (ov) {
-      const claimableMilestones = (ov.milestones || []).filter((m) => m.claimable).length;
-      const pendingPearl = Number(ov.harvest?.pendingPearl || 0);
-      const canHarvest = Boolean(ov.harvest?.canHarvest && pendingPearl > 0);
-      if (claimableMilestones > 0) {
-        badge = `可领 ${claimableMilestones}`;
-        dot = true;
-        dotLabel = `有 ${claimableMilestones} 项水族馆里程碑可领取`;
-      } else if (canHarvest) {
-        badge = `+${fmtNum(pendingPearl)}`;
-        dot = true;
-        dotLabel = `有 ${fmtNum(pendingPearl)} 海韵珠华待收获`;
-      } else if (ov.hall?.totalEcologyScore > 0) {
-        badge = `Lv.${ov.hallTier?.level ?? 1}`;
-      }
+
+    const readyDispatches = Number(pt?.readyDispatches || 0);
+    const aqMilestones = (ov?.milestones || []).filter((m) => m.claimable).length;
+    const varMilestones = Number(pt?.claimableVariantMilestones || 0);
+    const starterEgg = pt?.canClaimStarterEgg ? 1 : 0;
+    const totalClaimable = aqMilestones + varMilestones + starterEgg;
+    const pendingPearl = Number(ov?.harvest?.pendingPearl || 0);
+    const elapsedMin = Number(ov?.harvest?.elapsedMinutes || 0);
+    const harvestMature = Boolean(ov?.harvest?.canHarvest && pendingPearl > 0 && elapsedMin >= 360);
+
+    if (readyDispatches > 0) {
+      badge = `巡游 ${readyDispatches}`;
+      dot = true;
+      dotLabel = `有 ${readyDispatches} 支海灵巡游已完成待领取`;
+    } else if (totalClaimable > 0) {
+      badge = `可领 ${totalClaimable}`;
+      dot = true;
+      dotLabel = `有 ${totalClaimable} 项生态奖励或里程碑可领取`;
+    } else if (harvestMature) {
+      badge = `+${fmtNum(pendingPearl)}`;
+      dot = true;
+      dotLabel = `展缸灵气已蓄积 ≥6 小时，可收获 ${fmtNum(pendingPearl)} 海韵珠华`;
+    } else if (ov?.hall?.totalEcologyScore > 0) {
+      badge = `Lv.${ov.hallTier?.level ?? 1}`;
     }
     window.__REELAX_SIDEBAR__.update(SIDEBAR_ID, {
       badge,
@@ -316,10 +327,13 @@
     const tab = params.get('tab');
     const entering = !state.pageOpen;
     state.pageOpen = true;
-    state.activeTab = ['hall', 'picker', 'workshop', 'showcase'].includes(tab) ? tab : 'hall';
+    state.activeTab = ['hall', 'picker', 'spirits', 'workshop', 'showcase'].includes(tab) ? tab : 'hall';
     const tank = Number(params.get('tank'));
     if (Number.isInteger(tank) && tank >= 1 && tank <= 3) state.selectedTankIndex = tank;
-    if (entering) void fetchOverview(true);
+    if (entering) {
+      void fetchOverview(true);
+      void window.__REELAX_PHANTOM__?.fetchOverview?.(false);
+    }
     window.clearTimeout(searchTimer);
     visitRequest++;
     state.selectedFishKey = null;
@@ -328,6 +342,9 @@
       const slot = Number(params.get('slot'));
       state.targetSlot = params.has('slot') && Number.isInteger(slot) && slot >= 0 && slot < 12 ? slot : null;
       void fetchPool();
+    }
+    if (state.activeTab === 'spirits' || state.activeTab === 'workshop') {
+      void window.__REELAX_PHANTOM__?.fetchOverview?.(false);
     }
     if (state.activeTab === 'showcase') {
       const host = params.get('host');
@@ -714,10 +731,11 @@
             <div class="aq-inspector-name">
               <span style="color:${RARITY_COLORS[selected.rarity] || '#fff'}">${esc(selected.fishName)}</span>
               ${selected.variantName ? `<span class="aq-tag" style="background:rgba(56,189,248,0.28);color:#e0f2fe">${esc(selected.variantName)}</span>` : ''}
+              ${selected.isFourHueGrandSlam ? `<span class="aq-tag aq-tag--crown" title="四色大满贯：生态分+25% · 直供属性+15% · 通配全四色羁绊与主题">🌈四色冠</span>` : ''}
               ${selected.bestTrophyTier !== 'normal' ? `<span class="aq-tag aq-tag--crown">${esc(selected.trophyTierLabel)}</span>` : ''}
             </div>
             <div class="aq-inspector-meta">
-              ${esc(selected.biomeName)} · ${RARITY_LABELS[selected.rarity] || selected.rarity} · 最佳 <b>${fmtWeight(selected.bestWeightGrams)}</b>${selected.weightMultiplier ? ` (重倍 ×${selected.weightMultiplier})` : ''}${selected.themeMatch ? ' · 景契+10%' : ''}
+              ${esc(selected.biomeName)} · ${RARITY_LABELS[selected.rarity] || selected.rarity} · 最佳 <b>${fmtWeight(selected.bestWeightGrams)}</b>${selected.weightMultiplier ? ` (重倍 ×${selected.weightMultiplier})` : ''}${selected.isFourHueGrandSlam ? ' · 大满贯+25%分/+15%属性/四色通配' : ''}${selected.themeMatch ? ' · 景契+10%' : ''}
             </div>
             ${selected.bonuses ? `<div class="aq-inspector-meta" style="color:#fde68a;font-weight:700;">
               直供：经验 ${fmtPct(selected.bonuses.xpPct, 2)} · 金币 ${fmtPct(selected.bonuses.goldPct, 2)}${selected.bonuses.treasurePct > 0 ? ` · 寻宝 ${fmtPct(selected.bonuses.treasurePct, 2)}` : ''}${selected.bonuses.highRarityPct > 0 ? ` · 高阶 ${fmtPct(selected.bonuses.highRarityPct, 2)}` : ''} · 巨物 ${fmtPct(selected.bonuses.trophyRatePct, 2)}
@@ -753,7 +771,7 @@
               <img width="48" height="48" src="/illustrations/explore/pearl.webp" alt="" />
               <p>${isReadOnly ? '馆主尚未在这座展缸放入观赏鱼。' : '放入异色鱼、巨物或虚空异兽，提升展缸生态分。'}</p>
               ${!isReadOnly ? `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
-                <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" ${state.busy ? 'disabled' : ''}>智能一键布缸</button>
+                <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" title="优先凑齐可激活的生态共鸣羁绊，再最大化生态分与属性加成" ${state.busy ? 'disabled' : ''}>智能一键布缸</button>
                 <button type="button" class="aq-btn" data-aq-open-picker="1">手动挑选入缸</button>
               </div>` : ''}
             </div>
@@ -807,6 +825,7 @@
             <span class="aq-tag">${RARITY_LABELS[entry.rarity] || entry.rarity}</span>
             <span class="aq-tag">${fmtWeight(entry.bestWeightGrams)}</span>
             ${entry.variantName ? `<span class="aq-tag" style="color:${entry.variantAccentColor || '#38bdf8'}">${esc(entry.variantName)}</span>` : ''}
+            ${entry.isFourHueGrandSlam ? `<span class="aq-tag aq-tag--crown" title="四色大满贯：生态分+25% · 属性+15% · 通配全四色羁绊">🌈四色冠</span>` : ''}
             ${entry.bestTrophyTier !== 'normal' ? `<span class="aq-tag aq-tag--crown">${entry.bestTrophyTier === 'legendary_trophy' ? '🌟传奇' : entry.bestTrophyTier === 'trophy' ? '👑巨物' : '肥硕'}</span>` : ''}
             ${entry.themeMatch ? `<span class="aq-tag aq-tag--match">景契</span>` : ''}
           </div>
@@ -876,7 +895,7 @@
 
       <div class="aq-action-bar">
         <div class="aq-action-group">
-          <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" ${state.busy ? 'disabled' : ''}>智能一键布缸</button>
+          <button type="button" class="aq-btn aq-btn--primary" data-aq-auto-arrange="1" title="优先凑齐可激活的生态共鸣羁绊，再最大化生态分与属性加成" ${state.busy ? 'disabled' : ''}>智能一键布缸</button>
           <button type="button" class="aq-btn" data-aq-open-picker="1">选鱼入缸</button>
           <button type="button" class="aq-btn" data-aq-tab="workshop">水景与海韵商店</button>
         </div>
@@ -990,6 +1009,7 @@
               <div class="aq-slot-tags">
                 <span class="aq-tag">${RARITY_LABELS[item.rarity] || item.rarity}</span>
                 ${item.variantName ? `<span class="aq-tag" style="color:${item.variantAccentColor || '#38bdf8'}">${esc(item.variantName)}</span>` : ''}
+                ${item.isFourHueGrandSlam ? `<span class="aq-tag aq-tag--crown" title="四色大满贯：生态分+25% · 属性+15% · 通配全四色羁绊">🌈四色冠</span>` : ''}
                 ${item.bestTrophyTier !== 'normal' ? `<span class="aq-tag aq-tag--crown">${esc(item.trophyTierLabel)}</span>` : ''}
                 ${item.themeMatch ? `<span class="aq-tag aq-tag--match">景契</span>` : ''}
               </div>
@@ -1010,6 +1030,12 @@
           <button type="button" class="aq-btn aq-btn--sm" data-aq-pool-page="${pool.page + 1}" ${pool.page >= pool.totalPages ? 'disabled' : ''}>下一页</button>
         </div>
       ` : ''}
+      <details class="explore-guide aq-feed-drawer" data-aq-feed-drawer="1" ${state.showcaseFeedOpen ? 'open' : ''}>
+        <summary>✨ 全服高阶异色速报（传说及以上）</summary>
+        <div style="margin-top:10px;">
+          ${state.showcaseFeedOpen ? (window.__REELAX_PHANTOM__?.renderFeedHtml?.() || '加载中…') : ''}
+        </div>
+      </details>
     `;
   }
 
@@ -1017,9 +1043,10 @@
     const hall = ov.hall;
     const tier = ov.hallTier;
     const activeTank = (ov.tanks || []).find((t) => t.tankIndex === state.selectedTankIndex) || (ov.tanks || [])[0];
+    const ptWorkshopHtml = window.__REELAX_PHANTOM__?.renderWorkshopHtml?.() || '';
 
     return `
-      ${renderActiveBonusesBarHtml(ov.activeBonuses, '每条鱼的品质 × 重量（kg）× 巨物/异色形态 × 本缸共鸣与海灵增幅 = 实时生效加成')}
+      ${renderActiveBonusesBarHtml(ov.activeBonuses, '每条鱼的品质 × 重量（kg）× 巨物/异色形态 × 本缸共鸣与海灵增幅 = 独立乘区实时生效（不与商店等其他加成稀释）')}
 
       <div class="aq-section-title" style="margin-top:0;">
         <span>海馆荣誉阶位（生态分决定离线海灵露产出与扩缸资格 · 当前 Lv.${tier.level} ${esc(tier.name)}）</span>
@@ -1096,6 +1123,13 @@
           </div>
         `).join('')}
       </div>
+
+      ${ptWorkshopHtml ? `
+        <div class="aq-section-title">
+          <span>幻潮微光工坊（幻潮诱发露 · 星渊圣蛋兑换）</span>
+        </div>
+        ${ptWorkshopHtml}
+      ` : ''}
     `;
   }
 
@@ -1148,6 +1182,12 @@
           `).join('')}
         </div>
       ` : ''}
+      <details class="explore-guide aq-feed-drawer" data-aq-feed-drawer="1" ${state.showcaseFeedOpen ? 'open' : ''}>
+        <summary>✨ 全服高阶异色速报（传说及以上）</summary>
+        <div style="margin-top:10px;">
+          ${state.showcaseFeedOpen ? (window.__REELAX_PHANTOM__?.renderFeedHtml?.() || '加载中…') : ''}
+        </div>
+      </details>
     `;
   }
 
@@ -1215,11 +1255,15 @@
     const ov = state.overview;
     const hall = ov?.hall;
     const tier = ov?.hallTier;
+    const pt = window.__REELAX_PHANTOM__?.getPendingSummary?.() || {};
     const claimableMilestones = (ov?.milestones || []).filter((m) => m.claimable).length;
+    const spiritsPending = Number(pt.readyDispatches || 0) + (pt.canClaimStarterEgg ? 1 : 0);
 
     let bodyHtml = '';
-    if (!ov) {
-      bodyHtml = `<div style="padding:48px;text-align:center;opacity:0.75;">正在开启奥术水族馆…</div>`;
+    if (state.activeTab === 'spirits') {
+      bodyHtml = window.__REELAX_PHANTOM__?.renderSpiritsAndDispatchesHtml?.() || '<div style="padding:48px;text-align:center;opacity:0.75;">正在加载海灵与巡游…</div>';
+    } else if (!ov) {
+      bodyHtml = `<div style="padding:48px;text-align:center;opacity:0.75;">正在开启生态海馆…</div>`;
     } else if (state.activeTab === 'hall') {
       bodyHtml = renderHallTab(ov);
     } else if (state.activeTab === 'picker') {
@@ -1235,12 +1279,15 @@
     pages.render(SIDEBAR_ID, {
       subtitle: hall
         ? `${esc(hall.hallName)} · Lv.${fmtNum(tier?.level || 1)} ${esc(tier?.name)} · 生态分 ${fmtNum(hall.totalEcologyScore)} · 获赞 ${fmtNum(hall.totalLikes)}`
-        : '布置展缸、收取珠华，与其他馆主互动',
+        : '布置展缸、收取珠华、海灵巡游与好友串门',
       meta: hall ? `海韵珠华 ${fmtNum(hall.pearlEssence)}` : '',
       active: state.activeTab === 'visit' ? 'showcase' : state.activeTab,
       tabs: [
-        ['hall', '我的海馆'], ['picker', '选鱼图库'],
-        ['workshop', '水景商店', claimableMilestones], ['showcase', '名馆巡礼'],
+        ['hall', '我的海馆'],
+        ['spirits', '海灵与巡游', spiritsPending],
+        ['picker', '选鱼图库'],
+        ['workshop', '水景商店', claimableMilestones],
+        ['showcase', '名馆巡礼'],
       ],
       body: bodyHtml, error: state.loadError, retry: () => fetchOverview(true), state,
     });
@@ -1278,6 +1325,75 @@
     const tabBtn = t.closest('[data-aq-tab]');
     if (tabBtn) {
       pages.open(SIDEBAR_ID, tabBtn.dataset.aqTab);
+      return;
+    }
+
+    const shopSecBtn = t.closest('[data-aq-shop-sec]');
+    if (shopSecBtn) {
+      const sec = shopSecBtn.getAttribute('data-aq-shop-sec');
+      if (sec === 'aquarium' || sec === 'phantom' || sec === 'milestones') {
+        state.workshopSection = sec;
+        if (sec === 'phantom') void window.__REELAX_PHANTOM__?.fetchOverview?.(false);
+        renderPage();
+      }
+      return;
+    }
+
+    const gotoFp = t.closest('[data-aq-goto-fishpedia]');
+    if (gotoFp) {
+      const view = gotoFp.getAttribute('data-aq-goto-fishpedia') || 'bonds';
+      pages.go(`/fishpedia?view=${encodeURIComponent(view)}`);
+      return;
+    }
+
+    if (t.closest('[data-aq-claim-all-eco]')) {
+      void runAction(
+        async () => {
+          const summaryParts = [];
+          const ov = state.overview;
+          if (ov?.harvest?.canHarvest && Number(ov.harvest.pendingPearl || 0) > 0) {
+            const hRes = await apiJson('/api/aquarium/harvest', { method: 'POST', body: '{}' });
+            const h = hRes.harvested || {};
+            const hParts = [];
+            if (h.pearlEssence) hParts.push(`珠华 +${fmtNum(h.pearlEssence)}`);
+            if (h.phantomGleam) hParts.push(`微光 +${fmtNum(h.phantomGleam)}`);
+            if (h.spiritDew) hParts.push(`海灵露 +${fmtNum(h.spiritDew)}`);
+            if (hParts.length) summaryParts.push(hParts.join(' / '));
+          }
+          const aqMiles = (ov?.milestones || []).filter((m) => m.claimable && !m.claimed);
+          if (aqMiles.length > 0) {
+            let claimedCount = 0;
+            for (const m of aqMiles) {
+              try {
+                await apiJson('/api/aquarium/milestones/claim', {
+                  method: 'POST',
+                  body: JSON.stringify({ milestoneId: m.id }),
+                });
+                claimedCount += 1;
+              } catch {}
+            }
+            if (claimedCount > 0) summaryParts.push(`馆藏里程碑 ×${claimedCount}`);
+          }
+          if (window.__REELAX_PHANTOM__?.claimAllReady) {
+            const ptRes = await window.__REELAX_PHANTOM__.claimAllReady();
+            if (ptRes?.parts?.length) summaryParts.push(...ptRes.parts);
+          }
+          const latestOv = await apiJson('/api/aquarium/overview', { method: 'GET' });
+          return { overview: latestOv, summaryParts };
+        },
+        (res) => res?.summaryParts?.length
+          ? `✨ 一键收取完成：${res.summaryParts.join(' · ')}！`
+          : '当前暂无可收取的生态产出。',
+      );
+      return;
+    }
+
+    const feedDrawer = t.closest('[data-aq-feed-drawer] summary');
+    if (feedDrawer) {
+      ev.preventDefault();
+      state.showcaseFeedOpen = !state.showcaseFeedOpen;
+      if (state.showcaseFeedOpen) void window.__REELAX_PHANTOM__?.fetchFeed?.();
+      renderPage();
       return;
     }
 
@@ -1324,12 +1440,21 @@
     }
 
     if (t.closest('[data-aq-auto-arrange]')) {
+      const targetTankIdx = state.selectedTankIndex;
       void runAction(
         () => apiJson('/api/aquarium/tank/auto-arrange', {
           method: 'POST',
-          body: JSON.stringify({ tankIndex: state.selectedTankIndex }),
+          body: JSON.stringify({ tankIndex: targetTankIdx }),
         }),
-        '✨ 已为你智能挑选最高生态灵韵与共鸣组合入缸！',
+        (res) => {
+          const tank = (res?.tanks || []).find((x) => x.tankIndex === targetTankIdx);
+          if (!tank) return '✨ 已优先凑齐羁绊共鸣并完成智能布缸！';
+          const activeSynergies = (tank.synergies || []).filter((s) => s.active).length;
+          const totalSynergies = (tank.synergies || []).length || 7;
+          return activeSynergies > 0
+            ? `✨ 已优先凑齐 ${activeSynergies}/${totalSynergies} 项羁绊共鸣（+${tank.totalSynergyBonusPct}% · 生态分 ${fmtNum(tank.finalScore)}）！`
+            : `✨ 已完成智能布缸（生态分 ${fmtNum(tank.finalScore)}）！`;
+        },
       );
       return;
     }
@@ -1588,15 +1713,38 @@
       window.__REELAX_SIDEBAR__.register({
         id: SIDEBAR_ID,
         group: 'explore',
-        order: 20,
-        label: '奥术水族馆',
-        title: '奥术水族馆（私人动态展缸、生态增益与好友串门）',
+        order: 10,
+        label: '生态海馆',
+        title: '生态海馆（动态展缸、海灵巡游、海馆商店与名馆串门）',
         iconSvg: SIDEBAR_ICON_SVG,
-        onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
+        onSidebarReady: () => {
+          if (!state.overview) void fetchOverview(false);
+          void window.__REELAX_PHANTOM__?.fetchOverview?.(false);
+          void window.__REELAX_ECOLOGY__?.fetchOverview?.(false);
+        },
+        startSearch: () => {
+          const pt = window.__REELAX_PHANTOM__?.getPendingSummary?.();
+          return pt?.readyDispatches > 0 ? '?tab=spirits' : '';
+        },
         context: () => ({ tank: state.selectedTankIndex }),
         onShow: showPage,
         onHide: hidePage,
       });
+      if (window.__REELAX_PHANTOM__?.subscribe) {
+        window.__REELAX_PHANTOM__.subscribe(() => {
+          syncSidebarItem();
+          if (state.pageOpen && ['hall', 'spirits', 'workshop', 'showcase'].includes(state.activeTab)) {
+            renderPage();
+          }
+        });
+      }
+      if (window.__REELAX_ECOLOGY__?.subscribe) {
+        window.__REELAX_ECOLOGY__.subscribe(() => {
+          if (state.pageOpen && ['hall', 'spirits', 'workshop'].includes(state.activeTab)) {
+            renderPage();
+          }
+        });
+      }
       syncSidebarItem();
     }
   }

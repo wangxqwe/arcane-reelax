@@ -56,6 +56,7 @@
       variantType: 'all',
       onlyOwned: false,
       onlyExtractable: false,
+      onlyGrandSlam: false,
       search: '',
       page: 1,
     },
@@ -99,15 +100,27 @@
     return '★'.repeat(s) + '☆'.repeat(5 - s);
   }
 
+  const subscribers = new Set();
+  let variantsReqToken = null;
+  let feedReqToken = null;
+
+  function notifySubscribers() {
+    subscribers.forEach((fn) => {
+      try { fn(); } catch {}
+    });
+  }
+
   function setToast(kind, msg) {
     state.toastKind = kind;
     state.toast = msg;
     renderPage();
+    notifySubscribers();
     if (msg) {
       window.setTimeout(() => {
         if (state.toast === msg) {
           state.toast = null;
           renderPage();
+          notifySubscribers();
         }
       }, 5000);
     }
@@ -150,6 +163,7 @@
       renderCard();
       renderFishpediaBanner();
       if (state.pageOpen) renderPage();
+      notifySubscribers();
     }
   }
 
@@ -172,8 +186,14 @@
     }
   }
 
-  function fetchVariants() {
-    return pages.loadSection(state, 'variants', 'variants', () => {
+  async function fetchVariants() {
+    const token = Symbol();
+    variantsReqToken = token;
+    state.variantsLoading = true;
+    state.variantsError = null;
+    if (state.pageOpen) renderPage();
+    notifySubscribers();
+    try {
       const f = state.variantFilter;
       const qs = new URLSearchParams({
         biomeId: f.biomeId,
@@ -181,18 +201,43 @@
         variantType: f.variantType,
         onlyOwned: f.onlyOwned ? '1' : '0',
         onlyExtractable: f.onlyExtractable ? '1' : '0',
+        onlyGrandSlam: f.onlyGrandSlam ? '1' : '0',
         search: f.search || '',
         page: String(f.page || 1),
         pageSize: '24',
       });
-      return apiJson(`/api/phantom-tide/variants?${qs.toString()}`, { method: 'GET' });
-    }, renderPage);
+      const data = await apiJson(`/api/phantom-tide/variants?${qs.toString()}`, { method: 'GET' });
+      if (variantsReqToken === token) state.variants = data;
+    } catch (err) {
+      if (variantsReqToken === token) state.variantsError = err.message || '加载异色图鉴失败';
+    } finally {
+      if (variantsReqToken === token) {
+        state.variantsLoading = false;
+        if (state.pageOpen) renderPage();
+        notifySubscribers();
+      }
+    }
   }
 
-  function fetchFeed() {
-    return pages.loadSection(state, 'feed', 'feed', () => {
-      return apiJson('/api/phantom-tide/feed?limit=35', { method: 'GET' });
-    }, renderPage);
+  async function fetchFeed() {
+    const token = Symbol();
+    feedReqToken = token;
+    state.feedLoading = true;
+    state.feedError = null;
+    if (state.pageOpen) renderPage();
+    notifySubscribers();
+    try {
+      const data = await apiJson('/api/phantom-tide/feed?limit=35', { method: 'GET' });
+      if (feedReqToken === token) state.feed = data;
+    } catch (err) {
+      if (feedReqToken === token) state.feedError = err.message || '加载全服异色速报失败';
+    } finally {
+      if (feedReqToken === token) {
+        state.feedLoading = false;
+        if (state.pageOpen) renderPage();
+        notifySubscribers();
+      }
+    }
   }
 
   function refreshFishingPanel() {
@@ -240,15 +285,21 @@
   }
 
   function showPage(params) {
+    // Legacy route compatibility: seamlessly redirect into consolidated destinations
     const tab = params.get('tab');
-    clearTimeout(searchTimer);
-    const entering = !state.pageOpen;
-    state.pageOpen = true;
-    state.activeTab = ['spirits', 'dispatches', 'variants', 'workshop', 'feed'].includes(tab) ? tab : 'spirits';
-    if (entering) void fetchOverview(true);
-    if (state.activeTab === 'variants') void fetchVariants();
-    if (state.activeTab === 'feed') void fetchFeed();
-    renderPage();
+    if (tab === 'variants') {
+      pages.go('/fishpedia?view=variants', { replace: true });
+      return;
+    }
+    if (tab === 'workshop') {
+      pages.open('arcane-aquarium', 'workshop', { shop: 'phantom' }, true);
+      return;
+    }
+    if (tab === 'feed') {
+      pages.open('arcane-aquarium', 'showcase', {}, true);
+      return;
+    }
+    pages.open('arcane-aquarium', 'spirits', {}, true);
   }
 
   function hidePage() {
@@ -497,29 +548,49 @@
     const preferredSet = new Set(selectedSpiritEntry?.species?.preferredBiomes || []);
     const activeBySlot = new Map((d.active || []).map((x) => [x.slotIndex, x]));
 
-    const reportHtml = state.lastDispatchReport ? `
+    const report = state.lastDispatchReport;
+    const rareSummaryParts = report?.rarityCounts ? [
+      report.rarityCounts.arcane ? `奥秘 ×${report.rarityCounts.arcane}` : '',
+      report.rarityCounts.exotic ? `奇异 ×${report.rarityCounts.exotic}` : '',
+      report.rarityCounts.mythic ? `神话 ×${report.rarityCounts.mythic}` : '',
+      report.rarityCounts.legendary ? `传说 ×${report.rarityCounts.legendary}` : '',
+    ].filter(Boolean) : [];
+    const reportHtml = report ? `
       <div class="pt-section-card" style="border-color: rgba(16,185,129,0.55);">
         <div class="pt-section-head">
-          <h3>巡游归来战报 · ${esc(state.lastDispatchReport.spiritName)}（${esc(state.lastDispatchReport.biomeName)}）</h3>
+          <h3>巡游归来战报 · ${esc(report.spiritName)}（${esc(report.biomeName)}）</h3>
           <button type="button" class="pt-btn pt-btn--sm pt-btn--ghost" data-pt-clear-report="1">收起</button>
         </div>
         <div class="pt-stat-strip">
-          <div class="pt-stat-box"><span>带回补课鱼获</span><strong>${fmtNum(state.lastDispatchReport.totalFishCount)} 条</strong><small>已存入背包并点亮图鉴</small></div>
-          <div class="pt-stat-box"><span>发现异色鱼</span><strong>${(state.lastDispatchReport.variantFishFound || []).length} 条</strong><small>已存入独立异色标本仓</small></div>
-          <div class="pt-stat-box"><span>海灵露 & 成长</span><strong>+${state.lastDispatchReport.spiritDewGained} 露</strong><small>海灵经验 +${fmtNum(state.lastDispatchReport.spiritExpGained)} (Lv.${state.lastDispatchReport.spiritLevelAfter})</small></div>
-          ${state.lastDispatchReport.furnaceCarbonGained > 0 || state.lastDispatchReport.bonusNormalEgg > 0
-            ? `<div class="pt-stat-box"><span>额外惊喜</span><strong>${state.lastDispatchReport.furnaceCarbonGained > 0 ? `炉岩碳 ×${state.lastDispatchReport.furnaceCarbonGained}` : ''} ${state.lastDispatchReport.bonusNormalEgg > 0 ? '潮汐灵蛋 ×1' : ''}</strong></div>`
+          <div class="pt-stat-box"><span>巡游垂钓渔获</span><strong>${fmtNum(report.totalFishCount)} 条</strong><small>${report.totalCasts ? `${fmtNum(report.totalCasts)} 杆 (${report.castIntervalSec}s/杆) · 继承运气 ${fmtNum(report.inheritedLuck)} (${report.luckInheritPct}%)` : '已存入背包并点亮图鉴'}</small></div>
+          <div class="pt-stat-box"><span>发现异色鱼</span><strong>${(report.variantFishFound || []).length} 条</strong><small>已入异色图鉴并同步点亮图鉴</small></div>
+          <div class="pt-stat-box"><span>巨物记录（羁绊二阶）</span><strong>${(report.trophiesFound || []).length} 种</strong><small>${(report.trophiesFound || []).length > 0 ? '已静默更新个人巨物最佳' : '本次未触发巨物'}</small></div>
+          <div class="pt-stat-box"><span>海灵露 & 成长</span><strong>+${report.spiritDewGained} 露</strong><small>海灵经验 +${fmtNum(report.spiritExpGained)} (Lv.${report.spiritLevelAfter})</small></div>
+          ${report.furnaceCarbonGained > 0 || report.bonusNormalEgg > 0
+            ? `<div class="pt-stat-box"><span>额外惊喜</span><strong>${report.furnaceCarbonGained > 0 ? `炉岩碳 ×${report.furnaceCarbonGained}` : ''} ${report.bonusNormalEgg > 0 ? '潮汐灵蛋 ×1' : ''}</strong></div>`
             : ''}
         </div>
-        ${(state.lastDispatchReport.variantFishFound || []).length > 0 ? `
+        ${rareSummaryParts.length > 0 ? `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:12px;">
+            <span class="pt-pill pt-pill--elixir">高阶收获：${rareSummaryParts.join(' · ')}</span>
+          </div>
+        ` : ''}
+        ${(report.trophiesFound || []).length > 0 ? `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:12px;">
+            ${report.trophiesFound.slice(0, 8).map((tf) => `
+              <span class="pt-pill">${tf.tier === 'legendary_trophy' ? '🌟传奇巨物·' : '👑巨物·'}${esc(tf.fishName)} (${fmtWeight(tf.weightGrams)})${tf.count > 1 ? ` ×${tf.count}` : ''}</span>
+            `).join('')}
+          </div>
+        ` : ''}
+        ${(report.variantFishFound || []).length > 0 ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            ${state.lastDispatchReport.variantFishFound.map((vf) => `
+            ${report.variantFishFound.map((vf) => `
               <span class="pt-pill pt-pill--elixir">${vf.trophyTier === 'legendary_trophy' ? '🌟传奇巨物·' : vf.trophyTier === 'trophy' ? '👑巨物·' : '✨ '}[${esc(vf.variantName)}] ${esc(vf.name)} (${fmtWeight(vf.weightGrams)})</span>
             `).join('')}
           </div>
         ` : ''}
         <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:12px;">
-          ${(state.lastDispatchReport.fishCaught || []).slice(0, 12).map((fc) => `
+          ${(report.fishCaught || []).slice(0, 14).map((fc) => `
             <span class="pt-pill">${esc(fc.name)} ×${fc.quantity}${fc.isNewDiscovery ? ' <b>[新图鉴]</b>' : ''}${fc.isMasteryNeed ? ' <b style="color:#059669;">[专精急需]</b>' : ''}</span>
           `).join('')}
         </div>
@@ -569,12 +640,23 @@
 
     const durCfg = d.durations?.find(x => x.hours === Number(state.dispatchDurationHours)) || d.durations?.[0];
     const hasFreeSlot = (d.active || []).length < d.unlockedSlots;
+    const selInst = selectedSpiritEntry?.instance || null;
+    const selPreferred = Boolean(selInst && preferredSet.has(state.dispatchBiomeId));
+    const estInterval = selInst
+      ? Math.max(12, Number((18 - Math.min(4.5, Math.max(0, (selInst.level || 1) - 1) * 0.05 + (selInst.stars || 0) * 0.35) - (selPreferred ? 1.5 : 0)).toFixed(2)))
+      : 18;
+    const estHours = durCfg ? durCfg.hours : 4;
+    const estCasts = Math.floor((estHours * 3600) / estInterval);
+    const estLuckRatio = selInst
+      ? Math.min(0.65, 0.20 + Math.min(0.18, Math.max(0, (selInst.level || 1) - 1) / 59 * 0.18) + Math.min(0.12, (selInst.stars || 0) * 0.024) + (selPreferred ? 0.10 : 0) + (selInst.isShiny ? 0.05 : 0))
+      : 0.20;
+    const estLuck = Math.floor(Number(d.playerTotalLuck || 0) * estLuckRatio);
 
     return `
       <div class="pt-stat-strip">
         <div class="pt-stat-box"><span>已解锁巡游队列</span><strong>${d.unlockedSlots} / ${d.maxSlots}</strong><small>异色图鉴 15 / 60 条解锁第 2 / 3 队</small></div>
         <div class="pt-stat-box"><span>今日已结算次数</span><strong>${d.dailyClaimsUsed} / ${d.dailyClaimsLimit}</strong><small>每日 00:00 重置，次数独立计算</small></div>
-        <div class="pt-stat-box"><span>巡游目标</span><strong>优先补齐专精和图鉴</strong><small>巡游期间仍可正常钓鱼</small></div>
+        <div class="pt-stat-box"><span>拟真垂钓效率</span><strong>每杆 1 条 · 继承部分运气</strong><small>攒专精、生态羁绊一/二阶与异色图鉴</small></div>
       </div>
       ${reportHtml}
       <div class="pt-dispatch-slots">${slotsHtml}</div>
@@ -582,7 +664,7 @@
       <div class="pt-section-card">
         <div class="pt-section-head">
           <h3>发起新的副图巡游</h3>
-          <small style="color:var(--muted);">巡游可补齐专精、图鉴和异色鱼，不产出金币或角色经验，不计入赛事与巨物榜。</small>
+          <small style="color:var(--muted);">按时间拟真垂钓（不吃力量每杆 1 条，继承人物 20%~65% 运气，无主号保底/经验/直接金币，巨物静默入个人最佳助推羁绊二阶、不占世界榜）。</small>
         </div>
         ${idleSpirits.length === 0
           ? `<div class="pt-spirit-desc">当前没有空闲海灵可供派遣（已出战随行的海灵需先卸下，或孵化更多海灵）。</div>`
@@ -613,7 +695,7 @@
                 <select data-pt-dispatch-duration="1">
                   ${(d.durations || []).map((opt) => `
                     <option value="${opt.hours}" ${opt.hours === Number(state.dispatchDurationHours) ? 'selected' : ''}>
-                      ${esc(opt.label)}（${opt.variantRolls} 次异色搜寻）
+                      ${esc(opt.label)}（约 ${fmtNum(Math.floor((opt.hours * 3600) / estInterval))} 条 · ${opt.variantRolls} 次异色搜寻）
                     </option>
                   `).join('')}
                 </select>
@@ -626,7 +708,8 @@
                 </select>
               </div>
             </div>
-            <div style="display:flex;justify-content:flex-end;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;">
+              <small style="color:var(--muted);">本次预计：<b>${fmtNum(estCasts)} 杆/条</b>（${estInterval}s/杆） · 继承运气 <b>${fmtNum(estLuck)}</b>（${Math.round(estLuckRatio * 100)}%）${selPreferred ? ' · ★偏好海域加速生效' : ''}</small>
               <button type="button" class="pt-btn pt-btn--primary" data-pt-start-dispatch="1" ${!hasFreeSlot || state.busy ? 'disabled' : ''}>
                 ${hasFreeSlot ? '立即派遣出发' : '队列已满'}
               </button>
@@ -644,6 +727,7 @@
       totalPossibleCombos: ov.variant.totalPossibleCombos,
       discoveredSpecies: ov.variant.discoveredSpecies,
       totalSpecies: ov.variant.totalSpecies,
+      grandSlamCount: ov.variant.grandSlamCount || 0,
       phantomGleam: ov.variant.phantomGleam,
       dryCasts: ov.variant.dryCasts,
       hardPity: ov.variant.hardPity,
@@ -652,9 +736,49 @@
       totalExtractableGleam: 0,
     };
     const milestones = data?.milestones || ov.variant.milestones || [];
+    const grandSlamMilestones = data?.grandSlamMilestones || ov.variant.grandSlamMilestones || [];
+    const grandSlamCount = Number(summary.grandSlamCount ?? ov.variant.grandSlamCount ?? 0);
+    const vfBonuses = summary.bonuses || ov.variant.bonuses || {
+      comboXpBonusPct: 0,
+      grandSlamXpBonusPct: 0,
+      xpBonusPct: 0,
+      goldBonusPct: 0,
+      comboCapPct: 60,
+      grandSlamCapPct: 40,
+      totalCapPct: 100,
+    };
     const biomeList = data?.biomeProgress || [];
     const tr = ov.trophyResonance || { trophySpeciesCount: 0, currentTier: 0, currentLabel: '未激活', nextRequiredSpecies: 5, variantRateBonusPct: 0, dispatchVariantBonusPct: 0, trophyRateBonusPct: 0, tiers: [] };
     const f = state.variantFilter;
+
+    const grandSlamCardHtml = `
+      <div class="pt-section-card" style="border-color: rgba(168, 85, 247, 0.42);">
+        <div class="pt-section-head">
+          <div>
+            <h3>🌈 四色大满贯 · 幻彩冠冕（已达成 ${fmtNum(grandSlamCount)} / ${fmtNum(summary.totalSpecies)} 种）</h3>
+            <div class="pt-spirit-desc">
+              同一鱼种集齐全部 4 系异色（星辉 / 琉璃 / 古潮 / 蚀影）自动加冕：全海图常驻 <b>经验 +0.5% / 金币 +0.5%</b>（每种大满贯，上限 +${vfBonuses.grandSlamCapPct}%）；放入鱼缸 <b>生态分 +25% · 直供属性 +15% · 通配全四色羁绊</b>；提炼多余标本 <b>幻潮微光 ×2</b>。
+            </div>
+          </div>
+          <span class="pt-grand-slam-badge">🌈 已大满贯 ${fmtNum(grandSlamCount)} 种</span>
+        </div>
+        <div class="pt-milestone-strip">
+          ${grandSlamMilestones.map((m) => `
+            <div class="pt-mile-card ${m.canClaim ? 'is-claimable' : ''} ${m.claimed ? 'is-claimed' : ''}">
+              <div>
+                <strong>${esc(m.label)}</strong>
+                <div style="color:var(--muted);margin-top:3px;">${esc(m.summary)}</div>
+              </div>
+              ${m.claimed
+                ? `<span class="pt-pill">已领取</span>`
+                : m.canClaim
+                  ? `<button type="button" class="pt-btn pt-btn--primary pt-btn--sm" data-pt-claim-milestone="${esc(m.id)}" ${state.busy ? 'disabled' : ''}>领取奖励</button>`
+                  : `<span class="pt-pill">进度 ${Math.min(grandSlamCount, m.requiredGrandSlams)}/${m.requiredGrandSlams}</span>`}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
 
     const trophyResonanceCardHtml = `
       <div class="pt-section-card" style="border-color: rgba(245, 158, 11, 0.45);">
@@ -701,11 +825,12 @@
       : `
         <div class="pt-fish-grid">
           ${(data?.items || []).map((item) => `
-            <div class="pt-fish-card">
+            <div class="pt-fish-card ${item.isFourHueGrandSlam ? 'is-grand-slam' : ''}">
               <div class="pt-fish-head">
-                <div>
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                   <strong style="color:${esc(RARITY_COLORS[item.rarity] || 'inherit')}">${esc(item.fishName)}</strong>
-                  <small> · ${esc(RARITY_LABELS[item.rarity] || item.rarity)}</small>
+                  <small>· ${esc(RARITY_LABELS[item.rarity] || item.rarity)}</small>
+                  ${item.isFourHueGrandSlam ? `<span class="pt-grand-slam-badge" title="四色大满贯：鱼缸生态分+25% · 直供属性+15% · 通配全四色羁绊 · 提炼微光×2">🌈大满贯</span>` : ''}
                 </div>
                 <small>${esc(item.biomeName)} (${item.discoveredCount}/4)</small>
               </div>
@@ -731,7 +856,7 @@
                       ${vc.discovered ? `
                         <div class="pt-vcell-actions">
                           <button type="button" class="pt-icon-btn" data-pt-vlock="${esc(item.fishId)}" data-pt-vtype="${esc(vc.variantType)}" data-pt-vlock-next="${vc.isLocked ? '0' : '1'}" title="${vc.isLocked ? '点击解锁' : '点击锁定保护'}">${vc.isLocked ? '🔒' : '🔓'}</button>
-                          <button type="button" class="pt-icon-btn" data-pt-vextract-one="${esc(item.fishId)}" data-pt-vtype="${esc(vc.variantType)}" ${!canExtract || state.busy ? 'disabled' : ''} title="保留1条，每条多余可得 ${vc.gleamEach} 微光（巨物×1.5 / 传奇巨物×2.5）">提炼</button>
+                          <button type="button" class="pt-icon-btn" data-pt-vextract-one="${esc(item.fishId)}" data-pt-vtype="${esc(vc.variantType)}" ${!canExtract || state.busy ? 'disabled' : ''} title="保留1条，每条多余可得 ${vc.gleamEach} 微光${item.isFourHueGrandSlam ? '（含四色大满贯 ×2）' : '（巨物×1.5 / 传奇巨物×2.5）'}">提炼</button>
                         </div>
                       ` : ''}
                     </div>
@@ -753,11 +878,13 @@
 
     return `
       <div class="pt-stat-strip">
-        <div class="pt-stat-box"><span>四色全收集进度</span><strong>${fmtNum(summary.discoveredCombos)} / ${fmtNum(summary.totalPossibleCombos)}</strong><small>已覆盖 ${fmtNum(summary.discoveredSpecies)} / ${fmtNum(summary.totalSpecies)} 种鱼 · 👑王冠巨物异色 ${fmtNum(summary.trophyCrownCombos || 0)} 条</small></div>
+        <div class="pt-stat-box"><span>异色图鉴常驻加成（独立乘区）</span><strong>经验 +${vfBonuses.xpBonusPct}% · 金币 +${vfBonuses.goldBonusPct}%</strong><small>条目 +${vfBonuses.comboXpBonusPct}%（每条+0.1%，上限${vfBonuses.comboCapPct}%）· 大满贯 +${vfBonuses.grandSlamXpBonusPct}%（每种+0.5%，上限${vfBonuses.grandSlamCapPct}%）</small></div>
+        <div class="pt-stat-box"><span>四色全收集进度</span><strong>${fmtNum(summary.discoveredCombos)} / ${fmtNum(summary.totalPossibleCombos)}</strong><small>已覆盖 ${fmtNum(summary.discoveredSpecies)} / ${fmtNum(summary.totalSpecies)} 种鱼 · 🌈大满贯 ${fmtNum(grandSlamCount)} 种 · 👑王冠巨物异色 ${fmtNum(summary.trophyCrownCombos || 0)} 条</small></div>
         <div class="pt-stat-box"><span>异色保底进度</span><strong>${fmtNum(summary.dryCasts)} / ${fmtNum(summary.hardPity)}</strong><small>共鸣缩减 -${summary.pityReductionPct}% · 巨物额外 +5 格 / 传奇巨物必出</small></div>
-        <div class="pt-stat-box"><span>幻潮微光</span><strong>${fmtNum(summary.phantomGleam)}</strong><small>可提炼多余标本：${fmtNum(summary.totalExtractableQty)} 条（+${fmtNum(summary.totalExtractableGleam)}，巨物提炼最高 2.5×）</small></div>
+        <div class="pt-stat-box"><span>幻潮微光</span><strong>${fmtNum(summary.phantomGleam)}</strong><small>可提炼多余标本：${fmtNum(summary.totalExtractableQty)} 条（+${fmtNum(summary.totalExtractableGleam)}，大满贯×2 / 巨物最高 2.5×）</small></div>
       </div>
 
+      ${grandSlamCardHtml}
       ${trophyResonanceCardHtml}
       ${milesHtml}
 
@@ -777,6 +904,7 @@
           </select>
           <input type="search" placeholder="搜索鱼名…" value="${esc(f.search)}" data-pt-filter="search" style="width:140px;" />
           <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-pt-filter-check="onlyOwned" ${f.onlyOwned ? 'checked' : ''} />仅看已发现</label>
+          <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-pt-filter-check="onlyGrandSlam" ${f.onlyGrandSlam ? 'checked' : ''} />仅看大满贯</label>
           <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-pt-filter-check="onlyExtractable" ${f.onlyExtractable ? 'checked' : ''} />仅看可提炼</label>
           <button type="button" class="pt-btn pt-btn--accent pt-btn--sm" data-pt-extract-batch="1" ${summary.totalExtractableQty <= 0 || state.busy ? 'disabled' : ''}>
             一键提炼多余（普通~史诗，必留1条）
@@ -900,7 +1028,7 @@
     }
 
     pages.render(SIDEBAR_ID, {
-      subtitle: '孵化海灵、派遣巡游，收集异色鱼类',
+      subtitle: '<span>孵化海灵、派遣巡游</span> <span>收集异色鱼类</span>',
       active: state.activeTab,
       tabs: [
         ['spirits', '海灵孵化', ov?.spirits?.canClaimStarterEgg ? 1 : 0],
@@ -917,11 +1045,12 @@
     if (state.busy) return;
     state.busy = true;
     renderPage();
+    notifySubscribers();
     try {
       const res = await fn();
       await fetchOverview(true);
-      if (state.activeTab === 'variants') await fetchVariants();
-      if (state.activeTab === 'feed') await fetchFeed();
+      if (state.variants) await fetchVariants();
+      if (state.feed) await fetchFeed();
       refreshFishingPanel();
       if (onSuccessMsg) {
         const msg = typeof onSuccessMsg === 'function' ? onSuccessMsg(res) : onSuccessMsg;
@@ -933,7 +1062,30 @@
       state.busy = false;
       renderPage();
       renderCard();
+      notifySubscribers();
     }
+  }
+
+  async function claimAllReadyDispatches() {
+    const ov = state.overview;
+    const ready = (ov?.dispatches?.active || []).filter((x) => x.ready);
+    if (!ready.length) return { count: 0, totalFish: 0, totalVariants: 0, totalDew: 0 };
+    let totalFish = 0;
+    let totalVariants = 0;
+    let totalDew = 0;
+    let lastReport = null;
+    for (const act of ready) {
+      const res = await apiJson('/api/phantom-tide/dispatches/claim', {
+        method: 'POST',
+        body: JSON.stringify({ dispatchId: act.id }),
+      });
+      totalFish += Number(res.totalFishCount || 0);
+      totalVariants += (res.variantFishFound || []).length;
+      totalDew += Number(res.spiritDewGained || 0);
+      lastReport = res;
+    }
+    if (lastReport) state.lastDispatchReport = lastReport;
+    return { count: ready.length, totalFish, totalVariants, totalDew };
   }
 
   // ---- Event Delegation ----
@@ -941,22 +1093,36 @@
     const target = ev.target instanceof Element ? ev.target : null;
     if (!target) return;
 
-    if (!state.pageOpen) return;
+    if (!state.pageOpen && !target.closest('[data-pt-embed]')) return;
     const link = target.closest('[data-pt-open-tab]');
     if (link) {
-      pages.open(SIDEBAR_ID, link.dataset.ptOpenTab);
+      const dest = link.dataset.ptOpenTab;
+      if (dest === 'workshop') pages.open('arcane-aquarium', 'workshop', { shop: 'phantom' });
+      else if (dest === 'variants') pages.go('/fishpedia?view=variants');
+      else if (dest === 'feed') pages.open('arcane-aquarium', 'showcase');
+      else pages.open('arcane-aquarium', 'spirits');
       return;
     }
 
     if (target.closest('[data-pt-clear-hatch]')) {
       state.lastHatchResult = null;
       renderPage();
+      notifySubscribers();
       return;
     }
 
     if (target.closest('[data-pt-clear-report]')) {
       state.lastDispatchReport = null;
       renderPage();
+      notifySubscribers();
+      return;
+    }
+
+    if (target.closest('[data-pt-claim-all-dispatches]')) {
+      void runAction(
+        () => claimAllReadyDispatches(),
+        (r) => `已一键收取 ${r.count} 支巡游：鱼获 ${r.totalFish} 条 · 异色 ${r.totalVariants} 条 · 海灵露 +${r.totalDew}！`,
+      );
       return;
     }
 
@@ -988,6 +1154,7 @@
       state.selectedSpiritId = selectCard.getAttribute('data-pt-select-spirit');
       state.lockTraitSlot = null;
       renderPage();
+      notifySubscribers();
       const detail = document.querySelector('[data-pt-detail]');
       detail?.focus({ preventScroll: true });
       detail?.scrollIntoView({ block: 'start' });
@@ -1033,6 +1200,7 @@
       const idx = Number(lockSlotBtn.getAttribute('data-pt-lock-slot'));
       state.lockTraitSlot = state.lockTraitSlot === idx ? null : idx;
       renderPage();
+      notifySubscribers();
       return;
     }
 
@@ -1188,6 +1356,7 @@
     if (t.matches('[data-pt-dispatch-spirit]')) {
       state.dispatchSpiritId = t.value;
       renderPage();
+      notifySubscribers();
       return;
     }
     if (t.matches('[data-pt-dispatch-biome]')) {
@@ -1197,6 +1366,7 @@
     if (t.matches('[data-pt-dispatch-duration]')) {
       state.dispatchDurationHours = Number(t.value || 4);
       renderPage();
+      notifySubscribers();
       return;
     }
     if (t.matches('[data-pt-dispatch-pay]')) {
@@ -1243,7 +1413,139 @@
     if (turnedReady) void fetchOverview(true);
   }, 1000);
 
-  // ---- Register Sidebar Entry (moved from Fishing & Fishpedia pages) ----
+  // ---- Embedded Integration API for Consolidated Sanctuary & Fishpedia ----
+  window.__REELAX_PHANTOM__ = {
+    subscribe(fn) {
+      subscribers.add(fn);
+      return () => subscribers.delete(fn);
+    },
+    getOverview() {
+      return state.overview;
+    },
+    getToast() {
+      return state.toast ? { text: state.toast, kind: state.toastKind } : null;
+    },
+    fetchOverview,
+    fetchVariants,
+    fetchFeed,
+    getPendingSummary() {
+      const ov = state.overview;
+      if (!ov) {
+        return {
+          readyDispatches: 0,
+          canClaimStarterEgg: false,
+          claimableVariantMilestones: 0,
+          unhatchedEggs: 0,
+          phantomGleam: 0,
+          spiritDew: 0,
+          spiritMarks: 0,
+          activeCompanionName: null,
+          trophyResonance: null,
+        };
+      }
+      return {
+        readyDispatches: Number(ov.dispatches?.readyCount || 0),
+        canClaimStarterEgg: Boolean(ov.spirits?.canClaimStarterEgg),
+        claimableVariantMilestones: Number(ov.variant?.claimableMilestones || 0),
+        unhatchedEggs: Number(ov.spirits?.normalEggs || 0) + Number(ov.spirits?.rareEggs || 0),
+        phantomGleam: Number(ov.variant?.phantomGleam || 0),
+        spiritDew: Number(ov.spirits?.spiritDew || 0),
+        spiritMarks: Number(ov.spirits?.spiritMarks || 0),
+        activeCompanionName: ov.spirits?.activeCompanion?.name || null,
+        activeCompanion: ov.spirits?.activeCompanion || null,
+        trophyResonance: ov.trophyResonance || null,
+      };
+    },
+    async claimAllReady() {
+      await fetchOverview(true);
+      const ov = state.overview;
+      if (!ov) return { claimed: false, parts: [] };
+      const parts = [];
+      if (ov.spirits?.canClaimStarterEgg) {
+        await apiJson('/api/phantom-tide/spirits/claim-starter', { method: 'POST', body: '{}' });
+        parts.push('潮汐灵蛋 ×1');
+      }
+      const dispRes = await claimAllReadyDispatches();
+      if (dispRes.count > 0) {
+        parts.push(`巡游 ${dispRes.count} 队（鱼获 ${dispRes.totalFish} · 异色 ${dispRes.totalVariants} · 海灵露 +${dispRes.totalDew}）`);
+      }
+      const claimableMiles = [
+        ...(ov.variant?.milestones || []),
+        ...(ov.variant?.grandSlamMilestones || []),
+      ].filter((m) => m.canClaim && !m.claimed);
+      if (claimableMiles.length > 0) {
+        let mileCount = 0;
+        for (const m of claimableMiles) {
+          try {
+            await apiJson('/api/phantom-tide/variants/milestones/claim', {
+              method: 'POST',
+              body: JSON.stringify({ milestoneId: m.id }),
+            });
+            mileCount += 1;
+          } catch {}
+        }
+        if (mileCount > 0) parts.push(`异色里程碑 ×${mileCount}`);
+      }
+      if (parts.length > 0) {
+        await fetchOverview(true);
+        if (state.variants) await fetchVariants();
+        refreshFishingPanel();
+      }
+      return { claimed: parts.length > 0, parts };
+    },
+    renderSpiritsAndDispatchesHtml() {
+      const ov = state.overview;
+      if (!ov) {
+        void fetchOverview(false);
+        return `<div class="pt-spirit-desc" style="padding:28px;text-align:center;">正在加载海灵与巡游数据…</div>`;
+      }
+      return `
+        <div data-pt-embed="spirits" class="pt-embed-stack">
+          ${state.toast ? `<div class="explore-status" role="${state.toastKind === 'error' ? 'alert' : 'status'}">${esc(state.toast)}</div>` : ''}
+          ${buildDispatchesTabHtml(ov)}
+          ${buildSpiritsTabHtml(ov)}
+        </div>
+      `;
+    },
+    renderWorkshopHtml() {
+      const ov = state.overview;
+      if (!ov) {
+        void fetchOverview(false);
+        return `<div class="pt-spirit-desc" style="padding:28px;text-align:center;">正在加载幻潮微光工坊…</div>`;
+      }
+      return `
+        <div data-pt-embed="workshop" class="pt-embed-stack">
+          ${state.toast ? `<div class="explore-status" role="${state.toastKind === 'error' ? 'alert' : 'status'}">${esc(state.toast)}</div>` : ''}
+          ${buildWorkshopTabHtml(ov)}
+        </div>
+      `;
+    },
+    renderVariantsHtml() {
+      const ov = state.overview;
+      if (!ov) {
+        void fetchOverview(false);
+        return `<div class="pt-spirit-desc" style="padding:28px;text-align:center;">正在加载四色异色图鉴…</div>`;
+      }
+      if (!state.variants && !state.variantsLoading) {
+        void fetchVariants();
+      }
+      return `
+        <div data-pt-embed="variants" class="pt-embed-stack">
+          ${state.toast ? `<div class="explore-status" role="${state.toastKind === 'error' ? 'alert' : 'status'}">${esc(state.toast)}</div>` : ''}
+          ${state.variantsError ? `<div role="alert" class="explore-error">${esc(state.variantsError)}</div>` : ''}
+          ${buildVariantsTabHtml(ov)}
+        </div>
+      `;
+    },
+    renderFeedHtml() {
+      if (!state.feed && !state.feedLoading) {
+        void fetchFeed();
+      }
+      return `<div data-pt-embed="feed" class="pt-embed-stack">${buildFeedTabHtml()}</div>`;
+    },
+  };
+
+  // ---- Register Hidden Redirect Route (merged into Ecological Sanctuary & Fishpedia) ----
   function initSidebarEntry() {
     const oldCard = document.getElementById(CARD_ID);
     if (oldCard) oldCard.remove();
@@ -1254,16 +1556,15 @@
       window.__REELAX_SIDEBAR__.register({
         id: SIDEBAR_ID,
         group: 'explore',
-        order: 10,
+        order: 15,
+        hidden: true,
         label: '幻潮海灵',
-        title: '幻潮 · 海灵殿（生态异色、海灵伙伴与海域巡游）',
+        title: '已融合至「生态海馆」与「图鉴」',
         iconSvg: SIDEBAR_ICON_SVG,
         onSidebarReady: () => { if (!state.overview) void fetchOverview(false); },
-        startSearch: () => state.overview?.dispatches?.readyCount > 0 ? '?tab=dispatches' : '',
         onShow: showPage,
         onHide: hidePage,
       });
-      syncSidebarItem();
     }
   }
 

@@ -264,6 +264,12 @@ const NAMED_TITLE_VISUALS: Record<string, { imagePath?: string; style?: TitleSty
   myriad_variants_chronicle: {
     style: { textColor: '#fef08a', backgroundColor: '#1e1b4b', borderColor: '#f59e0b', borderEffect: 'aurora' },
   },
+  four_hue_grand_slam: {
+    style: { textColor: '#fef3c7', backgroundColor: '#312e81', borderColor: '#38bdf8', borderEffect: 'aurora' },
+  },
+  prismatic_scales_sovereign: {
+    style: { textColor: '#fef08a', backgroundColor: '#3b0764', borderColor: '#f59e0b', borderEffect: 'aurora' },
+  },
   aquarium_curator: {
     style: { textColor: '#cffafe', backgroundColor: '#0f3d56', borderColor: '#22d3ee', borderEffect: 'wave' },
   },
@@ -390,6 +396,24 @@ export const PHANTOM_TIDE_CANONICAL_TITLES: readonly CanonicalTitleDef[] = [
     style: { textColor: '#fef08a', backgroundColor: '#1e1b4b', borderColor: '#f59e0b', borderEffect: 'aurora' },
     isInternal: false,
     orderIndex: 940,
+  },
+  {
+    id: 'four_hue_grand_slam',
+    name: '四色大满贯',
+    description: '异色图鉴累计达成 10 种鱼类四色大满贯（单鱼集齐星辉、琉璃、古潮、蚀影）后解锁。',
+    imagePath: '',
+    style: { textColor: '#fef3c7', backgroundColor: '#312e81', borderColor: '#38bdf8', borderEffect: 'aurora' },
+    isInternal: false,
+    orderIndex: 942,
+  },
+  {
+    id: 'prismatic_scales_sovereign',
+    name: '幻彩万鳞尊',
+    description: '异色图鉴累计达成 60 种鱼类四色大满贯后解锁，执掌四色幻彩冠冕之极境。',
+    imagePath: '',
+    style: { textColor: '#fef08a', backgroundColor: '#3b0764', borderColor: '#f59e0b', borderEffect: 'aurora' },
+    isInternal: false,
+    orderIndex: 944,
   },
 ];
 

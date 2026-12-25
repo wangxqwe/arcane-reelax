@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import {
   Activity, Anchor, ArrowRight, Bot, CalendarDays, ChartNoAxesColumn, CircleDollarSign,
   ClipboardList, Dices, Fish, Gem, Gift, LayoutDashboard, LogOut, Megaphone, Menu,
-  RefreshCw, ScrollText, ShieldCheck, Ship, SlidersHorizontal, Store, UserRound,
+  RefreshCw, ScrollText, ShieldCheck, Ship, SlidersHorizontal, Store, Ticket, UserRound,
   Users, Waves, X, type LucideIcon,
 } from 'lucide-react';
 import { apiPost } from '../lib/api';
@@ -11,13 +11,13 @@ import { fmt } from '../lib/ui';
 const groups = [
   ['概览', [['overview', '运营总览', LayoutDashboard]]],
   ['玩家与社区', [['players', '玩家管理', Users], ['bots', '人机管理', Bot], ['social', '公会与船队', Ship]]],
-  ['活动运营', [['events', '活动与事件', CalendarDays], ['cdk', 'CDK 礼包码', Gift], ['announcements', '公告管理', Megaphone]]],
+  ['活动运营', [['events', '活动与事件', CalendarDays], ['lottery', '幸运抽奖', Ticket], ['cdk', 'CDK 礼包码', Gift], ['announcements', '公告管理', Megaphone]]],
   ['交易与风控', [['market', '市场订单', Store], ['rmt', '倒金审查', ShieldCheck], ['logs', '兑换与成交记录', ScrollText]]],
   ['游戏配置', [['content', '鱼种与地图', Fish], ['probability', '玩家爆率', Dices], ['settings', '系统参数', SlidersHorizontal]]],
   ['权限与审计', [['ops', '运营人员', UserRound], ['audit', '操作审计', ClipboardList]]],
 ] as const;
 export type AdminTab = typeof groups[number][1][number][0];
-const opsTabs = new Set<AdminTab>(['overview', 'cdk', 'events', 'announcements', 'market', 'rmt', 'social']);
+const opsTabs = new Set<AdminTab>(['overview', 'cdk', 'events', 'lottery', 'announcements', 'market', 'rmt', 'social']);
 
 export function AdminLogin({ onLogin }: { onLogin: (role: 'super' | 'ops', name: string) => void }) {
   const [pending, setPending] = useState(false);

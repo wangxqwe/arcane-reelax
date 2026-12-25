@@ -9,6 +9,7 @@ import {
   computeVoidFishpediaResonance,
   getScaledThemeEffects,
   getVoidRiftWeekWindow,
+  higherRiftTrophyTier,
   isIconicDraconicSpeciesName,
   isRiftDepthUnlocked,
   maxUnlockedRiftDepth,
@@ -132,5 +133,11 @@ describe('voidRift service', () => {
     expect(weeklyRankStardustReward(3)).toBe(500);
     expect(weeklyRankStardustReward(10)).toBe(250);
     expect(weeklyRankStardustReward(11)).toBe(0);
+
+    // Trophy tier must never downgrade when catching a heavier lower-tier fish
+    expect(higherRiftTrophyTier('legendary_trophy', 'normal')).toBe('legendary_trophy');
+    expect(higherRiftTrophyTier('trophy', 'plump')).toBe('trophy');
+    expect(higherRiftTrophyTier('plump', 'trophy')).toBe('trophy');
+    expect(higherRiftTrophyTier('normal', 'legendary_trophy')).toBe('legendary_trophy');
   });
 });

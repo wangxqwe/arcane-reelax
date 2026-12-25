@@ -431,7 +431,7 @@ export async function computePlayerRankings(playerId: string) {
         reincarnationRound,
         rank: idx >= 0 ? idx + 1 : 1,
         currentExperience: Number(player.experience),
-        experienceToNextLevel: LEVEL_EXP_FORMULA(player.level),
+        experienceToNextLevel: LEVEL_EXP_FORMULA(player.level, reincarnationRound),
       };
     }
     return { category, value: val, rank };

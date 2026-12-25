@@ -355,3 +355,22 @@
   .fishing-dashboard { grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; }
   .batch-status-grid { grid-template-columns: minmax(0, 1fr) repeat(3, max-content); gap: 8px; }
 }
+
+/* Direct-gold details use the existing experience dialog and theme tokens. */
+.gold-details > header { position: sticky; top: 0; z-index: 1; }
+.gold-details table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gold-details :is(th, td) { padding: 6px 8px; border-bottom: 1px solid var(--divider); text-align: right; font-variant-numeric: tabular-nums; }
+.gold-details th:first-child { text-align: left; }
+.gold-details thead { background: var(--surface-soft); color: var(--muted); }
+.gold-details tbody tr:last-child { color: var(--reed); font-weight: 700; }
+.gold-details .gold-base-note { font-size: 12px; margin: 8px 0 14px; color: var(--muted); }
+.gold-details .experience-partition-grid small { font-size: 12px; line-height: 1.5; }
+.gold-details .experience-partition-grid article:nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
+.gold-buff-section .experience-label strong { color: var(--gold, var(--reed)); }
+@media (max-width: 540px) {
+  .gold-details > header { padding: 12px; }
+  .gold-details .experience-details-body { padding: 10px 12px 15px; }
+  .gold-details .experience-partition-grid { grid-template-columns: minmax(0, 1fr); }
+  .gold-details .experience-partition-grid article { min-height: 0; gap: 2px 6px; padding-block: 7px; }
+}
+body:has(.gold-details) #xmas-snow-layer { visibility: hidden; }

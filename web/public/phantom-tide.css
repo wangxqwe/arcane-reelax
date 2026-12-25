@@ -762,6 +762,27 @@
   flex-direction: column;
   gap: 8px;
 }
+.pt-fish-card.is-grand-slam {
+  border-color: rgba(168, 85, 247, 0.58);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22);
+}
+.pt-grand-slam-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #6d28d9;
+  background: linear-gradient(110deg, rgba(56, 189, 248, 0.16), rgba(232, 121, 249, 0.2), rgba(245, 158, 11, 0.18));
+  border: 1px solid rgba(168, 85, 247, 0.48);
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .pt-grand-slam-badge {
+  color: #f5d0fe;
+  background: linear-gradient(110deg, rgba(56, 189, 248, 0.22), rgba(168, 85, 247, 0.28), rgba(245, 158, 11, 0.22));
+}
 .pt-fish-head {
   display: flex;
   justify-content: space-between;

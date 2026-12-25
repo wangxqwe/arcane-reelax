@@ -1280,7 +1280,7 @@ export async function tryClaimGoldenTideForCastBatchTx(
         totalFishCaught: sql`${schema.players.totalFishCaught} + 1`,
       }).where(eq(schema.players.id, params.playerId));
       await tx.insert(schema.globalNotifications).values({
-        kind: 'rare_catch',
+        kind: 'golden_tide_fish',
         playerId: params.playerId,
         fishId: f.id,
         quantity: 1,
@@ -1305,7 +1305,7 @@ export async function tryClaimGoldenTideForCastBatchTx(
         totalFishCaught: sql`${schema.players.totalFishCaught} + 1`,
       }).where(eq(schema.players.id, params.playerId));
       await tx.insert(schema.globalNotifications).values({
-        kind: 'rare_catch',
+        kind: 'golden_tide_fish',
         playerId: params.playerId,
         fishId: f.id,
         quantity: 1,
@@ -1316,9 +1316,9 @@ export async function tryClaimGoldenTideForCastBatchTx(
       rewardLabel = '奥秘指引 ×1';
       await addPlayerItemTx(tx, params.playerId, ARCANE_GUIDANCE_ITEM_ID, 1);
       await tx.insert(schema.globalNotifications).values({
-        kind: ARCANE_GUIDANCE_NOTIFICATION_KIND,
+        kind: 'golden_tide_item',
         playerId: params.playerId,
-        fishId: null,
+        fishId: ARCANE_GUIDANCE_ITEM_ID,
         quantity: 1,
         startsAt: now,
         endsAt: new Date(now.getTime() + 60_000),
@@ -1331,13 +1331,21 @@ export async function tryClaimGoldenTideForCastBatchTx(
           target: [schema.playerChests.playerId, schema.playerChests.chestId],
           set: { quantity: sql`${schema.playerChests.quantity} + 1` },
         });
+      await tx.insert(schema.globalNotifications).values({
+        kind: 'golden_tide_item',
+        playerId: params.playerId,
+        fishId: 'arcane_gear_chest',
+        quantity: 1,
+        startsAt: now,
+        endsAt: new Date(now.getTime() + 60_000),
+      });
     } else if (slot === 'giftBox') {
       rewardLabel = '遗物碎片礼盒 ×1';
       await addPlayerItemTx(tx, params.playerId, 'relic_fragment_gift_box', 1);
       await tx.insert(schema.globalNotifications).values({
-        kind: 'arcane_surge_gift_box',
+        kind: 'golden_tide_item',
         playerId: params.playerId,
-        fishId: null,
+        fishId: 'relic_fragment_gift_box',
         quantity: 1,
         startsAt: now,
         endsAt: new Date(now.getTime() + 60_000),

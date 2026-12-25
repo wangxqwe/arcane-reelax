@@ -24,6 +24,7 @@ import {
 import { settleArcaneRound } from '../routes/competition.js';
 import { tickEventBuffSchedules } from './eventBuffs.js';
 import { tickGoldenTideRounds } from './goldenTide.js';
+import { tickDueLotteries } from './lottery.js';
 import { tickTrophyFishWeekly } from './trophyFish.js';
 import { tickVoidRiftWeeklySettlement } from './voidRift.js';
 import { tickOfflineWorldBossParticipants } from '../routes/worldBoss.js';
@@ -614,6 +615,9 @@ export function startScheduledJobs() {
   const goldenTideTick = async () => {
     try { await tickGoldenTideRounds(); } catch (e) { console.error('[job] golden tide tick error', e); }
   };
+  const lotteryTick = async () => {
+    try { await tickDueLotteries(); } catch (e) { console.error('[job] lottery tick error', e); }
+  };
   const trophyWeeklyTick = async () => {
     try { await tickTrophyFishWeekly(); } catch (e) { console.error('[job] trophy weekly tick error', e); }
     try { await tickVoidRiftWeeklySettlement(); } catch (e) { console.error('[job] void rift weekly settlement error', e); }
@@ -622,6 +626,8 @@ export function startScheduledJobs() {
   setTimeout(gearExpiryTick, 5000);
   setInterval(goldenTideTick, 10 * 1000);
   setTimeout(goldenTideTick, 3000);
+  setInterval(lotteryTick, 5 * 1000);
+  setTimeout(lotteryTick, 2000);
   setInterval(trophyWeeklyTick, 5 * 60 * 1000);
   setTimeout(trophyWeeklyTick, 8000);
   setInterval(run, 10 * 60 * 1000);

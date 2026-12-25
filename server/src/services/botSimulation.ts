@@ -969,7 +969,7 @@ async function simulateBotFishingTick(botMap: Map<string, BotRuntimeEntry>) {
   rollingCursor = (rollingCursor + batchSize) % allBots.length;
 
   const batchIds = batch.map((b) => b.playerId);
-  const [playerRows, biomeRows, activeRunRows] = await Promise.all([
+  const [playerRows, biomeRows, activeRunRows, batchReincRows] = await Promise.all([
     db.select().from(schema.players).where(inArray(schema.players.id, batchIds)),
     db.select({ playerId: schema.playerBiomes.playerId, biomeId: schema.playerBiomes.biomeId, isUnlocked: schema.playerBiomes.isUnlocked })
       .from(schema.playerBiomes)
@@ -977,9 +977,13 @@ async function simulateBotFishingTick(botMap: Map<string, BotRuntimeEntry>) {
     db.select({ id: schema.fishingRuns.id, playerId: schema.fishingRuns.playerId })
       .from(schema.fishingRuns)
       .where(and(inArray(schema.fishingRuns.playerId, batchIds), eq(schema.fishingRuns.status, 'running'))),
+    db.select({ playerId: schema.playerReincarnations.playerId, round: schema.playerReincarnations.round })
+      .from(schema.playerReincarnations)
+      .where(inArray(schema.playerReincarnations.playerId, batchIds)),
   ]);
 
   const playerMap = new Map(playerRows.map((p) => [p.id, p]));
+  const batchReincMap = new Map(batchReincRows.map((r) => [r.playerId, Number(r.round ?? 0)]));
   const unlockedByPlayer = new Map<string, Set<string>>();
   for (const pb of biomeRows) {
     if (!pb.isUnlocked) continue;
@@ -1138,11 +1142,12 @@ async function simulateBotFishingTick(botMap: Map<string, BotRuntimeEntry>) {
       }
 
       await db.transaction(async (tx) => {
+        const botRound = batchReincMap.get(info.playerId) ?? 0;
         let newExp = Number(player.experience) + totalExp;
         let newLevel = Number(player.level);
         const levelCap = Math.min(MAX_PLAYER_LEVEL, Math.max(1, info.targetLevel));
-        while (newLevel < levelCap && newExp >= LEVEL_EXP_FORMULA(newLevel)) {
-          newExp -= LEVEL_EXP_FORMULA(newLevel);
+        while (newLevel < levelCap && newExp >= LEVEL_EXP_FORMULA(newLevel, botRound)) {
+          newExp -= LEVEL_EXP_FORMULA(newLevel, botRound);
           newLevel += 1;
         }
         if (newLevel >= levelCap) {

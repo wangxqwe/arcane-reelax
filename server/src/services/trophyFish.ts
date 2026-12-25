@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import * as schema from '../db/schema.js';
 import { addPlayerLighthouseFreeDrawsTx } from '../routes/lighthouse.js';
-import { ensurePhantomTideTables } from './variantFish.js';
+import { ensurePhantomTideTables, higherTrophyTier } from './variantFish.js';
 
 export type TrophyTier = 'normal' | 'plump' | 'trophy' | 'legendary_trophy';
 
@@ -575,8 +575,8 @@ export async function recordTrophyCatchesTx(
           prev.trophyHits += castTrophyHits;
           if (castBestGrams > prev.bestWeightGrams) {
             prev.bestWeightGrams = castBestGrams;
-            prev.bestTier = castBestTier;
           }
+          prev.bestTier = higherTrophyTier(prev.bestTier, castBestTier);
         }
       }
     }
@@ -584,13 +584,18 @@ export async function recordTrophyCatchesTx(
     if (aggByFish.size === 0) return;
 
     for (const { meta, bestWeightGrams, bestTier, trophyHits } of aggByFish.values()) {
-      // 1. Upsert player's personal best
+      // 1. Upsert player's personal best (preserve max weight AND highest trophy tier independently so higher weight buffs never downgrade a Giant/Legendary Giant)
       await tx.execute(sql`
         INSERT INTO trophy_fish_player_bests (player_id, fish_id, biome_id, weight_grams, tier, trophy_count, caught_at)
         VALUES (${args.playerId}::uuid, ${meta.id}, ${meta.biomeId}, ${bestWeightGrams}, ${bestTier}, ${trophyHits}, NOW())
         ON CONFLICT (player_id, fish_id) DO UPDATE SET
-          weight_grams = CASE WHEN EXCLUDED.weight_grams > trophy_fish_player_bests.weight_grams THEN EXCLUDED.weight_grams ELSE trophy_fish_player_bests.weight_grams END,
-          tier = CASE WHEN EXCLUDED.weight_grams > trophy_fish_player_bests.weight_grams THEN EXCLUDED.tier ELSE trophy_fish_player_bests.tier END,
+          weight_grams = GREATEST(trophy_fish_player_bests.weight_grams, EXCLUDED.weight_grams),
+          tier = CASE
+            WHEN EXCLUDED.tier = 'legendary_trophy' OR trophy_fish_player_bests.tier = 'legendary_trophy' THEN 'legendary_trophy'
+            WHEN EXCLUDED.tier = 'trophy' OR trophy_fish_player_bests.tier = 'trophy' THEN 'trophy'
+            WHEN EXCLUDED.tier = 'plump' OR trophy_fish_player_bests.tier = 'plump' THEN 'plump'
+            ELSE 'normal'
+          END,
           caught_at = CASE WHEN EXCLUDED.weight_grams > trophy_fish_player_bests.weight_grams THEN NOW() ELSE trophy_fish_player_bests.caught_at END,
           trophy_count = trophy_fish_player_bests.trophy_count + EXCLUDED.trophy_count
       `);
@@ -602,8 +607,13 @@ export async function recordTrophyCatchesTx(
           VALUES (${weekly.weekKey}, ${args.playerId}::uuid, ${args.playerNickname}, ${meta.id}, ${bestWeightGrams}, ${bestTier}, NOW())
           ON CONFLICT (week_key, player_id) DO UPDATE SET
             player_nickname = EXCLUDED.player_nickname,
-            weight_grams = CASE WHEN EXCLUDED.weight_grams > trophy_weekly_entries.weight_grams THEN EXCLUDED.weight_grams ELSE trophy_weekly_entries.weight_grams END,
-            tier = CASE WHEN EXCLUDED.weight_grams > trophy_weekly_entries.weight_grams THEN EXCLUDED.tier ELSE trophy_weekly_entries.tier END,
+            weight_grams = GREATEST(trophy_weekly_entries.weight_grams, EXCLUDED.weight_grams),
+            tier = CASE
+              WHEN EXCLUDED.tier = 'legendary_trophy' OR trophy_weekly_entries.tier = 'legendary_trophy' THEN 'legendary_trophy'
+              WHEN EXCLUDED.tier = 'trophy' OR trophy_weekly_entries.tier = 'trophy' THEN 'trophy'
+              WHEN EXCLUDED.tier = 'plump' OR trophy_weekly_entries.tier = 'plump' THEN 'plump'
+              ELSE 'normal'
+            END,
             caught_at = CASE WHEN EXCLUDED.weight_grams > trophy_weekly_entries.weight_grams THEN NOW() ELSE trophy_weekly_entries.caught_at END
         `);
       }
@@ -650,12 +660,32 @@ export async function recordTrophyCatchesTx(
             INSERT INTO trophy_fish_events (kind, player_id, player_nickname, fish_id, fish_name, biome_id, biome_name, rarity, weight_grams, prev_weight_grams, tier, reward_summary)
             VALUES ('world_record', ${args.playerId}::uuid, ${args.playerNickname}, ${meta.id}, ${meta.name}, ${meta.biomeId}, ${meta.biomeName}, ${meta.rarity}, ${bestWeightGrams}, ${prevWeightGrams > 0 ? prevWeightGrams : null}, ${bestTier}, ${rewardSummary})
           `);
+          if (qualifiesForReward) {
+            const now = new Date();
+            await tx.insert(schema.globalNotifications).values({
+              kind: 'trophy_world_record',
+              playerId: args.playerId,
+              fishId: meta.id,
+              quantity: bestWeightGrams,
+              startsAt: now,
+              endsAt: new Date(now.getTime() + 60_000),
+            });
+          }
         }
       } else if (bestTier === 'legendary_trophy') {
         await tx.execute(sql`
           INSERT INTO trophy_fish_events (kind, player_id, player_nickname, fish_id, fish_name, biome_id, biome_name, rarity, weight_grams, prev_weight_grams, tier, reward_summary)
           VALUES ('legendary_trophy', ${args.playerId}::uuid, ${args.playerNickname}, ${meta.id}, ${meta.name}, ${meta.biomeId}, ${meta.biomeName}, ${meta.rarity}, ${bestWeightGrams}, NULL, ${bestTier}, '')
         `);
+        const now = new Date();
+        await tx.insert(schema.globalNotifications).values({
+          kind: 'trophy_legendary',
+          playerId: args.playerId,
+          fishId: meta.id,
+          quantity: bestWeightGrams,
+          startsAt: now,
+          endsAt: new Date(now.getTime() + 60_000),
+        });
       }
     }
   } catch (err) {

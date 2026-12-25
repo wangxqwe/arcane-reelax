@@ -325,8 +325,8 @@ function computeStats(
   return { base, rod, gear: gearStats, medals, personalTrophyBonuses, guild: guildStats, guildTrophies, artifacts: artifactStats, artifactPercentage, reincarnation: reincarnationStats, total };
 }
 
-export function experienceToNextLevel(level: number): number {
-  return LEVEL_EXP_FORMULA(level);
+export function experienceToNextLevel(level: number, reincarnationRound = 0): number {
+  return LEVEL_EXP_FORMULA(level, reincarnationRound);
 }
 
 export function levelMultiplier(level: number): number {
